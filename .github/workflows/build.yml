@@ -1,0 +1,73 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Fast check of the portable game data (catalogues, skins, quality tiers).
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run content checks
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure
+
+  # Compiles the Windows / Direct3D 11 client (never compiled before this job existed).
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build game.exe
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --target game
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TacticalFPS-windows
+          path: |
+            build/Release/game.exe
+            build/Release/config.json
+
+  # Builds the Android APK and publishes it as the "latest" release (direct download link).
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Install NDK, CMake and platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
+      - name: Build APK
+        working-directory: android
+        run: gradle --no-daemon assembleRelease
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk TacticalFPS.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TacticalFPS-apk
+          path: TacticalFPS.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest TacticalFPS.apk \
+            --title "Tactical FPS (latest Android build)" \
+            --notes "Build of commit ${GITHUB_SHA::7}. Download TacticalFPS.apk on the phone and install it." \
+            --target "$GITHUB_SHA"

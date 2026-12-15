@@ -1,0 +1,12 @@
+{
+  "width": 1920,
+  "height": 1080,
+  "borderless": false,
+  "vsync": false,
+  "fov": 90,
+  "fpsLimit": 0,
+  "sensitivity": 1.0,
+  "quality": "auto",
+  "mode": "defuse",
+  "map": "harbor_yard"
+}

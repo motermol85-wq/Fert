@@ -1,0 +1,8 @@
+build/
+.gradle/
+.cxx/
+android/app/build/
+android/build/
+local.properties
+game.log
+*.apk

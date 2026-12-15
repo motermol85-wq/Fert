@@ -1,0 +1,385 @@
+#include "render/gles/GLESRenderer.h"
+
+#include <android/native_window.h>
+
+#include <cmath>
+#include <cstring>
+
+#include "core/Log.h"
+
+#ifndef EGL_OPENGL_ES3_BIT
+#define EGL_OPENGL_ES3_BIT 0x00000040
+#endif
+
+namespace render {
+
+namespace {
+
+// Colours are sRGB; lighting is done in linear space and converted back at the end.
+const char* kVS3d = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNrm;
+uniform mat4 uWorld;
+uniform mat4 uVP;
+uniform mat3 uNormal;
+uniform vec3 uColor;
+out vec3 vN;
+out vec3 vWorld;
+out vec3 vAlbedo;
+void main() {
+    vec4 w = uWorld * vec4(aPos, 1.0);
+    vWorld = w.xyz;
+    vN = uNormal * aNrm;
+    vAlbedo = pow(uColor, vec3(2.2));
+    gl_Position = uVP * w;
+}
+)";
+
+const char* kFS3d = R"(#version 300 es
+precision highp float;
+in vec3 vN;
+in vec3 vWorld;
+in vec3 vAlbedo;
+uniform vec3 uEye;
+uniform float uGrid;
+out vec4 oColor;
+void main() {
+    vec3 n = normalize(vN);
+    vec3 L = normalize(vec3(-0.45, 0.85, -0.35));
+    float ndl = max(dot(n, L), 0.0);
+    vec3 sky = vec3(0.30, 0.38, 0.50);
+    vec3 ground = vec3(0.18, 0.16, 0.14);
+    vec3 amb = mix(ground, sky, n.y * 0.5 + 0.5);
+    vec3 col = vAlbedo * (amb + vec3(1.0, 0.93, 0.80) * ndl * 1.2);
+    vec3 V = normalize(uEye - vWorld);
+    vec3 H = normalize(L + V);
+    col += vec3(0.15) * pow(max(dot(n, H), 0.0), 32.0) * ndl;
+    if (uGrid > 0.5) {
+        vec2 g = abs(fract(vWorld.xz) - 0.5);
+        float line = step(0.47, max(g.x, g.y));
+        col *= mix(1.0, 0.55, line);
+    }
+    float d = length(uEye - vWorld);
+    float fog = clamp((d - 40.0) / 120.0, 0.0, 1.0);
+    col = mix(col, pow(vec3(0.45, 0.58, 0.75), vec3(2.2)), fog);
+    oColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+}
+)";
+
+const char* kVS2d = R"(#version 300 es
+uniform vec4 uRect;     // x, y, w, h in pixels
+uniform vec2 uScreen;   // surface size in pixels
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+    vec2 p = uRect.xy + c * uRect.zw;
+    gl_Position = vec4(p.x / uScreen.x * 2.0 - 1.0, 1.0 - p.y / uScreen.y * 2.0, 0.0, 1.0);
+}
+)";
+
+const char* kFS2d = R"(#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 oColor;
+void main() { oColor = uColor; }
+)";
+
+// 3x3 inverse-transpose of the upper-left of a row-major, row-vector world matrix.
+// Result is written row-major (GLSL then reads it as the transpose, which is what `uNormal * n` needs).
+void NormalMatrix(const Mat4& w, float out[9]) {
+    const float a = w.m[0], b = w.m[1], c = w.m[2];
+    const float d = w.m[4], e = w.m[5], f = w.m[6];
+    const float g = w.m[8], h = w.m[9], i = w.m[10];
+    const float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+    const float det = a * A + b * B + c * C;
+    const float inv = std::fabs(det) > 1e-12f ? 1.0f / det : 0.0f;
+    // cofactor matrix / det == inverse-transpose
+    out[0] = A * inv;
+    out[1] = B * inv;
+    out[2] = C * inv;
+    out[3] = -(b * i - c * h) * inv;
+    out[4] = (a * i - c * g) * inv;
+    out[5] = -(a * h - b * g) * inv;
+    out[6] = (b * f - c * e) * inv;
+    out[7] = -(a * f - c * d) * inv;
+    out[8] = (a * e - b * d) * inv;
+}
+
+Mat4 Mul(const Mat4& a, const Mat4& b) {
+    Mat4 r{};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            float s = 0.0f;
+            for (int k = 0; k < 4; ++k) s += a.m[i * 4 + k] * b.m[k * 4 + j];
+            r.m[i * 4 + j] = s;
+        }
+    return r;
+}
+
+}  // namespace
+
+GLESRenderer::~GLESRenderer() { Shutdown(); }
+
+GLuint GLESRenderer::Compile(GLenum type, const char* src) {
+    const GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = {};
+        glGetShaderInfoLog(s, sizeof(log) - 1, nullptr, log);
+        core::Log("GLES shader compile failed: %s", log);
+        glDeleteShader(s);
+        return 0;
+    }
+    return s;
+}
+
+GLuint GLESRenderer::Link(const char* vs, const char* fs) {
+    const GLuint v = Compile(GL_VERTEX_SHADER, vs);
+    const GLuint f = Compile(GL_FRAGMENT_SHADER, fs);
+    if (!v || !f) return 0;
+    const GLuint p = glCreateProgram();
+    glAttachShader(p, v);
+    glAttachShader(p, f);
+    glLinkProgram(p);
+    glDeleteShader(v);
+    glDeleteShader(f);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = {};
+        glGetProgramInfoLog(p, sizeof(log) - 1, nullptr, log);
+        core::Log("GLES program link failed: %s", log);
+        glDeleteProgram(p);
+        return 0;
+    }
+    return p;
+}
+
+bool GLESRenderer::BuildResources() {
+    prog3d_ = Link(kVS3d, kFS3d);
+    prog2d_ = Link(kVS2d, kFS2d);
+    if (!prog3d_ || !prog2d_) return false;
+
+    uWorld_ = glGetUniformLocation(prog3d_, "uWorld");
+    uVP_ = glGetUniformLocation(prog3d_, "uVP");
+    uNormal_ = glGetUniformLocation(prog3d_, "uNormal");
+    uColor_ = glGetUniformLocation(prog3d_, "uColor");
+    uGrid_ = glGetUniformLocation(prog3d_, "uGrid");
+    uEye_ = glGetUniformLocation(prog3d_, "uEye");
+    uRect_ = glGetUniformLocation(prog2d_, "uRect");
+    uScreen_ = glGetUniformLocation(prog2d_, "uScreen");
+    uColor2d_ = glGetUniformLocation(prog2d_, "uColor");
+
+    // Unit cube: 24 vertices (position + normal), 36 indices.
+    struct V {
+        float p[3], n[3];
+    };
+    static const float nrm[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    V verts[24];
+    unsigned short idx[36];
+    for (int f = 0; f < 6; ++f) {
+        const float* n = nrm[f];
+        // two tangent axes
+        float u[3] = {0, 0, 0}, v[3] = {0, 0, 0};
+        const int axis = f / 2;
+        const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+        u[a1] = 1.0f;
+        v[a2] = 1.0f;
+        const float sx[4] = {-0.5f, 0.5f, 0.5f, -0.5f};
+        const float sy[4] = {-0.5f, -0.5f, 0.5f, 0.5f};
+        for (int k = 0; k < 4; ++k) {
+            V& o = verts[f * 4 + k];
+            for (int c = 0; c < 3; ++c) {
+                o.p[c] = n[c] * 0.5f + u[c] * sx[k] + v[c] * sy[k];
+                o.n[c] = n[c];
+            }
+        }
+        const unsigned short b = static_cast<unsigned short>(f * 4);
+        const unsigned short q[6] = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 6; ++k) idx[f * 6 + k] = static_cast<unsigned short>(b + q[k]);
+    }
+
+    glGenVertexArrays(1, &vao_);
+    glBindVertexArray(vao_);
+    glGenBuffers(1, &vbo_);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    glGenBuffers(1, &ibo_);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(sizeof(float) * 3));
+    glBindVertexArray(0);
+
+    glGenVertexArrays(1, &vao2d_);  // empty VAO for the attribute-less 2D quad
+    return glGetError() == GL_NO_ERROR;
+}
+
+bool GLESRenderer::Init(const NativeWindow& window, int width, int height, bool vsync) {
+    Shutdown();
+    window_ = window.handle;
+    vsync_ = vsync;
+    auto* win = static_cast<ANativeWindow*>(window_);
+    if (!win) {
+        core::Log("GLES: no native window");
+        return false;
+    }
+
+    display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (display_ == EGL_NO_DISPLAY || !eglInitialize(display_, nullptr, nullptr)) {
+        core::Log("GLES: eglInitialize failed (0x%x)", eglGetError());
+        return false;
+    }
+
+    const EGLint attribs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                              EGL_RED_SIZE,        8,                  EGL_GREEN_SIZE,   8,
+                              EGL_BLUE_SIZE,       8,                  EGL_DEPTH_SIZE,   24,
+                              EGL_NONE};
+    EGLConfig config = nullptr;
+    EGLint numConfigs = 0;
+    if (!eglChooseConfig(display_, attribs, &config, 1, &numConfigs) || numConfigs < 1) {
+        core::Log("GLES: no suitable EGL config (0x%x)", eglGetError());
+        return false;
+    }
+
+    EGLint format = 0;
+    eglGetConfigAttrib(display_, config, EGL_NATIVE_VISUAL_ID, &format);
+    if (width > 0 && height > 0) ANativeWindow_setBuffersGeometry(win, width, height, format);
+
+    surface_ = eglCreateWindowSurface(display_, config, win, nullptr);
+    if (surface_ == EGL_NO_SURFACE) {
+        core::Log("GLES: eglCreateWindowSurface failed (0x%x)", eglGetError());
+        return false;
+    }
+    const EGLint ctxAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, ctxAttribs);
+    if (context_ == EGL_NO_CONTEXT) {
+        core::Log("GLES: eglCreateContext failed (0x%x)", eglGetError());
+        return false;
+    }
+    if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
+        core::Log("GLES: eglMakeCurrent failed (0x%x)", eglGetError());
+        return false;
+    }
+    eglSwapInterval(display_, vsync_ ? 1 : 0);
+    eglQuerySurface(display_, surface_, EGL_WIDTH, &width_);
+    eglQuerySurface(display_, surface_, EGL_HEIGHT, &height_);
+
+    core::Log("GLES: %s | %s | %s", reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
+              reinterpret_cast<const char*>(glGetString(GL_VERSION)), reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
+    core::Log("GLES: back buffer %dx%d", width_, height_);
+
+    if (!BuildResources()) {
+        core::Log("GLES: resource creation failed");
+        Shutdown();
+        return false;
+    }
+    ready_ = true;
+    return true;
+}
+
+void GLESRenderer::Resize(int width, int height) {
+    if (!ready_ || width <= 0 || height <= 0) return;
+    ANativeWindow_setBuffersGeometry(static_cast<ANativeWindow*>(window_), width, height, 0);
+    eglQuerySurface(display_, surface_, EGL_WIDTH, &width_);
+    eglQuerySurface(display_, surface_, EGL_HEIGHT, &height_);
+}
+
+void GLESRenderer::SetVSync(bool enabled) {
+    vsync_ = enabled;
+    if (ready_) eglSwapInterval(display_, enabled ? 1 : 0);
+}
+
+void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& eye) {
+    if (!ready_) return;
+    // Query the real surface size each frame so rotations are picked up.
+    eglQuerySurface(display_, surface_, EGL_WIDTH, &width_);
+    eglQuerySurface(display_, surface_, EGL_HEIGHT, &height_);
+
+    // The projection comes in Direct3D form (clip depth 0..1). OpenGL wants -1..1: z' = 2z - w.
+    Mat4 p = proj;
+    for (int r = 0; r < 4; ++r) p.m[r * 4 + 2] = 2.0f * proj.m[r * 4 + 2] - proj.m[r * 4 + 3];
+    viewProj_ = Mul(view, p);
+    eye_ = eye;
+
+    glViewport(0, 0, width_, height_);
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glClearColor(0.45f, 0.58f, 0.75f, 1.0f);
+    glClearDepthf(1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    mode_ = 0;
+    inFrame_ = true;
+}
+
+void GLESRenderer::DrawBox(const Mat4& world, const Float3& color, bool grid) {
+    if (!ready_ || !inFrame_) return;
+    if (mode_ != 1) {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);  // winding of the blockout cube is not relied upon yet
+        glUseProgram(prog3d_);
+        glUniformMatrix4fv(uVP_, 1, GL_FALSE, viewProj_.m);
+        glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
+        glBindVertexArray(vao_);
+        mode_ = 1;
+    }
+    float nm[9];
+    NormalMatrix(world, nm);
+    glUniformMatrix4fv(uWorld_, 1, GL_FALSE, world.m);
+    glUniformMatrix3fv(uNormal_, 1, GL_FALSE, nm);
+    glUniform3f(uColor_, color.x, color.y, color.z);
+    glUniform1f(uGrid_, grid ? 1.0f : 0.0f);
+    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+}
+
+void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) {
+    if (!ready_ || !inFrame_) return;
+    if (mode_ != 2) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(prog2d_);
+        glUniform2f(uScreen_, static_cast<float>(width_), static_cast<float>(height_));
+        glBindVertexArray(vao2d_);
+        mode_ = 2;
+    }
+    glUniform4f(uRect_, x, y, w, h);
+    glUniform4f(uColor2d_, r, g, b, a);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void GLESRenderer::EndFrame() {
+    if (!ready_ || !inFrame_) return;
+    inFrame_ = false;
+    glBindVertexArray(0);
+    if (!eglSwapBuffers(display_, surface_)) {
+        const EGLint err = eglGetError();
+        core::Log("GLES: eglSwapBuffers failed (0x%x)", err);
+        if (err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW || err == EGL_CONTEXT_LOST) ready_ = false;
+    }
+}
+
+void GLESRenderer::Shutdown() {
+    if (display_ != EGL_NO_DISPLAY) {
+        eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (context_ != EGL_NO_CONTEXT) eglDestroyContext(display_, context_);
+        if (surface_ != EGL_NO_SURFACE) eglDestroySurface(display_, surface_);
+        eglTerminate(display_);
+    }
+    display_ = EGL_NO_DISPLAY;
+    context_ = EGL_NO_CONTEXT;
+    surface_ = EGL_NO_SURFACE;
+    prog3d_ = prog2d_ = vao_ = vbo_ = ibo_ = vao2d_ = 0;  // GL objects die with the context
+    ready_ = false;
+    inFrame_ = false;
+    mode_ = 0;
+}
+
+}  // namespace render
