@@ -351,27 +351,27 @@ void android_main(android_app* app) {
     core::Log("Tactical FPS (Android) starting; content: %zu weapons, %zu modes, %zu maps",
               content::Weapons().size(), content::Modes().size(), content::Maps().size());
 
+    auto isActive = [&]() { return a.hasWindow && a.focused && a.renderer && a.renderer->Ready(); };
+
     while (true) {
+        // Surface/context lost while we still have a window (e.g. app resumed): rebuild.
+        if (a.hasWindow && a.focused && a.renderer && !a.renderer->Ready()) {
+            StopRenderer(a);
+            StartRenderer(a);
+        }
+
+        // Drain pending events. While rendering do not wait; while idle (background) block so the
+        // phone does not burn battery. The timeout is re-evaluated on every iteration.
         int events = 0;
         android_poll_source* source = nullptr;
-        const bool active = a.hasWindow && a.focused && a.renderer && a.renderer->Ready();
-        // Block while idle (background) so the phone does not burn battery.
-        while (ALooper_pollOnce(active ? 0 : -1, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
+        while (ALooper_pollOnce(isActive() ? 0 : -1, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
             if (source) source->process(app, source);
             if (app->destroyRequested) {
                 StopRenderer(a);
                 return;
             }
-            if (!(a.hasWindow && a.focused && a.renderer && a.renderer->Ready())) break;
         }
-        if (a.hasWindow && a.focused) {
-            if (a.renderer && a.renderer->Ready()) {
-                Frame(a);
-            } else if (a.renderer && !a.renderer->Ready()) {
-                // Surface/context lost (e.g. app resumed): rebuild.
-                StopRenderer(a);
-                StartRenderer(a);
-            }
-        }
+
+        if (isActive()) Frame(a);
     }
 }
