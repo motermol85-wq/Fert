@@ -1,6 +1,7 @@
 #pragma once
 // Backend-independent renderer interface. Game code talks only to this;
 // Direct3D 11 (PC) and Vulkan (Android) implement it.
+#include <cstddef>
 #include <cstdint>
 
 namespace render {
@@ -25,6 +26,13 @@ inline const char* BackendName(Backend b) {
     }
     return "?";
 }
+
+// Vertex of an indexed triangle mesh. `mat` selects one of three colours given at draw time.
+struct MeshVertex {
+    float p[3];
+    float n[3];
+    float mat;
+};
 
 // HWND on Windows, ANativeWindow* on Android.
 struct NativeWindow {
@@ -53,6 +61,19 @@ public:
     virtual void DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) {
         (void)x; (void)y; (void)w; (void)h; (void)r; (void)g; (void)b; (void)a;
     }
+    // Static indexed meshes (weapons). CreateMesh returns a handle, or -1 when unsupported / failed.
+    virtual int CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) {
+        (void)vertices; (void)vertexCount; (void)indices; (void)indexCount;
+        return -1;
+    }
+    virtual void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3]) {
+        (void)mesh; (void)world; (void)colors;
+    }
+    // Changes the camera in the middle of a frame (e.g. a separate projection for the weapon model).
+    virtual void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {
+        (void)view; (void)proj; (void)eye;
+    }
+    virtual void ClearDepth() {}
     virtual int Width() const { return 0; }
     virtual int Height() const { return 0; }
 };

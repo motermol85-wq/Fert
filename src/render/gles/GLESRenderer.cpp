@@ -19,10 +19,11 @@ namespace {
 const char* kVS3d = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNrm;
+layout(location = 2) in float aMat;
 uniform mat4 uWorld;
 uniform mat4 uVP;
 uniform mat3 uNormal;
-uniform vec3 uColor;
+uniform vec3 uColors[3];
 out vec3 vN;
 out vec3 vWorld;
 out vec3 vAlbedo;
@@ -30,7 +31,7 @@ void main() {
     vec4 w = uWorld * vec4(aPos, 1.0);
     vWorld = w.xyz;
     vN = uNormal * aNrm;
-    vAlbedo = pow(uColor, vec3(2.2));
+    vAlbedo = pow(uColors[int(aMat + 0.5)], vec3(2.2));
     gl_Position = uVP * w;
 }
 )";
@@ -67,20 +68,21 @@ void main() {
 )";
 
 const char* kVS2d = R"(#version 300 es
-uniform vec4 uRect;     // x, y, w, h in pixels
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec4 aCol;
 uniform vec2 uScreen;   // surface size in pixels
+out vec4 vCol;
 void main() {
-    vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
-    vec2 p = uRect.xy + c * uRect.zw;
-    gl_Position = vec4(p.x / uScreen.x * 2.0 - 1.0, 1.0 - p.y / uScreen.y * 2.0, 0.0, 1.0);
+    vCol = aCol;
+    gl_Position = vec4(aPos.x / uScreen.x * 2.0 - 1.0, 1.0 - aPos.y / uScreen.y * 2.0, 0.0, 1.0);
 }
 )";
 
 const char* kFS2d = R"(#version 300 es
 precision mediump float;
-uniform vec4 uColor;
+in vec4 vCol;
 out vec4 oColor;
-void main() { oColor = uColor; }
+void main() { oColor = vCol; }
 )";
 
 // 3x3 inverse-transpose of the upper-left of a row-major, row-vector world matrix.
@@ -165,12 +167,10 @@ bool GLESRenderer::BuildResources() {
     uWorld_ = glGetUniformLocation(prog3d_, "uWorld");
     uVP_ = glGetUniformLocation(prog3d_, "uVP");
     uNormal_ = glGetUniformLocation(prog3d_, "uNormal");
-    uColor_ = glGetUniformLocation(prog3d_, "uColor");
+    uColor_ = glGetUniformLocation(prog3d_, "uColors");
     uGrid_ = glGetUniformLocation(prog3d_, "uGrid");
     uEye_ = glGetUniformLocation(prog3d_, "uEye");
-    uRect_ = glGetUniformLocation(prog2d_, "uRect");
     uScreen_ = glGetUniformLocation(prog2d_, "uScreen");
-    uColor2d_ = glGetUniformLocation(prog2d_, "uColor");
 
     // Unit cube: 24 vertices (position + normal), 36 indices.
     struct V {
@@ -213,9 +213,21 @@ bool GLESRenderer::BuildResources() {
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(sizeof(float) * 3));
+    glVertexAttrib1f(2, 0.0f);  // the cube uses colour 0
     glBindVertexArray(0);
 
-    glGenVertexArrays(1, &vao2d_);  // empty VAO for the attribute-less 2D quad
+    // dynamic buffer for batched 2D rectangles
+    glGenVertexArrays(1, &vao2d_);
+    glBindVertexArray(vao2d_);
+    glGenBuffers(1, &vbo2d_);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo2d_);
+    glBufferData(GL_ARRAY_BUFFER, 1024, nullptr, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 6, reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(float) * 6, reinterpret_cast<void*>(sizeof(float) * 2));
+    glBindVertexArray(0);
+    batch_.reserve(6 * 6 * 512);
     return glGetError() == GL_NO_ERROR;
 }
 
@@ -294,17 +306,29 @@ void GLESRenderer::SetVSync(bool enabled) {
     if (ready_) eglSwapInterval(display_, enabled ? 1 : 0);
 }
 
-void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& eye) {
+void GLESRenderer::SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {
     if (!ready_) return;
-    // Query the real surface size each frame so rotations are picked up.
-    eglQuerySurface(display_, surface_, EGL_WIDTH, &width_);
-    eglQuerySurface(display_, surface_, EGL_HEIGHT, &height_);
-
+    FlushRects();
     // The projection comes in Direct3D form (clip depth 0..1). OpenGL wants -1..1: z' = 2z - w.
     Mat4 p = proj;
     for (int r = 0; r < 4; ++r) p.m[r * 4 + 2] = 2.0f * proj.m[r * 4 + 2] - proj.m[r * 4 + 3];
     viewProj_ = Mul(view, p);
     eye_ = eye;
+    mode_ = 0;  // uniforms are re-uploaded on the next 3D draw
+}
+
+void GLESRenderer::ClearDepth() {
+    if (!ready_ || !inFrame_) return;
+    FlushRects();
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+}
+
+void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& eye) {
+    if (!ready_) return;
+    // Query the real surface size each frame so rotations are picked up.
+    eglQuerySurface(display_, surface_, EGL_WIDTH, &width_);
+    eglQuerySurface(display_, surface_, EGL_HEIGHT, &height_);
 
     glViewport(0, 0, width_, height_);
     glDisable(GL_SCISSOR_TEST);
@@ -312,30 +336,79 @@ void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& 
     glClearColor(0.45f, 0.58f, 0.75f, 1.0f);
     glClearDepthf(1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    mode_ = 0;
     inFrame_ = true;
+    batch_.clear();
+    SetCamera(view, proj, eye);
 }
 
-void GLESRenderer::DrawBox(const Mat4& world, const Float3& color, bool grid) {
-    if (!ready_ || !inFrame_) return;
-    if (mode_ != 1) {
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(GL_LEQUAL);
-        glDisable(GL_BLEND);
-        glDisable(GL_CULL_FACE);  // winding of the blockout cube is not relied upon yet
-        glUseProgram(prog3d_);
-        glUniformMatrix4fv(uVP_, 1, GL_FALSE, viewProj_.m);
-        glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
-        glBindVertexArray(vao_);
-        mode_ = 1;
-    }
+void GLESRenderer::Enter3d() {
+    if (mode_ == 1) return;
+    FlushRects();
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);  // winding of the blockout cube is not relied upon yet
+    glUseProgram(prog3d_);
+    glUniformMatrix4fv(uVP_, 1, GL_FALSE, viewProj_.m);
+    glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
+    mode_ = 1;
+}
+
+void GLESRenderer::DrawIndexed(const Mat4& world, const Float3 colors[3]) {
     float nm[9];
     NormalMatrix(world, nm);
     glUniformMatrix4fv(uWorld_, 1, GL_FALSE, world.m);
     glUniformMatrix3fv(uNormal_, 1, GL_FALSE, nm);
-    glUniform3f(uColor_, color.x, color.y, color.z);
+    const float c[9] = {colors[0].x, colors[0].y, colors[0].z, colors[1].x, colors[1].y,
+                        colors[1].z, colors[2].x, colors[2].y, colors[2].z};
+    glUniform3fv(uColor_, 3, c);
+}
+
+void GLESRenderer::DrawBox(const Mat4& world, const Float3& color, bool grid) {
+    if (!ready_ || !inFrame_) return;
+    Enter3d();
+    glBindVertexArray(vao_);
+    const Float3 colors[3] = {color, color, color};
+    DrawIndexed(world, colors);
     glUniform1f(uGrid_, grid ? 1.0f : 0.0f);
     glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+}
+
+int GLESRenderer::CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) {
+    if (!ready_ || vertexCount == 0 || vertexCount > 65535 || indexCount == 0) return -1;
+    std::vector<unsigned short> idx(indexCount);
+    for (size_t i = 0; i < indexCount; ++i) idx[i] = static_cast<unsigned short>(indices[i]);
+
+    GpuMesh m;
+    m.count = static_cast<GLsizei>(indexCount);
+    glGenVertexArrays(1, &m.vao);
+    glBindVertexArray(m.vao);
+    glGenBuffers(1, &m.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertexCount * sizeof(MeshVertex)), vertices, GL_STATIC_DRAW);
+    glGenBuffers(1, &m.ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indexCount * sizeof(unsigned short)), idx.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(sizeof(float) * 3));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(sizeof(float) * 6));
+    glBindVertexArray(0);
+    if (glGetError() != GL_NO_ERROR) return -1;
+    meshes_.push_back(m);
+    return static_cast<int>(meshes_.size()) - 1;
+}
+
+void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3]) {
+    if (!ready_ || !inFrame_ || mesh < 0 || static_cast<size_t>(mesh) >= meshes_.size()) return;
+    Enter3d();
+    const GpuMesh& m = meshes_[static_cast<size_t>(mesh)];
+    glBindVertexArray(m.vao);
+    DrawIndexed(world, colors);
+    glUniform1f(uGrid_, 0.0f);
+    glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_SHORT, nullptr);
 }
 
 void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) {
@@ -345,18 +418,29 @@ void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float
         glDisable(GL_CULL_FACE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glUseProgram(prog2d_);
-        glUniform2f(uScreen_, static_cast<float>(width_), static_cast<float>(height_));
-        glBindVertexArray(vao2d_);
         mode_ = 2;
     }
-    glUniform4f(uRect_, x, y, w, h);
-    glUniform4f(uColor2d_, r, g, b, a);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    const float x1 = x + w, y1 = y + h;
+    const float v[36] = {x, y, r, g, b, a, x1, y, r, g, b, a, x, y1, r, g, b, a,
+                         x1, y, r, g, b, a, x1, y1, r, g, b, a, x, y1, r, g, b, a};
+    batch_.insert(batch_.end(), v, v + 36);
+    if (batch_.size() >= 36u * 2000u) FlushRects();
+}
+
+void GLESRenderer::FlushRects() {
+    if (batch_.empty()) return;
+    glUseProgram(prog2d_);
+    glUniform2f(uScreen_, static_cast<float>(width_), static_cast<float>(height_));
+    glBindVertexArray(vao2d_);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo2d_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_.size() * sizeof(float)), batch_.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch_.size() / 6));
+    batch_.clear();
 }
 
 void GLESRenderer::EndFrame() {
     if (!ready_ || !inFrame_) return;
+    FlushRects();
     inFrame_ = false;
     glBindVertexArray(0);
     if (!eglSwapBuffers(display_, surface_)) {
@@ -376,7 +460,9 @@ void GLESRenderer::Shutdown() {
     display_ = EGL_NO_DISPLAY;
     context_ = EGL_NO_CONTEXT;
     surface_ = EGL_NO_SURFACE;
-    prog3d_ = prog2d_ = vao_ = vbo_ = ibo_ = vao2d_ = 0;  // GL objects die with the context
+    prog3d_ = prog2d_ = vao_ = vbo_ = ibo_ = vao2d_ = vbo2d_ = 0;  // GL objects die with the context
+    meshes_.clear();
+    batch_.clear();
     ready_ = false;
     inFrame_ = false;
     mode_ = 0;

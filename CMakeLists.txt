@@ -15,6 +15,9 @@ add_library(gamedata STATIC
     src/content/Content.h
     src/render/Quality.cpp
     src/render/Quality.h
+    src/game/Game.cpp
+    src/game/Hud.cpp
+    src/game/Map.cpp
 )
 target_include_directories(gamedata PUBLIC src)
 
@@ -24,17 +27,23 @@ if(NOT ANDROID)
 
     enable_testing()
     add_test(NAME content_checks COMMAND content_dump)
+
+    add_executable(game_test tools/game_test.cpp)
+    target_link_libraries(game_test PRIVATE gamedata)
+    add_test(NAME game_rules COMMAND game_test ${CMAKE_SOURCE_DIR}/assets/runtime)
 endif()
 
 if(MSVC)
     target_compile_options(gamedata PRIVATE /W4 /permissive- /utf-8)
     if(TARGET content_dump)
         target_compile_options(content_dump PRIVATE /W4 /permissive- /utf-8)
+        target_compile_options(game_test PRIVATE /W4 /permissive- /utf-8)
     endif()
 else()
     target_compile_options(gamedata PRIVATE -Wall -Wextra)
     if(TARGET content_dump)
         target_compile_options(content_dump PRIVATE -Wall -Wextra)
+        target_compile_options(game_test PRIVATE -Wall -Wextra)
     endif()
 endif()
 
@@ -58,8 +67,6 @@ if(ANDROID)
         src/render/gles/GLESRenderer.h
         src/render/IRenderer.h
         src/game/Math.h
-        src/game/Player.h
-        src/game/Scene.h
         src/core/Log.h
     )
     target_include_directories(tacticalfps PRIVATE src)

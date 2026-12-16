@@ -3,6 +3,8 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
+#include <vector>
+
 #include "render/IRenderer.h"
 
 namespace render {
@@ -24,6 +26,10 @@ public:
     void DrawBox(const Mat4& world, const Float3& color, bool grid = false) override;
     void EndFrame() override;
     void DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) override;
+    int CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) override;
+    void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3]) override;
+    void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) override;
+    void ClearDepth() override;
     int Width() const override { return width_; }
     int Height() const override { return height_; }
 
@@ -32,6 +38,9 @@ private:
     bool BuildResources();
     GLuint Compile(GLenum type, const char* src);
     GLuint Link(const char* vs, const char* fs);
+    void Enter3d();
+    void FlushRects();
+    void DrawIndexed(const Mat4& world, const Float3 colors[3]);
 
     void* window_ = nullptr;
     EGLDisplay display_ = EGL_NO_DISPLAY;
@@ -43,9 +52,17 @@ private:
     bool inFrame_ = false;
     int mode_ = 0;  // 0 none, 1 3D, 2 2D (avoids redundant GL state changes)
 
+    struct GpuMesh {
+        GLuint vao = 0, vbo = 0, ibo = 0;
+        GLsizei count = 0;
+    };
+    std::vector<GpuMesh> meshes_;
+    std::vector<float> batch_;  // 2D rectangles: 6 vertices of (x, y, r, g, b, a)
+    GLuint vbo2d_ = 0;
+
     GLuint prog3d_ = 0, prog2d_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0, vao2d_ = 0;
     GLint uWorld_ = -1, uVP_ = -1, uNormal_ = -1, uColor_ = -1, uGrid_ = -1, uEye_ = -1;
-    GLint uRect_ = -1, uScreen_ = -1, uColor2d_ = -1;
+    GLint uScreen_ = -1;
     Mat4 viewProj_{};
     Float3 eye_{0, 0, 0};
 };

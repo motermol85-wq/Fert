@@ -6,3 +6,4 @@ android/build/
 local.properties
 game.log
 *.apk
+__pycache__/

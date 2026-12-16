@@ -1,0 +1,278 @@
+#include "game/Hud.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "game/Game.h"
+
+namespace game {
+
+namespace {
+
+struct Ui {
+    render::IRenderer* r;
+    float sx, sy;  // screen pixels -> render buffer pixels
+    void Rect(float x, float y, float w, float h, float R, float G, float B, float A) const {
+        r->DrawRect2D(x * sx, y * sy, w * sx, h * sy, R, G, B, A);
+    }
+    // Filled circle made from horizontal strips.
+    void Disc(float cx, float cy, float rad, float R, float G, float B, float A) const {
+        constexpr int kStrips = 12;
+        for (int i = 0; i < kStrips; ++i) {
+            const float y0 = -1.0f + 2.0f * static_cast<float>(i) / kStrips;
+            const float y1 = -1.0f + 2.0f * static_cast<float>(i + 1) / kStrips;
+            const float ym = 0.5f * (y0 + y1);
+            const float half = std::sqrt(std::max(0.0f, 1.0f - ym * ym)) * rad;
+            Rect(cx - half, cy + y0 * rad, half * 2.0f, (y1 - y0) * rad, R, G, B, A);
+        }
+    }
+};
+
+// 5x7 font, one string of 35 characters per glyph (rows top to bottom).
+struct Glyph {
+    char ch;
+    const char* rows;
+};
+
+constexpr Glyph kFont[] = {
+    {'0', "01110100011001110101100111000101110"}, {'1', "00100011000010000100001000010001110"},
+    {'2', "01110100010000100010001000100011111"}, {'3', "11110000010000101110000010000111110"},
+    {'4', "00010001100101010010111110001000010"}, {'5', "11111100001111000001000011000101110"},
+    {'6', "00110010001000011110100011000101110"}, {'7', "11111000010001000100010000100001000"},
+    {'8', "01110100011000101110100011000101110"}, {'9', "01110100011000101111000010001001100"},
+    {'A', "01110100011000111111100011000110001"}, {'B', "11110100011000111110100011000111110"},
+    {'C', "01110100011000010000100001000101110"}, {'D', "11100100101000110001100011001011100"},
+    {'E', "11111100001000011110100001000011111"}, {'F', "11111100001000011110100001000010000"},
+    {'G', "01110100011000010111100011000101111"}, {'H', "10001100011000111111100011000110001"},
+    {'I', "01110001000010000100001000010001110"}, {'J', "00111000100001000010100101001001100"},
+    {'K', "10001100101010011000101001001010001"}, {'L', "10000100001000010000100001000011111"},
+    {'M', "10001110111010110101100011000110001"}, {'N', "10001100011100110101100111000110001"},
+    {'O', "01110100011000110001100011000101110"}, {'P', "11110100011000111110100001000010000"},
+    {'Q', "01110100011000110001101011001001101"}, {'R', "11110100011000111110101001001010001"},
+    {'S', "01111100001000001110000010000111110"}, {'T', "11111001000010000100001000010000100"},
+    {'U', "10001100011000110001100011000101110"}, {'V', "10001100011000110001100010101000100"},
+    {'W', "10001100011000110101101011010101010"}, {'X', "10001100010101000100010101000110001"},
+    {'Y', "10001100010101000100001000010000100"}, {'Z', "11111000010001000100010001000011111"},
+    {'$', "00100011111010001110001011111000100"}, {'/', "00001000010001000100010001000010000"},
+    {':', "00000001000010000000001000010000000"}, {'-', "00000000000000011111000000000000000"},
+    {'.', "00000000000000000000000000110001100"}, {'+', "00000001000010011111001000010000000"},
+    {'!', "00100001000010000100001000000000100"}, {'%', "11001110010001000100010011001100110"},
+};
+
+const char* FindGlyph(char c) {
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    for (const Glyph& g : kFont)
+        if (g.ch == c) return g.rows;
+    return nullptr;
+}
+
+float TextWidth(const char* s, float px) {
+    return static_cast<float>(std::strlen(s)) * 6.0f * px - px;
+}
+
+// align: 0 left, 1 centre, 2 right (relative to x)
+void Text(const Ui& ui, const char* s, float x, float y, float px, int align, float R, float G, float B, float A,
+          bool shadow = true) {
+    const float w = TextWidth(s, px);
+    if (align == 1) x -= w * 0.5f;
+    if (align == 2) x -= w;
+    for (int pass = shadow ? 0 : 1; pass < 2; ++pass) {
+        const float off = pass == 0 ? px * 0.35f : 0.0f;
+        const float cr = pass == 0 ? 0.0f : R, cg = pass == 0 ? 0.0f : G, cb = pass == 0 ? 0.0f : B,
+                    ca = pass == 0 ? A * 0.6f : A;
+        float cx = x;
+        for (const char* p = s; *p; ++p, cx += 6.0f * px) {
+            const char* rows = FindGlyph(*p);
+            if (!rows) continue;
+            for (int row = 0; row < 7; ++row) {
+                int col = 0;
+                while (col < 5) {
+                    if (rows[row * 5 + col] != '1') {
+                        ++col;
+                        continue;
+                    }
+                    int end = col;
+                    while (end < 5 && rows[row * 5 + end] == '1') ++end;
+                    ui.Rect(cx + col * px + off, y + row * px + off, (end - col) * px, px, cr, cg, cb, ca);
+                    col = end;
+                }
+            }
+        }
+    }
+}
+
+void Shorten(const char* name, char* out, size_t n) {
+    std::snprintf(out, n, "%s", name);
+}
+
+}  // namespace
+
+std::array<HudButton, kBtnCount> HudButtons(float W, float H) {
+    const float u = H;
+    std::array<HudButton, kBtnCount> b{};
+    b[0] = {Btn::Fire, W - 0.22f * u, H - 0.27f * u, 0.13f * u, 0.13f * u, true};
+    b[1] = {Btn::Jump, W - 0.09f * u, H - 0.50f * u, 0.075f * u, 0.075f * u, true};
+    b[2] = {Btn::Reload, W - 0.45f * u, H - 0.13f * u, 0.065f * u, 0.065f * u, true};
+    b[3] = {Btn::Use, W - 0.40f * u, H - 0.41f * u, 0.07f * u, 0.07f * u, true};
+    const float hw = 0.10f * u, hh = 0.05f * u, gap = 0.02f * u;
+    for (int i = 0; i < 3; ++i)
+        b[4 + i] = {static_cast<Btn>(static_cast<int>(Btn::Slot0) + i),
+                    W - 0.05f * u - hw - static_cast<float>(2 - i) * (2.0f * hw + gap), 0.04f * u + hh, hw, hh, false};
+    return b;
+}
+
+bool HitButton(const HudButton& b, float x, float y, float slop) {
+    const float dx = std::fabs(x - b.cx), dy = std::fabs(y - b.cy);
+    if (b.round) return dx * dx + dy * dy <= (b.hw * slop) * (b.hw * slop);
+    return dx <= b.hw * slop && dy <= b.hh * slop;
+}
+
+void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
+    Ui ui{&r, static_cast<float>(r.Width()) / W, static_cast<float>(r.Height()) / H};
+    const float u = H;
+    const float margin = 0.07f * u;
+    const InputState& in = g.LastInput();
+
+    // ---- red flash when hurt ----
+    if (g.HurtFlash() > 0.0f) ui.Rect(0, 0, W, H, 0.8f, 0.0f, 0.0f, std::min(0.45f, g.HurtFlash() * 0.5f));
+
+    // ---- crosshair (gap follows spread) ----
+    {
+        const float cx = W * 0.5f, cy = H * 0.5f;
+        const float gap = (0.008f + g.SpreadDeg() * 0.0035f) * u, len = 0.016f * u, th = 0.003f * u;
+        float cr = 1, cg = 1, cb = 1;
+        if (g.HitMarker() > 0.0f) {
+            cg = g.LastHitKill() ? 0.2f : 1.0f;
+            cb = 0.2f;
+        }
+        ui.Rect(cx - th * 0.5f, cy - gap - len, th, len, cr, cg, cb, 0.95f);
+        ui.Rect(cx - th * 0.5f, cy + gap, th, len, cr, cg, cb, 0.95f);
+        ui.Rect(cx - gap - len, cy - th * 0.5f, len, th, cr, cg, cb, 0.95f);
+        ui.Rect(cx + gap, cy - th * 0.5f, len, th, cr, cg, cb, 0.95f);
+        if (g.HitMarker() > 0.0f) {
+            const float d = 0.022f * u, s = 0.004f * u;
+            for (int k = -3; k <= 3; ++k) {
+                const float o = k * d / 3.0f;
+                ui.Rect(cx + o - s * 0.5f, cy + o - s * 0.5f, s, s, 1.0f, cg, cb, 0.9f);
+                ui.Rect(cx + o - s * 0.5f, cy - o - s * 0.5f, s, s, 1.0f, cg, cb, 0.9f);
+            }
+        }
+    }
+
+    // ---- minimap (top left) ----
+    {
+        const Map& m = g.GetMap();
+        const float S = 0.36f * u;
+        const float x0 = margin, y0 = 0.05f * u;
+        const float scale = S / 84.0f;
+        auto mx = [&](float wx) { return x0 + S * 0.5f + wx * scale; };
+        auto my = [&](float wz) { return y0 + S * 0.5f - wz * scale; };
+        ui.Rect(x0, y0, S, S, 0.0f, 0.0f, 0.0f, 0.45f);
+        for (const MapBox& b : m.boxes) {
+            if (!b.b.y1 || b.b.x1 - b.b.x0 > 100.0f) continue;
+            const bool tall = b.b.y1 > 2.5f;
+            const float a = !b.solid ? 0.35f : (tall ? 0.85f : 0.45f);
+            const float gray = tall ? 0.75f : 0.5f;
+            const float rx = mx(b.b.x0), ry = my(b.b.z1);
+            ui.Rect(rx, ry, (b.b.x1 - b.b.x0) * scale, (b.b.z1 - b.b.z0) * scale, b.solid ? gray : 0.9f,
+                    b.solid ? gray : 0.3f, b.solid ? gray : 0.2f, a);
+        }
+        Text(ui, "A", mx(m.siteA.x), my(m.siteA.z) - 0.01f * u, 0.0035f * u, 1, 1, 0.9f, 0.4f, 0.9f, false);
+        Text(ui, "B", mx(m.siteB.x), my(m.siteB.z) - 0.01f * u, 0.0035f * u, 1, 1, 0.9f, 0.4f, 0.9f, false);
+        for (const Bot& b : g.Bots())
+            if (b.alive) ui.Rect(mx(b.x) - 0.006f * u, my(b.z) - 0.006f * u, 0.012f * u, 0.012f * u, 1.0f, 0.25f, 0.2f, 1.0f);
+        for (const Pickup& p : g.Pickups())
+            if (p.present) ui.Rect(mx(p.pos.x) - 0.0025f * u, my(p.pos.z) - 0.0025f * u, 0.005f * u, 0.005f * u, 1, 0.9f, 0.3f, 0.9f);
+        const float px = mx(g.PlayerX()), py = my(g.PlayerZ());
+        const float fx = std::sin(g.Yaw()), fz = std::cos(g.Yaw());
+        for (int k = 1; k <= 4; ++k)
+            ui.Rect(px + fx * k * 0.012f * u - 0.003f * u, py - fz * k * 0.012f * u - 0.003f * u, 0.006f * u, 0.006f * u,
+                    0.3f, 0.9f, 1.0f, 0.9f);
+        ui.Rect(px - 0.008f * u, py - 0.008f * u, 0.016f * u, 0.016f * u, 0.3f, 1.0f, 0.4f, 1.0f);
+
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "$%d", g.Money());
+        Text(ui, buf, x0, y0 + S + 0.015f * u, 0.0055f * u, 0, 1.0f, 0.85f, 0.3f, 1.0f);
+        std::snprintf(buf, sizeof(buf), "KILLS %d", g.Kills());
+        Text(ui, buf, x0, y0 + S + 0.065f * u, 0.0042f * u, 0, 0.9f, 0.9f, 0.9f, 1.0f);
+    }
+
+    // ---- health and ammo (bottom centre) ----
+    {
+        char buf[32];
+        const float by = H - 0.15f * u;
+        const float hp = static_cast<float>(g.Health());
+        std::snprintf(buf, sizeof(buf), "%d", g.Health());
+        Text(ui, buf, W * 0.5f - 0.06f * u, by, 0.012f * u, 2, hp > 30 ? 1.0f : 1.0f, hp > 30 ? 1.0f : 0.3f,
+             hp > 30 ? 1.0f : 0.3f, 1.0f);
+        Text(ui, "HP", W * 0.5f - 0.06f * u, by + 0.015f * u, 0.0045f * u, 0, 0.7f, 0.9f, 0.7f, 1.0f);
+        const WeaponInstance& w = g.Current();
+        if (w.st && !w.st->melee) {
+            std::snprintf(buf, sizeof(buf), "%d", w.ammo);
+            Text(ui, buf, W * 0.5f + 0.20f * u, by, 0.012f * u, 2, 1.0f, w.ammo > 0 ? 1.0f : 0.3f, w.ammo > 0 ? 1.0f : 0.3f, 1.0f);
+            std::snprintf(buf, sizeof(buf), "%d", w.reserve);
+            Text(ui, buf, W * 0.5f + 0.215f * u, by + 0.040f * u, 0.0055f * u, 0, 0.8f, 0.8f, 0.8f, 1.0f);
+            if (g.Reloading()) Text(ui, "RELOADING", W * 0.5f, H * 0.62f, 0.0045f * u, 1, 1.0f, 0.9f, 0.4f, 1.0f);
+            else if (w.ammo == 0 && w.reserve == 0) Text(ui, "NO AMMO", W * 0.5f, H * 0.62f, 0.0045f * u, 1, 1.0f, 0.4f, 0.3f, 1.0f);
+        }
+    }
+
+    // ---- weapon slots (top right) ----
+    {
+        const auto buttons = HudButtons(W, H);
+        for (int i = 0; i < 3; ++i) {
+            const HudButton& b = buttons[4 + i];
+            const bool sel = g.CurrentSlot() == i;
+            ui.Rect(b.cx - b.hw, b.cy - b.hh, b.hw * 2, b.hh * 2, sel ? 0.95f : 0.0f, sel ? 0.7f : 0.0f, sel ? 0.2f : 0.0f,
+                    sel ? 0.55f : 0.45f);
+            const WeaponInstance& w = g.Slot(i);
+            char buf[16];
+            Shorten(w.st ? g.WeaponName(*w.st) : "-", buf, sizeof(buf));
+            if (std::strlen(buf) > 9) buf[9] = 0;
+            Text(ui, buf, b.cx, b.cy - 0.012f * u, 0.0030f * u, 1, 1, 1, 1, 1.0f);
+        }
+    }
+
+    // ---- touch buttons ----
+    {
+        const auto buttons = HudButtons(W, H);
+        const HudButton& fire = buttons[0];
+        ui.Disc(fire.cx, fire.cy, fire.hw, 0.95f, 0.25f, 0.2f, in.fireHeld ? 0.75f : 0.42f);
+        Text(ui, "FIRE", fire.cx, fire.cy - 0.012f * u, 0.0045f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& jump = buttons[1];
+        ui.Disc(jump.cx, jump.cy, jump.hw, 1, 1, 1, in.jumpHeld ? 0.45f : 0.22f);
+        Text(ui, "JUMP", jump.cx, jump.cy - 0.008f * u, 0.0030f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& rel = buttons[2];
+        ui.Disc(rel.cx, rel.cy, rel.hw, 1, 1, 1, 0.22f);
+        Text(ui, "RELOAD", rel.cx, rel.cy - 0.007f * u, 0.0026f * u, 1, 1, 1, 1, 1.0f);
+        if (g.NearbyPickup()) {
+            const HudButton& use = buttons[3];
+            const float pulse = 0.55f + 0.2f * std::sin(g.Time() * 8.0f);
+            ui.Disc(use.cx, use.cy, use.hw, 0.95f, 0.8f, 0.2f, pulse);
+            Text(ui, "TAKE", use.cx, use.cy - 0.010f * u, 0.0036f * u, 1, 0, 0, 0, 1.0f, false);
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "%s", g.NearbyPickupName());
+            Text(ui, buf, W * 0.5f, H * 0.70f, 0.0048f * u, 1, 1.0f, 0.9f, 0.4f, 1.0f);
+        }
+    }
+
+    // ---- kill feed ----
+    {
+        float y = 0.06f * u;
+        for (const FeedLine& f : g.Feed()) {
+            if (f.life <= 0.0f) continue;
+            Text(ui, f.text, W * 0.5f, y, 0.0038f * u, 1, 1.0f, 1.0f, 1.0f, std::min(1.0f, f.life));
+            y += 0.055f * u;
+        }
+    }
+
+    // ---- death overlay ----
+    if (!g.Alive()) {
+        ui.Rect(0, 0, W, H, 0, 0, 0, 0.55f);
+        Text(ui, "YOU DIED", W * 0.5f, H * 0.42f, 0.014f * u, 1, 1.0f, 0.3f, 0.25f, 1.0f);
+    }
+}
+
+}  // namespace game

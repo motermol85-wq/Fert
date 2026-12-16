@@ -347,3 +347,34 @@ def validate_glb(path):
     allp = np.concatenate([m[0] for m in mats.values()])
     return {"triangles": tris, "vertices": int(sum(len(m[0]) for m in mats.values())),
             "min": allp.min(axis=0), "max": allp.max(axis=0), "materials": names, "sockets": sorted(sockets)}
+
+
+def export_wmesh(path, b):
+    """Compact runtime format read by src/game/WeaponMesh.h (little endian):
+    'WMS1', u32 nverts, u32 nidx, u32 nsock, float colors[3][3] (sRGB metal, body, accent),
+    nverts * {float pos[3], float nrm[3], float mat}, nidx * u32, nsock * {char name[8], float pos[3]}."""
+    import struct
+    verts, idx = [], []
+    arrs = b.arrays()
+    for mi, m in enumerate(MAT_ORDER):
+        d = arrs.get(m)
+        if d is None:
+            continue
+        p, n, uv, i = d
+        base = len(verts)
+        for k in range(len(p)):
+            verts.append((p[k][0], p[k][1], p[k][2], n[k][0], n[k][1], n[k][2], float(mi)))
+        idx.extend(int(x) + base for x in i.reshape(-1))
+    assert len(verts) < 65536
+    out = bytearray(b"WMS1")
+    out += struct.pack("<III", len(verts), len(idx), len(b.sockets))
+    for m in MAT_ORDER:
+        out += struct.pack("<3f", *b.materials[m]["color"][:3])
+    for v in verts:
+        out += struct.pack("<7f", *v)
+    out += struct.pack("<%dI" % len(idx), *idx)
+    for name, pos in b.sockets.items():
+        out += struct.pack("<8s3f", name.encode(), *pos)
+    with open(path, "wb") as f:
+        f.write(out)
+    return len(out)

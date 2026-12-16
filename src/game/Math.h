@@ -55,6 +55,31 @@ inline Mat4 RotationY(float a) {
     return r;
 }
 
+inline Mat4 RotationX(float a) {
+    const float c = std::cos(a), s = std::sin(a);
+    Mat4 r = Identity();
+    r.m[5] = c;
+    r.m[6] = s;
+    r.m[9] = -s;
+    r.m[10] = c;
+    return r;
+}
+
+inline Mat4 RotationZ(float a) {
+    const float c = std::cos(a), s = std::sin(a);
+    Mat4 r = Identity();
+    r.m[0] = c;
+    r.m[1] = s;
+    r.m[4] = -s;
+    r.m[5] = c;
+    return r;
+}
+
+inline Float3 TransformPoint(const Mat4& m, Float3 p) {
+    return {p.x * m.m[0] + p.y * m.m[4] + p.z * m.m[8] + m.m[12], p.x * m.m[1] + p.y * m.m[5] + p.z * m.m[9] + m.m[13],
+            p.x * m.m[2] + p.y * m.m[6] + p.z * m.m[10] + m.m[14]};
+}
+
 inline Float3 Sub(Float3 a, Float3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline float Dot(Float3 a, Float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline Float3 Cross(Float3 a, Float3 b) {
@@ -88,11 +113,24 @@ inline Mat4 PerspectiveFovLH(float fovY, float aspect, float zn, float zf) {
     return r;
 }
 
+// Camera space -> world space (inverse of LookToLH), used to hang the weapon model on the camera.
+inline Mat4 CameraToWorld(Float3 eye, Float3 dir, Float3 up) {
+    const Float3 z = Normalize(dir);
+    const Float3 x = Normalize(Cross(up, z));
+    const Float3 y = Cross(z, x);
+    return Mat4{{x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, eye.x, eye.y, eye.z, 1}};
+}
+
 // Horizontal FOV in degrees, like game::Camera::Projection.
 inline Mat4 ProjectionH(float hfovDeg, float aspect) {
     const float h = hfovDeg * kPi / 180.0f;
     const float v = 2.0f * std::atan(std::tan(h * 0.5f) / aspect);
     return PerspectiveFovLH(v, aspect, 0.05f, 500.0f);
+}
+
+// Vertical FOV in degrees (what the game uses: stays sensible on very wide phone screens).
+inline Mat4 ProjectionV(float vfovDeg, float aspect, float zn, float zf) {
+    return PerspectiveFovLH(vfovDeg * kPi / 180.0f, aspect, zn, zf);
 }
 
 }  // namespace gm

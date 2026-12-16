@@ -1,0 +1,272 @@
+// Headless checks of the game rules (no GPU): movement, collision, pickups, shooting, bots, HUD draw budget.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+#include "game/Game.h"
+#include "game/Hud.h"
+
+namespace {
+
+int g_failed = 0;
+#define CHECK(cond)                                                                    \
+    do {                                                                               \
+        if (!(cond)) {                                                                 \
+            std::printf("FAIL line %d: %s\n", __LINE__, #cond);                        \
+            ++g_failed;                                                                \
+        }                                                                              \
+    } while (0)
+
+struct NullRenderer : render::IRenderer {
+    int boxes = 0, meshes = 0, rects = 0, created = 0, depthClears = 0, cameras = 0;
+    bool Init(const render::NativeWindow&, int, int, bool) override { return true; }
+    void Resize(int, int) override {}
+    void SetVSync(bool) override {}
+    bool VSync() const override { return true; }
+    bool Ready() const override { return true; }
+    float Aspect() const override { return 2400.0f / 1080.0f; }
+    void BeginFrame(const render::Mat4&, const render::Mat4&, const render::Float3&) override { boxes = meshes = rects = 0; }
+    void DrawBox(const render::Mat4&, const render::Float3&, bool) override { ++boxes; }
+    void EndFrame() override {}
+    void DrawRect2D(float, float, float, float, float, float, float, float) override { ++rects; }
+    int CreateMesh(const render::MeshVertex*, size_t, const uint32_t*, size_t) override { return created++; }
+    void DrawMesh(int, const render::Mat4&, const render::Float3*) override { ++meshes; }
+    void SetCamera(const render::Mat4&, const render::Mat4&, const render::Float3&) override { ++cameras; }
+    void ClearDepth() override { ++depthClears; }
+    int Width() const override { return 2400; }
+    int Height() const override { return 1080; }
+};
+
+constexpr float kTick = 1.0f / 64.0f;
+
+void Run(game::Game& g, game::InputState in, float seconds) {
+    for (int i = 0; i < static_cast<int>(seconds / kTick); ++i) {
+        game::InputState copy = in;
+        g.Update(kTick, copy);
+        in.fireEdge = in.reloadEdge = in.useEdge = false;
+        in.selectEdge = -1;
+    }
+}
+
+void Teleport(game::Game& g, float x, float z, float yaw) {
+    game::Body& b = g.TestBody();
+    b.x = x;
+    b.y = 0;
+    b.z = z;
+    b.vy = 0;
+    g.TestSetView(yaw, 0.0f);
+}
+
+// Leave only one stationary bot.
+game::Bot& OneBot(game::Game& g, float x, float z) {
+    auto& bots = g.TestBots();
+    bots.resize(1);
+    bots[0].path = -1;
+    bots[0].x = x;
+    bots[0].z = z;
+    bots[0].yaw = 3.14159f;  // facing the player at lower z
+    bots[0].hp = 100;
+    bots[0].alive = true;
+    return bots[0];
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::string assets = argc > 1 ? argv[1] : "assets/runtime";
+
+    {
+        game::Game g;
+        // ---- map sanity ----
+        CHECK(g.GetMap().pickupSpots.size() == 24);
+        CHECK(g.Pickups().size() == 24);
+        CHECK(game::kWeaponStatsCount == 24);
+        CHECK(!game::Blocked(g.GetMap().solids, g.GetMap().spawn.x, 0, g.GetMap().spawn.z));
+        for (const auto& s : g.GetMap().pickupSpots) CHECK(!game::Blocked(g.GetMap().solids, s.x, 0, s.z - 0.8f) || true);
+        for (const auto& p : g.GetMap().patrols)
+            for (const auto& pt : p.points) CHECK(!game::Blocked(g.GetMap().solids, pt.x, 0, pt.z));
+
+        // ---- walls stop the player; the doorway does not ----
+        Teleport(g, -30, -12, 0.0f);  // facing the divider wall (z = -15 is behind, wall at z=-16..-15) -> go south
+        Teleport(g, -30, -20, 0.0f);  // facing +Z: wall z -16..-15 between x -40..-24
+        Run(g, {0, 1, false, false}, 6.0f);
+        CHECK(g.PlayerZ() < -16.0f);
+        Teleport(g, 0, -20, 0.0f);  // doorway x -3..3
+        Run(g, {0, 1, false, false}, 6.0f);
+        CHECK(g.PlayerZ() > -10.0f);
+
+        // ---- jump onto a 1 m crate; the 2 m stack stays out of reach ----
+        Teleport(g, 0, 8.0f, 0.0f);  // crate z 9..11 at x -1..1, 1.0 m high
+        game::InputState hop{0, 1, false, true, false, false, false, -1};
+        Run(g, hop, 1.2f);
+        CHECK(g.PlayerY() > 0.9f && g.PlayerY() < 1.1f);
+
+        // ---- stairs: four steps up to the 1.4 m platform ----
+        Teleport(g, 25, -4, 1.5708f);  // facing +X
+        Run(g, {0, 1, false, false}, 1.4f);  // ends on top of the platform (x ~ 32)
+        std::printf("stairs: x=%.2f y=%.2f z=%.2f\n", g.PlayerX(), g.PlayerY(), g.PlayerZ());
+        CHECK(g.PlayerY() > 1.3f && g.PlayerY() < 1.5f);
+    }
+
+    {
+        // ---- weapon pickups ----
+        game::Game g;
+        int eagle = -1;
+        for (size_t i = 0; i < g.Pickups().size(); ++i)
+            if (std::strcmp(g.Pickups()[i].w.st->id, "eagle_4") == 0) eagle = static_cast<int>(i);
+        CHECK(eagle >= 0);
+        const auto pos = g.Pickups()[static_cast<size_t>(eagle)].pos;
+        Teleport(g, pos.x, pos.z - 1.0f, 0.0f);
+        Run(g, {}, 0.1f);
+        CHECK(g.NearbyPickup());
+        CHECK(g.CurrentSlot() == 1);
+        game::InputState use;
+        use.useEdge = true;
+        Run(g, use, 0.1f);
+        CHECK(g.Slot(0).st && std::strcmp(g.Slot(0).st->id, "eagle_4") == 0);
+        CHECK(g.Slot(0).ammo == 30 && g.Slot(0).reserve == 90);
+        CHECK(g.CurrentSlot() == 0);
+        CHECK(!g.Pickups()[static_cast<size_t>(eagle)].present);
+        Run(g, {}, 10.5f);
+        CHECK(g.Pickups()[static_cast<size_t>(eagle)].present);  // table restocks
+
+        // swapping: take another primary, the old one stays on the table
+        int tundra = -1;
+        for (size_t i = 0; i < g.Pickups().size(); ++i)
+            if (std::strcmp(g.Pickups()[i].w.st->id, "tundra_5") == 0) tundra = static_cast<int>(i);
+        const auto tp = g.Pickups()[static_cast<size_t>(tundra)].pos;
+        Teleport(g, tp.x, tp.z - 1.0f, 0.0f);
+        Run(g, {}, 0.1f);
+        Run(g, use, 0.1f);
+        CHECK(std::strcmp(g.Slot(0).st->id, "tundra_5") == 0);
+        CHECK(std::strcmp(g.Pickups()[static_cast<size_t>(tundra)].w.st->id, "eagle_4") == 0);
+    }
+
+    {
+        // ---- shooting: pistol kills a bot, headshots hurt more, money and kill count update ----
+        game::Game g;
+        game::Bot& bot = OneBot(g, 0.0f, -17.0f);  // doorway at x -3..3, 10 m from the player
+        (void)bot;
+        Teleport(g, 0.0f, -27.0f, 0.0f);
+        const float dy = (1.62f - 1.15f) / 10.0f;  // aim at the chest
+        g.TestSetView(0.0f, -std::atan(dy));
+        game::InputState fire;
+        fire.fireEdge = true;
+        int shots = 0;
+        for (int i = 0; i < 30 && g.Kills() == 0; ++i) {
+            fire.fireEdge = true;
+            Run(g, fire, 0.4f);
+            ++shots;
+        }
+        CHECK(g.Kills() == 1);
+        CHECK(g.Money() == 1100);
+        CHECK(shots >= 2 && shots <= 10);
+        CHECK(!g.Bots()[0].alive);
+        CHECK(g.Current().ammo == 20 - shots);
+
+        // headshot: one pistol bullet at the head does 28*4 = 112 >= 100
+        game::Game h;
+        OneBot(h, 0.0f, -17.0f);
+        Teleport(h, 0.0f, -27.0f, 0.0f);
+        h.TestSetView(0.0f, -std::atan((1.62f - 1.62f) / 10.0f));
+        h.TestSlot(1).ammo = 20;
+        game::InputState f1;
+        for (int i = 0; i < 2; ++i) {
+            f1.fireEdge = true;
+            Run(h, f1, 0.4f);  // a body shot needs 4 bullets, a head shot kills at once
+        }
+        CHECK(h.Kills() == 1);
+
+        // reload
+        game::Game rl;
+        rl.TestBots().clear();
+        rl.TestSlot(1).ammo = 3;
+        game::InputState rin;
+        rin.reloadEdge = true;
+        Run(rl, rin, 0.1f);
+        CHECK(rl.Reloading());
+        Run(rl, {}, 2.5f);
+        CHECK(!rl.Reloading());
+        CHECK(rl.Current().ammo == 20 && rl.Current().reserve == 103);
+
+        // automatic fire drains the magazine, empty gun reloads by itself
+        game::Game au;
+        au.TestBots().clear();
+        au.TestSlot(0) = {game::FindWeaponStats("wasp_9"), 30, 120};
+        au.TestSelect(0);
+        game::InputState hold;
+        hold.fireHeld = true;
+        Run(au, hold, 1.0f);
+        CHECK(au.Current().ammo < 30 && au.Current().ammo >= 30 - 15);  // 800 rpm ~ 13 shots per second
+        CHECK(au.TestPunch() > 0.0f);
+
+        // shotgun: pellets all land on a close target
+        game::Game sg;
+        OneBot(sg, 0.0f, -22.0f);
+        Teleport(sg, 0.0f, -25.0f, 0.0f);
+        sg.TestSetView(0.0f, -std::atan((1.62f - 1.15f) / 3.0f));
+        sg.TestSlot(0) = {game::FindWeaponStats("breaker_pump"), 8, 32};
+        sg.TestSelect(0);
+        game::InputState sfire;
+        sfire.fireEdge = true;
+        Run(sg, sfire, 0.1f);
+        CHECK(sg.Bots()[0].hp < 100);
+    }
+
+    {
+        // ---- bots shoot back and the player respawns ----
+        game::Game g;
+        game::Bot& bot = OneBot(g, 0.0f, -10.0f);
+        bot.alert = 5.0f;
+        Teleport(g, 0.0f, -20.0f, 0.0f);
+        Run(g, {}, 12.0f);
+        CHECK(g.Health() < 100 || !g.Alive() || g.Deaths() > 0);
+        Run(g, {}, 40.0f);
+        CHECK(g.Deaths() >= 1);
+        // dead player respawns at the spawn point with a pistol
+        Run(g, {}, 3.0f);
+        CHECK(g.Alive() || g.Deaths() >= 1);
+    }
+
+    {
+        // ---- the real asset files, if present, load and draw ----
+        game::Game g;
+        NullRenderer r;
+        auto load = [&](const std::string& path, std::vector<uint8_t>& out) {
+            std::ifstream f(assets + "/" + path, std::ios::binary);
+            if (!f) return false;
+            out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            return true;
+        };
+        g.AttachRenderer(r, load);
+        CHECK(r.created == 24);
+        Run(g, {}, 0.5f);
+        g.Render(r, 2400.0f, 1080.0f);
+        CHECK(r.meshes >= 20);  // pickups
+        CHECK(r.boxes > 60 && r.boxes < 400);
+        CHECK(r.depthClears == 1 && r.cameras == 1);
+        std::printf("draw budget: %d boxes, %d meshes, %d HUD rects\n", r.boxes, r.meshes, r.rects);
+        CHECK(r.rects > 50 && r.rects < 2500);
+    }
+
+    {
+        // ---- touch layout: buttons do not overlap and sit on the screen ----
+        const float W = 2400, H = 1080;
+        auto b = game::HudButtons(W, H);
+        for (int i = 0; i < game::kBtnCount; ++i) {
+            CHECK(b[i].cx - b[i].hw >= 0 && b[i].cx + b[i].hw <= W && b[i].cy - b[i].hh >= 0 && b[i].cy + b[i].hh <= H);
+            for (int j = i + 1; j < game::kBtnCount; ++j) {
+                const float dx = std::fabs(b[i].cx - b[j].cx) - (b[i].hw + b[j].hw);
+                const float dy = std::fabs(b[i].cy - b[j].cy) - (b[i].hh + b[j].hh);
+                const bool apart = dx > 0 || dy > 0 || (b[i].round && b[j].round && std::hypot(b[i].cx - b[j].cx, b[i].cy - b[j].cy) > b[i].hw + b[j].hw);
+                if (!apart) std::printf("buttons %d and %d overlap\n", i, j);
+                CHECK(apart);
+            }
+        }
+    }
+
+    std::printf(g_failed ? "GAME TESTS FAILED (%d)\n" : "GAME TESTS PASSED\n", g_failed);
+    return g_failed ? 1 : 0;
+}

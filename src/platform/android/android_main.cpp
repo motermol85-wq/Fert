@@ -1,5 +1,6 @@
 // Android entry point (NativeActivity + android_native_app_glue).
 // Touch controls: left half = move stick, right half = look, buttons on the right = jump / fire.
+#include <android/asset_manager.h>
 #include <android/input.h>
 #include <android/looper.h>
 #include <android/native_activity.h>
@@ -12,12 +13,14 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "content/Content.h"
 #include "core/Log.h"
+#include "game/Game.h"
+#include "game/Hud.h"
 #include "game/Math.h"
-#include "game/Player.h"
-#include "game/Scene.h"
 #include "render/Quality.h"
 #include "render/RendererFactory.h"
 
@@ -29,7 +32,7 @@ double NowSeconds() {
     return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
 }
 
-enum class Role { None, Stick, Look, Jump, Fire };
+enum class Role { None, Stick, Look, Button };
 
 struct Pointer {
     int id = -1;
@@ -37,43 +40,31 @@ struct Pointer {
     float x = 0, y = 0;    // current, screen pixels
     float ox = 0, oy = 0;  // where it went down (stick origin)
     float lx = 0, ly = 0;  // previous (look delta)
+    int button = -1;       // game::Btn when role == Button
+    bool dragLook = false; // a button finger that also turns the view (fire)
 };
 
 struct App {
     android_app* app = nullptr;
     std::unique_ptr<render::IRenderer> renderer;
+    game::Game game;
+    game::InputState input;
     render::QualityTier tier = render::QualityTier::MobileMid;
     render::QualitySettings quality{};
     bool hasWindow = false;
     bool focused = false;
 
     float screenW = 1, screenH = 1;  // physical screen in pixels (touch coordinate space)
-    game::Player player;
-    Pointer pointers[8];
-    float lookDx = 0, lookDy = 0;  // accumulated this frame
-    bool jumpHeld = false, fireHeld = false;
+    Pointer pointers[10];
+    float lookDx = 0, lookDy = 0;  // accumulated this frame, screen pixels
 
-    double last = 0, accum = 0, spin = 0;
+    double last = 0, accum = 0;
     double fpsTimer = 0;
     int fpsFrames = 0;
     float fps = 0;
 };
 
 constexpr double kTick = 1.0 / 64.0;
-
-// ---- UI layout (all in screen pixels; unit = screen height) ----
-void ButtonCenters(const App& a, float& jx, float& jy, float& fx, float& fy) {
-    const float u = a.screenH;
-    jx = a.screenW - 0.13f * u;
-    jy = a.screenH - 0.50f * u;
-    fx = a.screenW - 0.33f * u;
-    fy = a.screenH - 0.20f * u;
-}
-
-bool InCircle(float x, float y, float cx, float cy, float r) {
-    const float dx = x - cx, dy = y - cy;
-    return dx * dx + dy * dy <= r * r;
-}
 
 void HideSystemUi(android_app* app) {
     ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
@@ -107,6 +98,8 @@ void HideSystemUi(android_app* app) {
     if (attached) vm->DetachCurrentThread();
 }
 
+bool LoadAsset(android_app* app, const std::string& path, std::vector<uint8_t>& out);
+
 void StartRenderer(App& a) {
     ANativeWindow* win = a.app->window;
     if (!win) return;
@@ -129,10 +122,26 @@ void StartRenderer(App& a) {
         a.renderer.reset();
         return;
     }
+    a.game.AttachRenderer(*a.renderer, [&a](const std::string& p, std::vector<uint8_t>& out) {
+        return LoadAsset(a.app, p, out);
+    });
     a.last = NowSeconds();
 }
 
 void StopRenderer(App& a) { a.renderer.reset(); }
+
+bool LoadAsset(android_app* app, const std::string& path, std::vector<uint8_t>& out) {
+    AAsset* asset = AAssetManager_open(app->activity->assetManager, path.c_str(), AASSET_MODE_BUFFER);
+    if (!asset) {
+        core::Log("asset missing: %s", path.c_str());
+        return false;
+    }
+    const off_t len = AAsset_getLength(asset);
+    out.resize(static_cast<size_t>(len));
+    const int n = AAsset_read(asset, out.data(), static_cast<size_t>(len));
+    AAsset_close(asset);
+    return n == len;
+}
 
 void OnCmd(android_app* app, int32_t cmd) {
     auto* a = static_cast<App*>(app->userData);
@@ -166,6 +175,19 @@ Pointer* FindPointer(App& a, int id) {
     return nullptr;
 }
 
+void PressButton(App& a, game::Btn b) {
+    using game::Btn;
+    switch (b) {
+        case Btn::Fire: a.input.fireEdge = true; break;
+        case Btn::Reload: a.input.reloadEdge = true; break;
+        case Btn::Use: a.input.useEdge = true; break;
+        case Btn::Slot0: a.input.selectEdge = 0; break;
+        case Btn::Slot1: a.input.selectEdge = 1; break;
+        case Btn::Slot2: a.input.selectEdge = 2; break;
+        default: break;
+    }
+}
+
 void PointerDown(App& a, int id, float x, float y) {
     Pointer* slot = nullptr;
     for (auto& p : a.pointers)
@@ -174,21 +196,23 @@ void PointerDown(App& a, int id, float x, float y) {
             break;
         }
     if (!slot) return;
-    float jx, jy, fx, fy;
-    ButtonCenters(a, jx, jy, fx, fy);
-    const float br = 0.11f * a.screenH;  // a little larger than drawn: easy to hit
     *slot = Pointer{};
     slot->id = id;
     slot->x = slot->ox = slot->lx = x;
     slot->y = slot->oy = slot->ly = y;
-    if (InCircle(x, y, jx, jy, br))
-        slot->role = Role::Jump;
-    else if (InCircle(x, y, fx, fy, br))
-        slot->role = Role::Fire;
-    else if (x < a.screenW * 0.5f)
-        slot->role = Role::Stick;
-    else
-        slot->role = Role::Look;
+
+    const auto buttons = game::HudButtons(a.screenW, a.screenH);
+    for (const auto& b : buttons) {
+        if (b.id == game::Btn::Use && !a.game.NearbyPickup()) continue;
+        if (game::HitButton(b, x, y, 1.15f)) {
+            slot->role = Role::Button;
+            slot->button = static_cast<int>(b.id);
+            slot->dragLook = (b.id == game::Btn::Fire);
+            PressButton(a, b.id);
+            return;
+        }
+    }
+    slot->role = x < a.screenW * 0.45f ? Role::Stick : Role::Look;
 }
 
 int32_t OnInput(android_app* app, AInputEvent* ev) {
@@ -212,12 +236,12 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
                 if (!p) continue;
                 p->x = AMotionEvent_getX(ev, i);
                 p->y = AMotionEvent_getY(ev, i);
-                if (p->role == Role::Look) {
+                if (p->role == Role::Look || (p->role == Role::Button && p->dragLook)) {
                     a->lookDx += p->x - p->lx;
                     a->lookDy += p->y - p->ly;
-                    p->lx = p->x;
-                    p->ly = p->y;
                 }
+                p->lx = p->x;
+                p->ly = p->y;
             }
             break;
         }
@@ -237,9 +261,10 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
     return 1;
 }
 
-void Simulate(App& a, double dt) {
-    float mx = 0, mz = 0;
-    bool jump = false, fire = false;
+// Turns the current finger positions into move / hold state for the game.
+void GatherHeldInput(App& a) {
+    a.input.moveX = a.input.moveZ = 0;
+    a.input.fireHeld = a.input.jumpHeld = false;
     const float r = 0.17f * a.screenH;
     for (const auto& p : a.pointers) {
         if (p.id < 0) continue;
@@ -251,83 +276,34 @@ void Simulate(App& a, double dt) {
                 dy /= len;
             }
             if (len > 0.08f) {
-                mx = dx;
-                mz = -dy;
+                a.input.moveX = dx;
+                a.input.moveZ = -dy;
             }
-        } else if (p.role == Role::Jump) {
-            jump = true;
-        } else if (p.role == Role::Fire) {
-            fire = true;
+        } else if (p.role == Role::Button) {
+            if (p.button == static_cast<int>(game::Btn::Fire)) a.input.fireHeld = true;
+            if (p.button == static_cast<int>(game::Btn::Jump)) a.input.jumpHeld = true;
         }
     }
-    a.jumpHeld = jump;
-    a.fireHeld = fire;
-
-    // A full-height swipe turns the view about 130 degrees.
-    const float k = 2.3f / a.screenH;
-    a.player.Look(a.lookDx * k, -a.lookDy * k);
-    a.lookDx = a.lookDy = 0;
-    a.player.Step(static_cast<float>(dt), mx, mz, jump);
-}
-
-void DrawHud(App& a) {
-    render::IRenderer& r = *a.renderer;
-    const float sx = static_cast<float>(r.Width()) / a.screenW;  // screen px -> buffer px
-    const float sy = static_cast<float>(r.Height()) / a.screenH;
-    auto rect = [&](float cx, float cy, float half, float R, float G, float B, float A) {
-        r.DrawRect2D((cx - half) * sx, (cy - half) * sy, half * 2 * sx, half * 2 * sy, R, G, B, A);
-    };
-
-    // crosshair
-    const float cx = a.screenW * 0.5f, cy = a.screenH * 0.5f, u = a.screenH;
-    r.DrawRect2D((cx - 0.002f * u) * sx, (cy - 0.020f * u) * sy, 0.004f * u * sx, 0.012f * u * sy, 1, 1, 1, 0.9f);
-    r.DrawRect2D((cx - 0.002f * u) * sx, (cy + 0.008f * u) * sy, 0.004f * u * sx, 0.012f * u * sy, 1, 1, 1, 0.9f);
-    r.DrawRect2D((cx - 0.020f * u) * sx, (cy - 0.002f * u) * sy, 0.012f * u * sx, 0.004f * u * sy, 1, 1, 1, 0.9f);
-    r.DrawRect2D((cx + 0.008f * u) * sx, (cy - 0.002f * u) * sy, 0.012f * u * sx, 0.004f * u * sy, 1, 1, 1, 0.9f);
-
-    // stick: base at its anchor (or a resting spot), knob at the finger
-    float bx = 0.20f * u, by = a.screenH - 0.26f * u, kx = bx, ky = by;
-    for (const auto& p : a.pointers) {
-        if (p.id >= 0 && p.role == Role::Stick) {
-            bx = p.ox;
-            by = p.oy;
-            float dx = p.x - p.ox, dy = p.y - p.oy;
-            const float len = std::sqrt(dx * dx + dy * dy), lim = 0.17f * u;
-            if (len > lim) {
-                dx *= lim / len;
-                dy *= lim / len;
-            }
-            kx = bx + dx;
-            ky = by + dy;
-        }
-    }
-    rect(bx, by, 0.17f * u, 1, 1, 1, 0.10f);
-    rect(kx, ky, 0.07f * u, 1, 1, 1, 0.35f);
-
-    float jx, jy, fx, fy;
-    ButtonCenters(a, jx, jy, fx, fy);
-    rect(jx, jy, 0.085f * u, 1, 1, 1, a.jumpHeld ? 0.45f : 0.22f);
-    rect(fx, fy, 0.095f * u, 0.95f, 0.25f, 0.2f, a.fireHeld ? 0.70f : 0.40f);
 }
 
 void Frame(App& a) {
     const double now = NowSeconds();
-    double dt = now - a.last;
+    double dt = std::min(now - a.last, 0.1);
     a.last = now;
-    dt = std::min(dt, 0.1);
+
+    GatherHeldInput(a);
+    // A full-height swipe turns the view about 130 degrees.
+    const float k = 2.3f / a.screenH;
+    a.game.Look(a.lookDx * k, -a.lookDy * k);
+    a.lookDx = a.lookDy = 0;
+
     a.accum += dt;
     while (a.accum >= kTick) {
-        Simulate(a, kTick);
+        a.game.Update(static_cast<float>(kTick), a.input);
         a.accum -= kTick;
     }
-    a.spin += dt * 0.8;
 
-    render::IRenderer& r = *a.renderer;
-    const render::Mat4 proj = gm::ProjectionH(90.0f, r.Aspect());
-    r.BeginFrame(a.player.View(), proj, a.player.Eye());
-    game::DrawScene(r, static_cast<float>(a.spin));
-    DrawHud(a);
-    r.EndFrame();
+    a.game.Render(*a.renderer, a.screenW, a.screenH);
 
     ++a.fpsFrames;
     a.fpsTimer += dt;

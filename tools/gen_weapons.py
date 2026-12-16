@@ -12,7 +12,7 @@ import os
 import re
 import sys
 
-from weaponlib import Builder, export_glb, validate_glb
+from weaponlib import Builder, export_glb, export_wmesh, validate_glb
 
 WOOD = (0.34, 0.20, 0.09)
 POLY = (0.07, 0.07, 0.08)
@@ -510,6 +510,8 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "..", "assets", "models", "weapons")
     os.makedirs(out_dir, exist_ok=True)
+    runtime_dir = os.path.join(here, "..", "assets", "runtime", "weapons")  # packed into the APK
+    os.makedirs(runtime_dir, exist_ok=True)
 
     ids = catalogue_ids()
     missing = [i for i in ids if i not in WEAPONS]
@@ -523,6 +525,7 @@ def main():
         b = build(wid)
         path = os.path.join(out_dir, f"{wid}.glb")
         size = export_glb(path, b, extras={"class": cls, "weapon_id": wid})
+        export_wmesh(os.path.join(runtime_dir, f"{wid}.wmesh"), b)
         info = validate_glb(path)
         length = float(info["max"][2] - info["min"][2]) if cls not in ("grenade",) else float(info["max"][1] - info["min"][1])
         total_tris += info["triangles"]

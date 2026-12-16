@@ -7,7 +7,7 @@
         android:allowBackup="false"
         android:hasCode="false"
         android:label="Tactical FPS"
-        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        android:theme="@style/GameTheme">
 
         <activity
             android:name="android.app.NativeActivity"
