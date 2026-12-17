@@ -116,11 +116,45 @@ std::array<HudButton, kBtnCount> HudButtons(float W, float H) {
     b[1] = {Btn::Jump, W - 0.09f * u, H - 0.50f * u, 0.075f * u, 0.075f * u, true};
     b[2] = {Btn::Reload, W - 0.45f * u, H - 0.13f * u, 0.065f * u, 0.065f * u, true};
     b[3] = {Btn::Use, W - 0.40f * u, H - 0.41f * u, 0.07f * u, 0.07f * u, true};
+    b[7] = {Btn::Buy, W - 0.09f * u, H - 0.72f * u, 0.06f * u, 0.06f * u, true};
     const float hw = 0.10f * u, hh = 0.05f * u, gap = 0.02f * u;
     for (int i = 0; i < 3; ++i)
         b[4 + i] = {static_cast<Btn>(static_cast<int>(Btn::Slot0) + i),
                     W - 0.05f * u - hw - static_cast<float>(2 - i) * (2.0f * hw + gap), 0.04f * u + hh, hw, hh, false};
     return b;
+}
+
+MenuLayout BuyMenuLayout(float W, float H) {
+    const float u = H;
+    MenuLayout m{};
+    const float pw = 1.6f * u, ph = 0.88f * u;
+    m.panel = {(W - pw) * 0.5f, 0.06f * u, pw, ph};
+    m.close = {m.panel.x + pw - 0.10f * u, m.panel.y + 0.01f * u, 0.09f * u, 0.09f * u};
+    const float tabW = (pw - 0.04f * u - 0.12f * u - 4.0f * 0.01f * u) / static_cast<float>(kMenuTabs);
+    for (int i = 0; i < kMenuTabs; ++i)
+        m.tabs[i] = {m.panel.x + 0.02f * u + static_cast<float>(i) * (tabW + 0.01f * u), m.panel.y + 0.01f * u, tabW, 0.09f * u};
+    const float gridW = pw - 0.04f * u, gap = 0.015f * u;
+    const float iw = (gridW - 2.0f * gap) / 3.0f, ih = 0.30f * u;
+    for (int i = 0; i < kMenuItems; ++i)
+        m.items[i] = {m.panel.x + 0.02f * u + static_cast<float>(i % 3) * (iw + gap),
+                      m.panel.y + 0.14f * u + static_cast<float>(i / 3) * (ih + gap), iw, ih};
+    return m;
+}
+
+int BuyMenuItem(int tab, int cell) {
+    // indices into kWeaponStats: 1-5 pistols, 6-10 SMGs, 11-16 rifles, 17-19 snipers, 20-22 shotguns, 23 machine gun
+    static const int first[kMenuTabs] = {1, 6, 11, 17, 20};
+    static const int count[kMenuTabs] = {5, 5, 6, 3, 3};
+    if (tab < 0 || tab >= kMenuTabs || cell < 0) return -1;
+    if (cell < count[tab]) return first[tab] + cell;
+    if (tab == 4 && cell == 3) return 23;
+    if (tab == 4 && cell == 4) return kBuyArmor;
+    return -1;
+}
+
+const char* BuyMenuTabName(int tab) {
+    static const char* names[kMenuTabs] = {"PISTOLS", "SMG", "RIFLES", "SNIPERS", "HEAVY"};
+    return tab >= 0 && tab < kMenuTabs ? names[tab] : "";
 }
 
 bool HitButton(const HudButton& b, float x, float y, float slop) {
@@ -208,6 +242,10 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         Text(ui, buf, W * 0.5f - 0.06f * u, by, 0.012f * u, 2, hp > 30 ? 1.0f : 1.0f, hp > 30 ? 1.0f : 0.3f,
              hp > 30 ? 1.0f : 0.3f, 1.0f);
         Text(ui, "HP", W * 0.5f - 0.06f * u, by + 0.015f * u, 0.0045f * u, 0, 0.7f, 0.9f, 0.7f, 1.0f);
+        if (g.Armor() > 0) {
+            std::snprintf(buf, sizeof(buf), "AR %d", g.Armor());
+            Text(ui, buf, W * 0.5f - 0.06f * u, by + 0.065f * u, 0.0045f * u, 0, 0.5f, 0.75f, 1.0f, 1.0f);
+        }
         const WeaponInstance& w = g.Current();
         if (w.st && !w.st->melee) {
             std::snprintf(buf, sizeof(buf), "%d", w.ammo);
@@ -247,6 +285,9 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         const HudButton& rel = buttons[2];
         ui.Disc(rel.cx, rel.cy, rel.hw, 1, 1, 1, 0.22f);
         Text(ui, "RELOAD", rel.cx, rel.cy - 0.007f * u, 0.0026f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& buy = buttons[7];
+        ui.Disc(buy.cx, buy.cy, buy.hw, 0.95f, 0.8f, 0.2f, 0.35f);
+        Text(ui, "BUY", buy.cx, buy.cy - 0.008f * u, 0.0032f * u, 1, 1, 1, 1, 1.0f);
         if (g.NearbyPickup()) {
             const HudButton& use = buttons[3];
             const float pulse = 0.55f + 0.2f * std::sin(g.Time() * 8.0f);
@@ -266,6 +307,53 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
             Text(ui, f.text, W * 0.5f, y, 0.0038f * u, 1, 1.0f, 1.0f, 1.0f, std::min(1.0f, f.life));
             y += 0.055f * u;
         }
+    }
+
+    // ---- buy menu ----
+    if (g.MenuOpen()) {
+        const MenuLayout m = BuyMenuLayout(W, H);
+        ui.Rect(0, 0, W, H, 0, 0, 0, 0.6f);
+        ui.Rect(m.panel.x, m.panel.y, m.panel.w, m.panel.h, 0.08f, 0.09f, 0.11f, 0.95f);
+        for (int i = 0; i < kMenuTabs; ++i) {
+            const bool sel = g.MenuTab() == i;
+            ui.Rect(m.tabs[i].x, m.tabs[i].y, m.tabs[i].w, m.tabs[i].h, sel ? 0.95f : 0.2f, sel ? 0.7f : 0.22f, sel ? 0.2f : 0.25f, 1.0f);
+            Text(ui, BuyMenuTabName(i), m.tabs[i].x + m.tabs[i].w * 0.5f, m.tabs[i].y + 0.026f * u, 0.0042f * u, 1,
+                 sel ? 0.0f : 1.0f, sel ? 0.0f : 1.0f, sel ? 0.0f : 1.0f, 1.0f, !sel);
+        }
+        ui.Rect(m.close.x, m.close.y, m.close.w, m.close.h, 0.7f, 0.2f, 0.2f, 1.0f);
+        Text(ui, "X", m.close.x + m.close.w * 0.5f, m.close.y + 0.022f * u, 0.0062f * u, 1, 1, 1, 1, 1.0f);
+
+        for (int i = 0; i < kMenuItems; ++i) {
+            const int item = BuyMenuItem(g.MenuTab(), i);
+            const MenuRect& r = m.items[i];
+            if (item == -1) continue;
+            const bool armor = item == kBuyArmor;
+            const WeaponStats* ws = armor ? nullptr : &kWeaponStats[item];
+            const int price = armor ? kArmorPrice : ws->price;
+            const bool owned = ws && g.Owns(ws);
+            const bool afford = g.Money() >= price && g.InBuyZone() && !owned && !(armor && g.Armor() >= 100);
+            ui.Rect(r.x, r.y, r.w, r.h, afford ? 0.18f : 0.12f, afford ? 0.20f : 0.13f, afford ? 0.24f : 0.15f, 1.0f);
+            const float k = afford ? 1.0f : 0.45f;
+            Text(ui, armor ? "KEVLAR VEST" : g.WeaponName(*ws), r.x + 0.02f * u, r.y + 0.02f * u, 0.0050f * u, 0, k, k, k, 1.0f);
+            char buf[64];
+            if (armor) {
+                std::snprintf(buf, sizeof(buf), "ABSORBS HALF OF DAMAGE");
+                Text(ui, buf, r.x + 0.02f * u, r.y + 0.11f * u, 0.0034f * u, 0, 0.7f, 0.8f, 0.9f, 1.0f);
+            } else {
+                std::snprintf(buf, sizeof(buf), "DMG %d%s", ws->damage, ws->pellets > 1 ? " X PELLETS" : "");
+                Text(ui, buf, r.x + 0.02f * u, r.y + 0.10f * u, 0.0034f * u, 0, 0.7f, 0.8f, 0.9f, 1.0f);
+                std::snprintf(buf, sizeof(buf), "RATE %d  MAG %d", ws->rpm, ws->mag);
+                Text(ui, buf, r.x + 0.02f * u, r.y + 0.15f * u, 0.0034f * u, 0, 0.7f, 0.8f, 0.9f, 1.0f);
+            }
+            std::snprintf(buf, sizeof(buf), owned ? "OWNED" : "$%d", price);
+            Text(ui, buf, r.x + r.w - 0.02f * u, r.y + r.h - 0.07f * u, 0.0055f * u, 2, owned ? 0.4f : 1.0f * k,
+                 owned ? 1.0f : 0.85f * k, owned ? 0.4f : 0.3f * k, 1.0f);
+        }
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "$%d", g.Money());
+        Text(ui, buf, m.panel.x + 0.02f * u, m.panel.y + m.panel.h - 0.075f * u, 0.0065f * u, 0, 1.0f, 0.85f, 0.3f, 1.0f);
+        if (!g.InBuyZone())
+            Text(ui, "BUY ONLY IN THE SPAWN AREA", m.panel.x + m.panel.w - 0.02f * u, m.panel.y + m.panel.h - 0.065f * u, 0.0045f * u, 2, 1.0f, 0.4f, 0.3f, 1.0f);
     }
 
     // ---- death overlay ----

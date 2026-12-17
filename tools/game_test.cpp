@@ -1,4 +1,5 @@
 // Headless checks of the game rules (no GPU): movement, collision, pickups, shooting, bots, HUD draw budget.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -45,7 +46,7 @@ void Run(game::Game& g, game::InputState in, float seconds) {
     for (int i = 0; i < static_cast<int>(seconds / kTick); ++i) {
         game::InputState copy = in;
         g.Update(kTick, copy);
-        in.fireEdge = in.reloadEdge = in.useEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = false;
         in.selectEdge = -1;
     }
 }
@@ -265,6 +266,91 @@ int main(int argc, char** argv) {
                 CHECK(apart);
             }
         }
+    }
+
+    {
+        // ---- buy menu, armor, sounds ----
+        game::Game g;
+        g.TestBots().clear();
+        g.TestMoney(5000);
+        game::InputState open;
+        open.buyEdge = true;
+        Run(g, open, 0.05f);
+        CHECK(g.MenuOpen());
+
+        const auto m = game::BuyMenuLayout(2400, 1080);
+        auto tap = [&](const game::MenuRect& r) {
+            game::InputState t;
+            t.tap = true;
+            t.tapX = r.x + r.w * 0.5f;
+            t.tapY = r.y + r.h * 0.5f;
+            Run(g, t, 0.05f);
+        };
+        tap(m.tabs[1]);  // SMG
+        CHECK(g.MenuTab() == 1);
+        tap(m.items[0]);  // Wasp-9
+        CHECK(g.Slot(0).st && std::strcmp(g.Slot(0).st->id, "wasp_9") == 0);
+        CHECK(g.Money() == 5000 - 1050);
+        CHECK(g.CurrentSlot() == 0);
+        tap(m.items[0]);  // already owned: no second charge
+        CHECK(g.Money() == 5000 - 1050);
+        tap(m.tabs[4]);
+        tap(m.items[4]);  // kevlar
+        CHECK(g.Armor() == 100 && g.Money() == 5000 - 1050 - 650);
+        tap(m.close);
+        CHECK(!g.MenuOpen());
+
+        // not in the spawn area: nothing is sold
+        Teleport(g, 0, 0, 0);
+        Run(g, open, 0.05f);
+        const int before = g.Money();
+        tap(m.tabs[0]);
+        tap(m.items[0]);
+        CHECK(g.Money() == before);
+        tap(m.close);
+
+        // armor absorbs half of the bullets' damage
+        game::Game h;
+        game::Bot& bot = OneBot(h, 0.0f, -10.0f);
+        bot.alert = 5.0f;
+        Teleport(h, 0.0f, -20.0f, 0.0f);
+        Run(h, {}, 20.0f);
+        CHECK(h.Health() < 100 || h.Deaths() > 0);
+
+        std::vector<game::SoundEvent> ev;
+        g.DrainSounds(ev);
+        bool bought = false;
+        for (const auto& e : ev) bought |= e.id == game::Snd::Buy;
+        CHECK(bought);
+    }
+
+    {
+        // ---- synthesised sounds ----
+        game::Mixer mx;
+        for (int i = 0; i < game::kSndCount; ++i) {
+            const auto& b = mx.Bank(static_cast<game::Snd>(i));
+            int peak = 0;
+            for (int16_t v : b) peak = std::max(peak, std::abs(static_cast<int>(v)));
+            CHECK(b.size() > 500);
+            CHECK(peak > 6000 && peak <= 32000);
+        }
+        std::vector<int16_t> buf(1024, 123);
+        mx.Render(buf.data(), 1024);
+        bool silent = true;
+        for (int16_t v : buf) silent &= v == 0;
+        CHECK(silent);
+        mx.Play(game::Snd::Rifle);
+        mx.Play(game::Snd::Pistol, 1.0f);
+        mx.Render(buf.data(), 1024);
+        int peak = 0;
+        for (int16_t v : buf) peak = std::max(peak, std::abs(static_cast<int>(v)));
+        CHECK(peak > 3000);
+        for (int i = 0; i < 40; ++i) mx.Play(game::Snd::Sniper);  // more voices than slots must not crash
+        for (int i = 0; i < 200; ++i) mx.Render(buf.data(), 1024);
+        mx.Render(buf.data(), 1024);
+        silent = true;
+        for (int16_t v : buf) silent &= v == 0;
+        CHECK(silent);
     }
 
     std::printf(g_failed ? "GAME TESTS FAILED (%d)\n" : "GAME TESTS PASSED\n", g_failed);

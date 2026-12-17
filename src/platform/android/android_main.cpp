@@ -1,5 +1,6 @@
 // Android entry point (NativeActivity + android_native_app_glue).
 // Touch controls: left half = move stick, right half = look, buttons on the right = jump / fire.
+#include <aaudio/AAudio.h>
 #include <android/asset_manager.h>
 #include <android/input.h>
 #include <android/looper.h>
@@ -18,6 +19,7 @@
 
 #include "content/Content.h"
 #include "core/Log.h"
+#include "game/Audio.h"
 #include "game/Game.h"
 #include "game/Hud.h"
 #include "game/Math.h"
@@ -48,6 +50,9 @@ struct App {
     android_app* app = nullptr;
     std::unique_ptr<render::IRenderer> renderer;
     game::Game game;
+    game::Mixer mixer;
+    AAudioStream* audio = nullptr;
+    std::vector<game::SoundEvent> sounds;
     game::InputState input;
     render::QualityTier tier = render::QualityTier::MobileMid;
     render::QualitySettings quality{};
@@ -99,6 +104,39 @@ void HideSystemUi(android_app* app) {
 }
 
 bool LoadAsset(android_app* app, const std::string& path, std::vector<uint8_t>& out);
+
+aaudio_data_callback_result_t AudioCallback(AAudioStream*, void* user, void* data, int32_t frames) {
+    static_cast<game::Mixer*>(user)->Render(static_cast<int16_t*>(data), frames);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+void StartAudio(App& a) {
+    if (a.audio) return;
+    AAudioStreamBuilder* b = nullptr;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
+    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(b, 1);
+    AAudioStreamBuilder_setSampleRate(b, game::Mixer::kRate);
+    AAudioStreamBuilder_setDataCallback(b, AudioCallback, &a.mixer);
+    AAudioStream* st = nullptr;
+    if (AAudioStreamBuilder_openStream(b, &st) == AAUDIO_OK) {
+        AAudioStream_requestStart(st);
+        a.audio = st;
+        core::Log("Audio: %d Hz", AAudioStream_getSampleRate(st));
+    } else {
+        core::Log("Audio: could not open an output stream");
+    }
+    AAudioStreamBuilder_delete(b);
+}
+
+void StopAudio(App& a) {
+    if (!a.audio) return;
+    AAudioStream_requestStop(a.audio);
+    AAudioStream_close(a.audio);
+    a.audio = nullptr;
+}
 
 void StartRenderer(App& a) {
     ANativeWindow* win = a.app->window;
@@ -157,11 +195,13 @@ void OnCmd(android_app* app, int32_t cmd) {
             break;
         case APP_CMD_GAINED_FOCUS:
             a->focused = true;
+            StartAudio(*a);
             HideSystemUi(app);
             a->last = NowSeconds();
             break;
         case APP_CMD_LOST_FOCUS:
             a->focused = false;
+            StopAudio(*a);
             for (auto& p : a->pointers) p = Pointer{};
             break;
         default:
@@ -184,6 +224,7 @@ void PressButton(App& a, game::Btn b) {
         case Btn::Slot0: a.input.selectEdge = 0; break;
         case Btn::Slot1: a.input.selectEdge = 1; break;
         case Btn::Slot2: a.input.selectEdge = 2; break;
+        case Btn::Buy: a.input.buyEdge = true; break;
         default: break;
     }
 }
@@ -200,6 +241,14 @@ void PointerDown(App& a, int id, float x, float y) {
     slot->id = id;
     slot->x = slot->ox = slot->lx = x;
     slot->y = slot->oy = slot->ly = y;
+
+    if (a.game.MenuOpen()) {  // the buy menu takes every touch
+        a.input.tap = true;
+        a.input.tapX = x;
+        a.input.tapY = y;
+        *slot = Pointer{};
+        return;
+    }
 
     const auto buttons = game::HudButtons(a.screenW, a.screenH);
     for (const auto& b : buttons) {
@@ -305,6 +354,10 @@ void Frame(App& a) {
 
     a.game.Render(*a.renderer, a.screenW, a.screenH);
 
+    a.sounds.clear();
+    a.game.DrainSounds(a.sounds);
+    for (const game::SoundEvent& e : a.sounds) a.mixer.Play(e.id, e.gain);
+
     ++a.fpsFrames;
     a.fpsTimer += dt;
     if (a.fpsTimer >= 2.0) {
@@ -343,6 +396,7 @@ void android_main(android_app* app) {
         while (ALooper_pollOnce(isActive() ? 0 : -1, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
             if (source) source->process(app, source);
             if (app->destroyRequested) {
+                StopAudio(a);
                 StopRenderer(a);
                 return;
             }

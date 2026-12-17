@@ -37,6 +37,16 @@ const Part kParts[] = {
 };
 const Aabb kBotGun{0.12f, 1.02f, 0.10f, 0.20f, 1.12f, 0.66f};  // visual only
 
+// Gear without hitboxes: vest, head wrap, boots, backpack, belt.
+const Part kBotGear[] = {
+    {{-0.27f, 0.95f, -0.18f, 0.27f, 1.40f, 0.18f}, 0.0f, {0.40f, 0.35f, 0.26f}},   // plate vest
+    {{-0.145f, 1.48f, -0.145f, 0.145f, 1.60f, 0.145f}, 0.0f, {0.55f, 0.48f, 0.36f}},  // wrap over the mouth
+    {{-0.21f, 0.00f, -0.14f, -0.01f, 0.14f, 0.18f}, 0.0f, {0.07f, 0.07f, 0.08f}},  // boots
+    {{0.01f, 0.00f, -0.14f, 0.21f, 0.14f, 0.18f}, 0.0f, {0.07f, 0.07f, 0.08f}},
+    {{-0.16f, 0.95f, -0.27f, 0.16f, 1.35f, -0.15f}, 0.0f, {0.18f, 0.20f, 0.14f}},  // backpack
+    {{-0.25f, 0.82f, -0.16f, 0.25f, 0.91f, 0.16f}, 0.0f, {0.16f, 0.12f, 0.09f}},   // belt
+};
+
 struct SlotLook {
     Float3 off;  // weapon origin relative to the camera
 };
@@ -110,6 +120,8 @@ void Game::Respawn() {
     yaw_ = map_.spawnYaw;
     pitch_ = punch_ = punchYaw_ = 0;
     hp_ = 100;
+    armor_ = 0;
+    menuOpen_ = false;
     alive_ = true;
     deadT_ = 0;
     hurt_ = 0;
@@ -187,6 +199,7 @@ void Game::StartReload() {
     if (!w.st || w.st->melee || reloading_ || w.ammo >= w.st->mag || w.reserve <= 0) return;
     reloading_ = true;
     reloadT_ = w.st->reload;
+    Emit(Snd::Reload);
 }
 
 void Game::FinishReload() {
@@ -265,6 +278,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         b.hitFlash = 0.12f;
         hitMarker_ = 0.18f;
         lastKill_ = false;
+        Emit(b.hp <= 0 ? Snd::Kill : Snd::Hit);
         if (b.hp <= 0) {
             b.alive = false;
             b.deadT = 0;
@@ -288,6 +302,8 @@ void Game::Fire() {
     float spread = st.spread + speedFrac_ * (st.pellets > 1 ? 0.6f : 2.4f) + (body_.onGround ? 0.0f : 3.5f) + bloom_;
     if (st.damage >= 80) spread += speedFrac_ * 5.0f;  // snipers are inaccurate on the move
     for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
+    const int si = StatsIndex(&st);
+    Emit(si <= 5 ? Snd::Pistol : si <= 10 ? Snd::Smg : si <= 16 ? Snd::Rifle : si <= 19 ? Snd::Sniper : si <= 22 ? Snd::Shotgun : Snd::Lmg);
 
     bloom_ = std::min(bloom_ + st.kick * 0.3f, 3.0f);
     punch_ = std::min(punch_ + st.kick * kDeg, 12.0f * kDeg);
@@ -299,13 +315,20 @@ void Game::Fire() {
 void Game::Melee() {
     fireCd_ = 60.0f / static_cast<float>(slots_[cur_].st->rpm);
     meleeAnim_ = 1.0f;
+    Emit(Snd::Knife);
     CastBullet(Eye(), AimDir(), slots_[cur_].st->damage, 1.9f, false);
 }
 
 void Game::DamagePlayer(int amount) {
     if (!alive_) return;
+    if (armor_ > 0) {  // vest takes half of the damage
+        const int absorbed = std::min(armor_, amount / 2);
+        armor_ -= absorbed;
+        amount -= absorbed;
+    }
     hp_ -= amount;
     hurt_ = 0.6f;
+    Emit(Snd::Hurt, 0.9f);
     if (hp_ <= 0) {
         hp_ = 0;
         alive_ = false;
@@ -317,6 +340,7 @@ void Game::DamagePlayer(int amount) {
 }
 
 void Game::BotShoot(Bot& b, float dist) {
+    Emit(Snd::BotShot, std::clamp(1.1f - dist / 38.0f, 0.15f, 1.0f));
     const float chance = std::clamp(0.75f - dist * 0.022f, 0.12f, 0.65f);
     if (Rand() < chance) DamagePlayer(5 + static_cast<int>(Rand() * 5.0f));
     (void)b;
@@ -394,6 +418,56 @@ void Game::UpdateBots(float dt) {
     }
 }
 
+void Game::Buy(int item) {
+    if (!alive_) return;
+    if (!InBuyZone()) {
+        PushFeed("BUY ONLY IN THE SPAWN AREA");
+        return;
+    }
+    if (item == kBuyArmor) {
+        if (armor_ >= 100) return;
+        if (money_ < kArmorPrice) {
+            PushFeed("NOT ENOUGH MONEY");
+            return;
+        }
+        money_ -= kArmorPrice;
+        armor_ = 100;
+        PushFeed("BOUGHT KEVLAR VEST");
+        Emit(Snd::Buy);
+        return;
+    }
+    if (item <= 0 || item >= static_cast<int>(kWeaponStatsCount)) return;
+    const WeaponStats& st = kWeaponStats[item];
+    if (slots_[st.slot].st == &st) return;  // already carrying it
+    if (money_ < st.price) {
+        PushFeed("NOT ENOUGH MONEY");
+        return;
+    }
+    money_ -= st.price;
+    slots_[st.slot] = {&st, st.mag, st.reserve};
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "BOUGHT %s", WeaponName(st));
+    PushFeed(buf);
+    Emit(Snd::Buy);
+    cur_ = -1;
+    Select(st.slot);
+}
+
+void Game::HandleMenuTap(float x, float y) {
+    const MenuLayout m = BuyMenuLayout(screenW_, screenH_);
+    if (m.close.Hit(x, y) || !m.panel.Hit(x, y)) {
+        menuOpen_ = false;
+        return;
+    }
+    for (int i = 0; i < kMenuTabs; ++i)
+        if (m.tabs[i].Hit(x, y)) menuTab_ = i;
+    for (int i = 0; i < kMenuItems; ++i)
+        if (m.items[i].Hit(x, y)) {
+            const int item = BuyMenuItem(menuTab_, i);
+            if (item != -1) Buy(item);
+        }
+}
+
 int Game::FindNearbyPickup() const {
     int best = -1;
     float bestD = 2.2f * 2.2f;
@@ -427,6 +501,7 @@ void Game::TakePickup(int i) {
     PushFeed(buf);
     cur_ = -1;  // force the switch animation even when the slot is the same
     Select(slot);
+    Emit(Snd::Pickup);
 }
 
 void Game::Update(float dt, InputState& in) {
@@ -453,14 +528,30 @@ void Game::Update(float dt, InputState& in) {
     if (!alive_) {
         deadT_ += dt;
         if (deadT_ > 2.5f) Respawn();
-        in.fireEdge = in.reloadEdge = in.useEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = false;
         in.selectEdge = -1;
         return;
+    }
+
+    // ---- buy menu ----
+    if (in.buyEdge) menuOpen_ = !menuOpen_;
+    if (in.tap && menuOpen_) HandleMenuTap(in.tapX, in.tapY);
+    if (menuOpen_) {
+        in.moveX = in.moveZ = 0;
+        in.fireHeld = in.fireEdge = in.reloadEdge = in.useEdge = in.jumpHeld = false;
+        in.selectEdge = -1;
     }
 
     // ---- movement ----
     const WeaponStats& st = *slots_[cur_].st;
     StepBody(body_, map_.solids, dt, yaw_, in.moveX, in.moveZ, in.jumpHeld, 5.4f * st.speed);
+    if (body_.onGround && std::fabs(in.moveX) + std::fabs(in.moveZ) > 0.25f) {
+        stepT_ += dt;
+        if (stepT_ > 0.42f) {
+            stepT_ = 0.0f;
+            Emit(Snd::Step);
+        }
+    }
     speedFrac_ = std::min(1.0f, std::sqrt(in.moveX * in.moveX + in.moveZ * in.moveZ));
     if (body_.onGround) bob_ += dt * speedFrac_ * 9.0f;
 
@@ -498,10 +589,11 @@ void Game::Update(float dt, InputState& in) {
             StartReload();
         } else {
             fireCd_ = 0.25f;
+            Emit(Snd::Empty);
         }
     }
 
-    in.fireEdge = in.reloadEdge = in.useEdge = false;
+    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = false;
     in.selectEdge = -1;
 }
 
@@ -546,6 +638,10 @@ void Game::DrawBots(render::IRenderer& r) {
             if (b.hitFlash > 0.0f) c = {1.0f, 0.3f, 0.25f};
             const Mat4 local = gm::Mul(gm::Mul(BoxWorld(p.a), gm::Scaling(1, fall, 1)), place);
             r.DrawBox(local, c);
+        }
+        for (const Part& p : kBotGear) {
+            const Float3 c = b.hitFlash > 0.0f ? Float3{1.0f, 0.3f, 0.25f} : p.color;
+            r.DrawBox(gm::Mul(gm::Mul(BoxWorld(p.a), gm::Scaling(1, fall, 1)), place), c);
         }
         if (b.alive) {
             r.DrawBox(gm::Mul(BoxWorld(kBotGun), place), {0.08f, 0.08f, 0.09f});
@@ -596,6 +692,8 @@ void Game::DrawViewmodel(render::IRenderer& r) {
 }
 
 void Game::Render(render::IRenderer& r, float W, float H) {
+    screenW_ = W;
+    screenH_ = H;
     const float aspect = r.Aspect();
     const Float3 eye = Eye();
     const Mat4 view = gm::LookToLH(eye, AimDir(), {0, 1, 0});

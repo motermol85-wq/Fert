@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "game/Audio.h"
 #include "game/Map.h"
 #include "game/Physics.h"
 #include "game/WeaponMesh.h"
@@ -15,11 +16,17 @@
 
 namespace game {
 
+constexpr int kBuyArmor = -2;
+constexpr int kArmorPrice = 650;
+
 struct InputState {
     float moveX = 0, moveZ = 0;                       // -1..1
     bool fireHeld = false, jumpHeld = false;
     bool fireEdge = false, reloadEdge = false, useEdge = false;  // set on press, cleared by Game::Update
     int selectEdge = -1;                              // weapon slot pressed, or -1
+    bool buyEdge = false;                             // BUY button pressed
+    bool tap = false;                                 // a finger went down while the buy menu is open
+    float tapX = 0, tapY = 0;                         // screen pixels
 };
 
 using AssetLoader = std::function<bool(const std::string& path, std::vector<uint8_t>& bytes)>;
@@ -70,6 +77,12 @@ public:
     void Update(float dt, InputState& in);         // one fixed tick; clears the input edges
     void Render(render::IRenderer& r, float screenW, float screenH);
 
+    // sounds produced since the last call (the platform plays them)
+    void DrainSounds(std::vector<SoundEvent>& out) {
+        out.insert(out.end(), sounds_.begin(), sounds_.end());
+        sounds_.clear();
+    }
+
     // ---- read-only state for the HUD ----
     const InputState& LastInput() const { return lastIn_; }
     const Map& GetMap() const { return map_; }
@@ -83,6 +96,11 @@ public:
     int Health() const { return hp_; }
     int Money() const { return money_; }
     int Kills() const { return kills_; }
+    int Armor() const { return armor_; }
+    bool MenuOpen() const { return menuOpen_; }
+    int MenuTab() const { return menuTab_; }
+    bool InBuyZone() const { return body_.z < -15.5f; }
+    bool Owns(const WeaponStats* s) const { return s && slots_[s->slot].st == s; }
     int Deaths() const { return deaths_; }
     bool Alive() const { return alive_; }
     float HurtFlash() const { return hurt_; }
@@ -107,6 +125,9 @@ public:
     WeaponInstance& TestSlot(int i) { return slots_[i]; }
     void TestSelect(int slot) { Select(slot); fireCd_ = 0; switchAnim_ = 0; }
     float TestPunch() const { return punch_; }
+    void TestOpenMenu(bool open) { menuOpen_ = open; }
+    void TestMoney(int m) { money_ = m; }
+    void TestBuy(int statsIndex) { Buy(statsIndex); }
 
 private:
     struct MeshInfo {
@@ -133,6 +154,11 @@ private:
     int FindNearbyPickup() const;
     void TakePickup(int i);
     void PushFeed(const char* text);
+    void Emit(Snd id, float gain = 1.0f) {
+        if (sounds_.size() < 32) sounds_.push_back({id, gain});
+    }
+    void Buy(int statsIndex);  // index into kWeaponStats, or kBuyArmor
+    void HandleMenuTap(float x, float y);
     int StatsIndex(const WeaponStats* s) const { return static_cast<int>(s - kWeaponStats); }
 
     void DrawWorld(render::IRenderer& r);
@@ -161,6 +187,12 @@ private:
     bool lastKill_ = false;
     int nearby_ = -1;
     char nearbyName_[48] = {};
+
+    int armor_ = 0;
+    bool menuOpen_ = false;
+    int menuTab_ = 0;
+    float screenW_ = 2400, screenH_ = 1080, stepT_ = 0;
+    std::vector<SoundEvent> sounds_;
 
     std::vector<MeshInfo> meshes_;
     InputState lastIn_;

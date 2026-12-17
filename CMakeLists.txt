@@ -15,6 +15,7 @@ add_library(gamedata STATIC
     src/content/Content.h
     src/render/Quality.cpp
     src/render/Quality.h
+    src/game/Audio.cpp
     src/game/Game.cpp
     src/game/Hud.cpp
     src/game/Map.cpp
@@ -71,7 +72,7 @@ if(ANDROID)
     )
     target_include_directories(tacticalfps PRIVATE src)
     target_compile_options(tacticalfps PRIVATE -Wall -Wextra -O2)
-    target_link_libraries(tacticalfps PRIVATE gamedata native_app_glue android log EGL GLESv3)
+    target_link_libraries(tacticalfps PRIVATE gamedata native_app_glue android log aaudio EGL GLESv3)
     # keep the NativeActivity entry point that the static glue library provides
     set_target_properties(tacticalfps PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
 endif()
