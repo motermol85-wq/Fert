@@ -69,6 +69,50 @@ def finish(b, muzzle_z, muzzle_y, eject=None):
     return b
 
 
+def serrations(b, z0, z1, y0, y1, xh, n=7, mat="accent"):
+    """Grip grooves cut into both sides of a slide or handguard (thin raised ribs read as grooves)."""
+    step = (z1 - z0) / n
+    for k in range(n):
+        z = z0 + k * step + step * 0.25
+        b.box(mat, z, z + step * 0.45, y0, y1, xh + 0.0012)
+
+
+def vents(b, z0, z1, y0, y1, xh, n=6):
+    """Cooling slots along a handguard: dark inserts sitting slightly proud of the surface."""
+    step = (z1 - z0) / n
+    for k in range(n):
+        z = z0 + k * step + step * 0.2
+        b.box("accent", z, z + step * 0.55, y0, y1, xh + 0.0014)
+
+
+def ejection_port(b, z0, z1, y0, y1, xh):
+    """Ejection port on the left side (-X) with a dust cover edge."""
+    b.box("accent", z0, z1, y0, y1, 0.0012, xc=-xh - 0.0010)
+    b.box("metal", z0 - 0.004, z0, y0 - 0.002, y1 + 0.002, 0.0016, xc=-xh - 0.0014)
+    b.box("metal", z1, z1 + 0.004, y0 - 0.002, y1 + 0.002, 0.0016, xc=-xh - 0.0014)
+
+
+def front_sight(b, z, ybase, h=0.034, xh=0.011, wing=0.0025):
+    """Sight tower with protective ears and a post."""
+    b.box("metal", z - 0.008, z + 0.008, ybase, ybase + h, xh)
+    for sx in (-1, 1):
+        b.box("metal", z - 0.004, z + 0.004, ybase + h, ybase + h + 0.012, wing, xc=sx * (xh - wing))
+    b.box("accent", z - 0.0012, z + 0.0012, ybase + h, ybase + h + 0.010, 0.0012)
+
+
+def rear_sight(b, z, ybase, xh=0.012, h=0.018):
+    """Aperture/notch rear sight: two wings and a base."""
+    b.box("metal", z - 0.007, z + 0.007, ybase, ybase + 0.006, xh)
+    for sx in (-1, 1):
+        b.box("metal", z - 0.007, z + 0.007, ybase + 0.006, ybase + h, 0.0022, xc=sx * (xh - 0.0022))
+    b.box("accent", z - 0.002, z + 0.002, ybase + 0.006, ybase + 0.011, 0.0012)
+
+
+def screws(b, pts, mat="accent"):
+    for z, y, x in pts:
+        b.box(mat, z - 0.0016, z + 0.0016, y - 0.0016, y + 0.0016, 0.0009, xc=x)
+
+
 # ------------------------------------------------------------------- pistols
 
 def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, hammer=False, comp=False,
@@ -91,6 +135,16 @@ def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, ham
     b.cyl("metal", "z", (0, top - 0.016, zf + barrel_out / 2 - 0.004), barrel_out + 0.016, 0.0058, segs=10)
     b.box("accent", zr + 0.004, zr + 0.014, top, top + 0.007, 0.007)                                                 # rear sight
     b.box("accent", zf - 0.025, zf - 0.015, top, top + 0.006, 0.0025)                                                # front sight
+    serrations(b, zr + 0.006, zr + 0.050, bottom + 0.004, top - 0.004, xh, n=6, mat="metal")                           # rear cocking grooves
+    ejection_port(b, zr + 0.060, zr + 0.060 + min(0.05, slide_len * 0.28), top - 0.020, top - 0.004, xh)
+    b.box("accent", zr + 0.004, zf - 0.012, top - 0.0035, top, 0.0045)                                              # slide top rib
+    b.box("metal", zf - 0.032, zf - 0.006, bottom - 0.004, bottom + 0.006, xh - 0.003)                                # recoil spring guide
+    b.box("metal", 0.018, 0.040, bottom - 0.020, bottom - 0.008, 0.0045)                                              # slide stop
+    b.cyl("metal", "x", (0, bottom + 0.012, zr + 0.082), xh * 2 + 0.002, 0.0028, segs=8)                              # takedown pin
+    for k in range(5):                                                                                                  # grip texture bands
+        y = bottom - 0.014 - k * 0.018
+        sl = 0.024 * (bottom + 0.003 - y) / 0.112
+        b.box("accent", -0.050 - sl + 0.004, 0.004 - sl - 0.004, y - 0.0035, y, grip_w / 2 + 0.0008)
     if hammer:
         b.box("metal", zr - 0.012, zr + 0.003, top - 0.014, top + 0.004, 0.004)
     if comp:
@@ -118,6 +172,14 @@ def ak(name, wood=True, barrel_end=0.80, brake=0.06, hg_len=0.26):
     b.box("accent", barrel_end - 0.005, barrel_end + brake - 0.015, 0.049, 0.054, 0.0125)
     b.box("accent", 0.15, 0.185, 0.074, 0.088, 0.012)
     b.box("metal", 0.05, 0.078, 0.042, 0.052, 0.0055, xc=-0.025)
+    ejection_port(b, 0.02, 0.15, 0.040, 0.066, 0.017)                                                              # port on the left
+    b.prism("metal", [(-0.12, 0.062), (0.0, 0.074), (0.22, 0.062), (0.22, 0.067), (0.0, 0.080), (-0.12, 0.067)], -0.014, 0.014)  # dust cover ridge
+    rear_sight(b, 0.18, 0.074, xh=0.011, h=0.016)
+    front_sight(b, 0.515, 0.088, h=0.018, xh=0.009)
+    vents(b, 0.235, 0.22 + hg_len - 0.045, 0.026, 0.036, 0.0235, n=5)                                              # handguard slots
+    b.box("metal", 0.03, 0.036, -0.012, 0.0, 0.0175)                                                                # trigger guard rivet plate
+    screws(b, [(-0.30, 0.03, -0.0205), (-0.30, -0.04, -0.0205), (0.05, 0.02, -0.0172), (0.14, 0.02, -0.0172)], "metal")
+    b.cyl("metal", "x", (0, 0.062, -0.10), 0.040, 0.004, segs=8)                                                    # rear trunnion pin
     return finish(b, barrel_end + brake - 0.01, 0.040, (-0.018, 0.058, 0.02))
 
 
@@ -154,6 +216,19 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
     if scope_zoom:
         scope(b, 0.08, 0.106, length=0.32)
     b.box("metal", 0.04, 0.07, 0.044, 0.054, 0.0055, xc=-0.024)
+    ejection_port(b, -0.005, 0.075, 0.040, 0.066, 0.0165)                                                          # port with dust cover
+    b.box("metal", -0.10, -0.098, 0.032, 0.078, 0.0172)                                                            # upper/lower split line
+    b.box("accent", -0.095, -0.086, 0.005, 0.030, 0.0172)                                                          # forward assist
+    b.box("metal", 0.08, 0.125, 0.010, 0.024, 0.0173)                                                              # magwell flare
+    b.box("metal", -0.003, 0.012, -0.004, 0.012, 0.0042, xc=-0.0185)                                               # mag release button
+    b.cyl("accent", "x", (0, 0.024, -0.06), 0.040, 0.0048, segs=8)                                                 # charging handle latch
+    vents(b, 0.235, 0.20 + hg_len, 0.050, 0.060, 0.0255, n=6)
+    vents(b, 0.235, 0.20 + hg_len, 0.020, 0.030, 0.0255, n=6)
+    if not optic and not scope_zoom:
+        rear_sight(b, -0.04, 0.078, xh=0.0075, h=0.020)
+        front_sight(b, barrel_end - 0.21, 0.100, h=0.0, xh=0.008)
+    b.box("metal", barrel_end - 0.095, barrel_end - 0.075, 0.030, 0.052, 0.0105)                                    # gas block
+    screws(b, [(-0.09, 0.0, -0.0172), (-0.06, 0.0, -0.0172), (0.02, 0.058, -0.0172)], "accent")
     return finish(b, mend, 0.040, (-0.018, 0.052, 0.04))
 
 
