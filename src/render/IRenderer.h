@@ -17,6 +17,7 @@ struct Mat4 {
 };
 
 enum class Backend : uint8_t { D3D11, Vulkan, GLES3 };
+enum class Blend : uint8_t { Alpha, Add, Shadow };
 
 inline const char* BackendName(Backend b) {
     switch (b) {
@@ -66,8 +67,18 @@ public:
         (void)vertices; (void)vertexCount; (void)indices; (void)indexCount;
         return -1;
     }
-    virtual void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3]) {
-        (void)mesh; (void)world; (void)colors;
+    // grid: paint panel lines and grit (used for the merged level geometry).
+    virtual void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid = false) {
+        (void)mesh; (void)world; (void)colors; (void)grid;
+    }
+    // Translucent unlit box (shadows, light shafts, blood). Drawn after the opaque geometry, no depth writes.
+    // Shadow: alpha blended, and a pixel is darkened only once per frame (overlapping shadows do not stack).
+    virtual void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {
+        (void)world; (void)color; (void)alpha; (void)mode;
+    }
+    // Axis-aligned regions (minX, minZ, maxX, maxZ) that are roofed over: the sun does not reach them.
+    virtual void SetInteriors(const float (*regions)[4], int count) {
+        (void)regions; (void)count;
     }
     // Changes the camera in the middle of a frame (e.g. a separate projection for the weapon model).
     virtual void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {

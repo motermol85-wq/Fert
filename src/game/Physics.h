@@ -88,19 +88,14 @@ inline float GroundAt(const std::vector<Aabb>& solids, float px, float py, float
     return g;
 }
 
-// moveX: strafe right, moveZ: forward (-1..1). speed in m/s.
-inline void StepBody(Body& b, const std::vector<Aabb>& solids, float dt, float yaw, float moveX, float moveZ, bool jump,
-                     float speed) {
-    const float len = std::sqrt(moveX * moveX + moveZ * moveZ);
-    if (len > 1.0f) {
-        moveX /= len;
-        moveZ /= len;
-    }
-    const float s = std::sin(yaw), c = std::cos(yaw);
-    const float dx = (moveZ * s + moveX * c) * speed * dt;
-    const float dz = (moveZ * c - moveX * s) * speed * dt;
+// Moves by a world-space velocity (m/s) with the same collision rules as the player. A blocked axis zeroes
+// that velocity component so the body slides along walls.
+inline void MoveBody(Body& b, const std::vector<Aabb>& solids, float dt, float& vx, float& vz, bool jump) {
+    const float dx = vx * dt, dz = vz * dt;
     if (!Blocked(solids, b.x + dx, b.y, b.z)) b.x += dx;
+    else vx = 0.0f;
     if (!Blocked(solids, b.x, b.y, b.z + dz)) b.z += dz;
+    else vz = 0.0f;
 
     if (jump && b.onGround) {
         b.vy = kJumpSpeed;
@@ -116,6 +111,20 @@ inline void StepBody(Body& b, const std::vector<Aabb>& solids, float dt, float y
     } else {
         b.onGround = false;
     }
+}
+
+// moveX: strafe right, moveZ: forward (-1..1). speed in m/s.
+inline void StepBody(Body& b, const std::vector<Aabb>& solids, float dt, float yaw, float moveX, float moveZ, bool jump,
+                     float speed) {
+    const float len = std::sqrt(moveX * moveX + moveZ * moveZ);
+    if (len > 1.0f) {
+        moveX /= len;
+        moveZ /= len;
+    }
+    const float s = std::sin(yaw), c = std::cos(yaw);
+    float vx = (moveZ * s + moveX * c) * speed;
+    float vz = (moveZ * c - moveX * s) * speed;
+    MoveBody(b, solids, dt, vx, vz, jump);
 }
 
 // True when nothing solid lies between the two points.

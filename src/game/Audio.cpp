@@ -122,6 +122,20 @@ Mixer::Mixer() {
     set(Snd::Empty, Click(1200.0f, 22.0f, 1.0f), 0.45f);
     set(Snd::Hurt, Shot(0.25f, 0.06f, 0.12f, 0.9f, 60.0f, 0.0f, 0.1f), 0.8f);
     set(Snd::Step, Shot(0.10f, 0.02f, 0.10f, 0.7f, 55.0f, 0.0f, 0.05f), 0.28f);
+    set(Snd::Splat, Shot(0.14f, 0.03f, 0.07f, 0.6f, 150.0f, 0.0f, 0.05f), 0.5f);   // wet, dull impact
+    {  // heartbeat: two low thumps
+        std::vector<float> v;
+        Append(v, Shot(0.18f, 0.04f, 0.05f, 1.0f, 48.0f, 0.0f, 0.05f), 0.0f);
+        Append(v, Shot(0.18f, 0.04f, 0.05f, 0.8f, 44.0f, 0.0f, 0.05f), 0.22f);
+        set(Snd::Heart, v, 0.55f);
+    }
+    set(Snd::Land, Shot(0.16f, 0.03f, 0.08f, 0.9f, 60.0f, 0.0f, 0.06f), 0.5f);
+    {
+        std::vector<float> v;
+        Append(v, Click(900.0f, 30.0f, 1.0f), 0.0f);
+        Append(v, Click(1600.0f, 20.0f, 1.0f), 0.09f);
+        set(Snd::Draw, v, 0.4f);
+    }
 }
 
 void Mixer::Play(Snd id, float gain) {
@@ -141,7 +155,7 @@ void Mixer::Play(Snd id, float gain) {
     }
     slot->data = &bank_[idx];
     slot->pos = 0;
-    slot->gain = std::clamp(gain, 0.0f, 1.5f);
+    slot->gain = std::clamp(gain, 0.0f, 1.5f) * volume_;
     lock_.clear(std::memory_order_release);
 }
 

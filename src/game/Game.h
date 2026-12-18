@@ -1,5 +1,5 @@
 #pragma once
-// Game rules and state: movement, weapons, pickups, bots, rendering of the world and the weapon model.
+// Game rules and state: movement, weapons, pickups, bots, blood, rendering of the world and the weapon model.
 // Platform independent; the Android entry point feeds it touch input.
 #include <array>
 #include <cstdint>
@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "game/Audio.h"
+#include "game/BotModel.h"
 #include "game/Map.h"
 #include "game/Physics.h"
+#include "game/Settings.h"
 #include "game/WeaponMesh.h"
 #include "game/WeaponStats.h"
 #include "render/IRenderer.h"
@@ -21,11 +23,13 @@ constexpr int kArmorPrice = 650;
 
 struct InputState {
     float moveX = 0, moveZ = 0;                       // -1..1
-    bool fireHeld = false, jumpHeld = false;
+    bool fireHeld = false, jumpHeld = false, aimHeld = false;
     bool fireEdge = false, reloadEdge = false, useEdge = false;  // set on press, cleared by Game::Update
     int selectEdge = -1;                              // weapon slot pressed, or -1
     bool buyEdge = false;                             // BUY button pressed
-    bool tap = false;                                 // a finger went down while the buy menu is open
+    bool aimEdge = false;                             // AIM pressed (toggle mode)
+    bool pauseEdge = false;                           // pause button / back key
+    bool tap = false;                                 // a finger went down while a menu is open
     float tapX = 0, tapY = 0;                         // screen pixels
 };
 
@@ -45,6 +49,12 @@ struct Pickup {
     float respawn = 0.0f;
 };
 
+struct Wound {
+    int seg = 0, k = 0;  // k-th box of that body segment
+    Float3 unit{};       // position in the box's own [-0.5, 0.5] coordinates
+    float size = 0.3f;
+};
+
 struct Bot {
     int id = 0;
     float x = 0, z = 0, yaw = 0;
@@ -53,6 +63,10 @@ struct Bot {
     float deadT = 0, shootCd = 0, aim = 0, alert = 0, flash = 0, hitFlash = 0;
     int path = 0, wp = 0, dir = 1;  // path < 0: stands still
     float homeX = 0, homeZ = 0;
+    // animation / look
+    float phase = 0, speed = 0, aimT = 0, flinch = 0, fall = 0, fallDir = 1, bleedT = 0;
+    int team = 0;
+    std::vector<Wound> wounds;
 };
 
 struct FeedLine {
@@ -67,12 +81,35 @@ struct Decal {
     float life = 0;
 };
 
+struct BloodDecal {
+    Float3 pos{};
+    int axis = 1;
+    float sign = 1;
+    float sx = 0.1f, sz = 0.1f;
+    float life = 0;
+    float grow = 0;  // pools spread out for a few seconds
+};
+
+struct BloodDrop {
+    Float3 p{}, v{};
+    float life = 0, size = 0.03f;
+    Float3 col{0.45f, 0.02f, 0.02f};
+};
+
+struct ScreenSplat {
+    float x = 0, y = 0, size = 0, life = 0, maxLife = 1, drip = 0;
+};
+
+struct HitDir {
+    float angle = 0, life = 0;  // radians relative to the view direction
+};
+
 class Game {
 public:
     Game();
 
     void Reset();                                  // fresh match: spawn, pistol + knife, bots
-    void AttachRenderer(render::IRenderer& r, const AssetLoader& load);  // (re)uploads the weapon meshes
+    void AttachRenderer(render::IRenderer& r, const AssetLoader& load);  // (re)uploads meshes
     void Look(float dyaw, float dpitch);
     void Update(float dt, InputState& in);         // one fixed tick; clears the input edges
     void Render(render::IRenderer& r, float screenW, float screenH);
@@ -82,6 +119,17 @@ public:
         out.insert(out.end(), sounds_.begin(), sounds_.end());
         sounds_.clear();
     }
+
+    // ---- settings / pause ----
+    Settings& Cfg() { return cfg_; }
+    const Settings& Cfg() const { return cfg_; }
+    bool SettingsDirty() const { return cfgDirty_; }
+    void ClearSettingsDirty() { cfgDirty_ = false; }
+    int Screen() const { return screen_; }           // 0 playing, 1 pause menu, 2 settings
+    bool Paused() const { return screen_ != 0; }
+    bool QuitRequested() const { return quit_; }
+    void SetFps(float f) { fps_ = f; }
+    float Fps() const { return fps_; }
 
     // ---- read-only state for the HUD ----
     const InputState& LastInput() const { return lastIn_; }
@@ -98,6 +146,7 @@ public:
     int Kills() const { return kills_; }
     int Armor() const { return armor_; }
     bool MenuOpen() const { return menuOpen_; }
+    bool AnyMenuOpen() const { return menuOpen_ || screen_ != 0; }
     int MenuTab() const { return menuTab_; }
     bool InBuyZone() const { return body_.z < -15.5f; }
     bool Owns(const WeaponStats* s) const { return s && slots_[s->slot].st == s; }
@@ -116,10 +165,26 @@ public:
     bool NearbyPickup() const { return nearby_ >= 0; }
     const char* NearbyPickupName() const { return nearbyName_; }
     const char* WeaponName(const WeaponStats& s) const;
+    float AimT() const { return adsT_; }
+    bool Scoped() const { return scoped_ > 0.92f; }
+    float ScopeT() const { return scoped_; }
+    bool Sprinting() const { return sprintT_ > 0.5f; }
+    float Bleeding() const { return bleed_; }
+    float Vitality() const { return std::clamp(static_cast<float>(hp_) / 100.0f, 0.0f, 1.0f); }
+    const std::vector<ScreenSplat>& Splats() const { return splats_; }
+    const std::array<HitDir, 4>& HitDirs() const { return hitDirs_; }
+    float CamRoll() const { return camRoll_; }
+    float Heartbeat() const { return heartPulse_; }
 
     // ---- hooks for tests ----
     Body& TestBody() { return body_; }
-    void TestSetView(float yaw, float pitch) { yaw_ = yaw; pitch_ = pitch; punch_ = punchYaw_ = 0; }
+    void TestSetView(float yaw, float pitch) {
+        yaw_ = yaw;
+        pitch_ = pitch;
+        punch_ = punchYaw_ = 0;
+        eyeY_ = body_.y + kEyeHeight;
+    }
+    void TestSnapEye() { eyeY_ = body_.y + kEyeHeight; }
     std::vector<Bot>& TestBots() { return bots_; }
     std::vector<Pickup>& TestPickups() { return pickups_; }
     WeaponInstance& TestSlot(int i) { return slots_[i]; }
@@ -128,18 +193,35 @@ public:
     void TestOpenMenu(bool open) { menuOpen_ = open; }
     void TestMoney(int m) { money_ = m; }
     void TestBuy(int statsIndex) { Buy(statsIndex); }
+    size_t TestBloodDrops() const { return drops_.size(); }
+    size_t TestBloodDecals() const { return bloodDecals_.size(); }
+    void TestHurt(int dmg) { DamagePlayer(dmg, 0.0f); }
+    float TestEyeY() const { return eyeY_; }
+    float TestSpeed() const { return speedMs_; }
+    void TestOpenScreen(int s) { screen_ = s; }
 
 private:
     struct MeshInfo {
         int handle = -1;
         Float3 colors[3]{};
         Float3 muzzle{0, 0.04f, 0.5f};
+        float sightY = 0.06f, sightZ = 0.0f;  // iron sight line, weapon space
+        float foreZ = 0.25f, foreBottom = -0.04f;
+        float minY = -0.1f;
+    };
+    struct StaticBatch {
+        int handle = -1;
+        Float3 color{};
+        bool grid = false;
     };
 
     float Rand();
-    Float3 Eye() const { return {body_.x, body_.y + kEyeHeight, body_.z}; }
+    Float3 Eye() const { return {body_.x, eyeY_, body_.z}; }
     Float3 AimDir() const;
     Float3 ConeDir(float deg);
+    Float3 ViewDir() const;
+    float WorldVfov() const;
+    float AdsZoom(int idx) const;
     void Select(int slot);
     void StartReload();
     void FinishReload();
@@ -147,7 +229,7 @@ private:
     void Melee();
     void CastBullet(Float3 origin, Float3 dir, int damage, float range, bool decals);
     void AddDecal(Float3 p, int axis, float sign);
-    void DamagePlayer(int amount);
+    void DamagePlayer(int amount, float sourceAngle);
     void Respawn();
     void UpdateBots(float dt);
     void BotShoot(Bot& b, float dist);
@@ -155,15 +237,38 @@ private:
     void TakePickup(int i);
     void PushFeed(const char* text);
     void Emit(Snd id, float gain = 1.0f) {
-        if (sounds_.size() < 32) sounds_.push_back({id, gain});
+        if (sounds_.size() < 40) sounds_.push_back({id, gain});
     }
     void Buy(int statsIndex);  // index into kWeaponStats, or kBuyArmor
     void HandleMenuTap(float x, float y);
+    void HandlePauseTap(float x, float y);
     int StatsIndex(const WeaponStats* s) const { return static_cast<int>(s - kWeaponStats); }
 
+    // blood and wounds
+    void SpawnBlood(Float3 p, Float3 dir, int count, float speed, float spread);
+    void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
+    void UpdateBlood(float dt);
+    void AddWound(Bot& b, Float3 worldHit);
+    void AddSplats(int n);
+    BotPoseIn PoseOf(const Bot& b, bool lod) const;
+    bool InView(Float3 p, float radius) const;
+
+    // camera
+    void UpdateCamera(float dt, float stepSpeed);
+    Float3 CamEye() const;
+
+    void DrawSky(render::IRenderer& r, float W, float H);
     void DrawWorld(render::IRenderer& r);
+    void DrawShadows(render::IRenderer& r);
     void DrawBots(render::IRenderer& r);
+    void DrawBlood(render::IRenderer& r);
     void DrawViewmodel(render::IRenderer& r);
+
+    Settings cfg_;
+    bool cfgDirty_ = false;
+    int screen_ = 0;
+    bool quit_ = false;
+    float fps_ = 0;
 
     Map map_;
     Body body_;
@@ -175,8 +280,34 @@ private:
     WeaponInstance slots_[3];
     int cur_ = 1;
     float fireCd_ = 0, fireBuf_ = 0, reloadT_ = 0, switchAnim_ = 0, kickAnim_ = 0, meleeAnim_ = 0, flash_ = 0;
-    float bloom_ = 0, spreadNow_ = 0, bob_ = 0, speedFrac_ = 0;
+    float bloom_ = 0, spreadNow_ = 0, speedFrac_ = 0;
     bool reloading_ = false;
+
+    // movement feel
+    float velX_ = 0, velZ_ = 0, speedMs_ = 0;
+    float eyeY_ = kEyeHeight, landDip_ = 0;
+    float bobPhase_ = 0;
+    int lastStepIdx_ = 0;
+    float sprintT_ = 0, sprintBlock_ = 0;
+    bool wasGround_ = true;
+
+    // aiming and camera
+    float adsT_ = 0, scoped_ = 0;
+    bool adsToggle_ = false;
+    float trauma_ = 0;
+    float camYaw_ = 0, camPitch_ = 0, camRoll_ = 0, camX_ = 0, camY_ = 0;
+    float swayX_ = 0, swayY_ = 0, swayRoll_ = 0, lookVY_ = 0, lookVP_ = 0, yawAcc_ = 0, pitchAcc_ = 0;
+    int recoilShots_ = 0;
+    float sinceShot_ = 10, kickZ_ = 0;
+    float limpPhase_ = 0;
+
+    // wounds
+    float bleed_ = 0, bleedTick_ = 0, heartT_ = 0, heartPulse_ = 0, dripT_ = 0;
+    std::vector<ScreenSplat> splats_;
+    std::array<HitDir, 4> hitDirs_{};
+    std::vector<BloodDrop> drops_;
+    std::vector<BloodDecal> bloodDecals_;
+    size_t bloodDecalHead_ = 0;
 
     std::vector<Pickup> pickups_;
     std::vector<Bot> bots_;
@@ -195,6 +326,8 @@ private:
     std::vector<SoundEvent> sounds_;
 
     std::vector<MeshInfo> meshes_;
+    std::vector<StaticBatch> batches_;
+    int botGunMesh_[2] = {-1, -1};
     InputState lastIn_;
     uint32_t rng_ = 0x1234abcd;
 };

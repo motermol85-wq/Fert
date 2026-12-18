@@ -103,6 +103,23 @@ void Text(const Ui& ui, const char* s, float x, float y, float px, int align, fl
     }
 }
 
+// Darkened screen edges: nested frames that fade towards the centre.
+void Vignette(const Ui& ui, float W, float H, float R, float G, float B, float strength) {
+    if (strength <= 0.01f) return;
+    const float m = std::min(W, H);
+    constexpr int kBands = 9;
+    const float step = 0.05f * m;
+    for (int i = 0; i < kBands; ++i) {
+        const float t = 1.0f - static_cast<float>(i) / kBands;
+        const float a = strength * t * t * 0.28f;
+        const float y = step * static_cast<float>(i);
+        ui.Rect(0, y, W, step, R, G, B, a);
+        ui.Rect(0, H - y - step, W, step, R, G, B, a);
+        ui.Rect(y, y + step, step, H - 2.0f * (y + step), R, G, B, a);
+        ui.Rect(W - y - step, y + step, step, H - 2.0f * (y + step), R, G, B, a);
+    }
+}
+
 void Shorten(const char* name, char* out, size_t n) {
     std::snprintf(out, n, "%s", name);
 }
@@ -114,9 +131,11 @@ std::array<HudButton, kBtnCount> HudButtons(float W, float H) {
     std::array<HudButton, kBtnCount> b{};
     b[0] = {Btn::Fire, W - 0.22f * u, H - 0.27f * u, 0.13f * u, 0.13f * u, true};
     b[1] = {Btn::Jump, W - 0.09f * u, H - 0.50f * u, 0.075f * u, 0.075f * u, true};
-    b[2] = {Btn::Reload, W - 0.45f * u, H - 0.13f * u, 0.065f * u, 0.065f * u, true};
-    b[3] = {Btn::Use, W - 0.40f * u, H - 0.41f * u, 0.07f * u, 0.07f * u, true};
+    b[2] = {Btn::Reload, W - 0.40f * u, H - 0.09f * u, 0.065f * u, 0.065f * u, true};
+    b[3] = {Btn::Use, W - 0.37f * u, H - 0.46f * u, 0.07f * u, 0.07f * u, true};
     b[7] = {Btn::Buy, W - 0.09f * u, H - 0.72f * u, 0.06f * u, 0.06f * u, true};
+    b[8] = {Btn::Aim, W - 0.45f * u, H - 0.27f * u, 0.075f * u, 0.075f * u, true};
+    b[9] = {Btn::Pause, W - 0.76f * u, 0.09f * u, 0.045f * u, 0.045f * u, true};
     const float hw = 0.10f * u, hh = 0.05f * u, gap = 0.02f * u;
     for (int i = 0; i < 3; ++i)
         b[4 + i] = {static_cast<Btn>(static_cast<int>(Btn::Slot0) + i),
@@ -157,6 +176,39 @@ const char* BuyMenuTabName(int tab) {
     return tab >= 0 && tab < kMenuTabs ? names[tab] : "";
 }
 
+PauseLayout PauseMenuLayout(float W, float H) {
+    const float u = H;
+    PauseLayout m{};
+    const float pw = 0.9f * u, ph = 0.86f * u;
+    m.panel = {(W - pw) * 0.5f, (H - ph) * 0.5f, pw, ph};
+    for (int i = 0; i < kPauseButtons; ++i)
+        m.buttons[i] = {m.panel.x + 0.06f * u, m.panel.y + 0.16f * u + static_cast<float>(i) * 0.17f * u, pw - 0.12f * u, 0.13f * u};
+    return m;
+}
+
+const char* PauseButtonName(int i) {
+    static const char* n[kPauseButtons] = {"RESUME", "SETTINGS", "RESTART MATCH", "QUIT GAME"};
+    return i >= 0 && i < kPauseButtons ? n[i] : "";
+}
+
+SettingsLayout SettingsMenuLayout(float W, float H) {
+    const float u = H;
+    SettingsLayout m{};
+    const float pw = 1.78f * u, ph = 0.92f * u;
+    m.panel = {(W - pw) * 0.5f, (H - ph) * 0.5f, pw, ph};
+    m.back = {m.panel.x + pw - 0.30f * u, m.panel.y + 0.02f * u, 0.28f * u, 0.09f * u};
+    const float colW = (pw - 0.06f * u) * 0.5f;
+    for (int i = 0; i < kSettingRowsUi; ++i) {
+        const int col = i / 5, r = i % 5;
+        const float x = m.panel.x + 0.02f * u + static_cast<float>(col) * (colW + 0.02f * u);
+        const float y = m.panel.y + 0.16f * u + static_cast<float>(r) * 0.145f * u;
+        m.row[i] = {x, y, colW, 0.125f * u};
+        m.minus[i] = {x + colW - 0.40f * u, y + 0.015f * u, 0.095f * u, 0.095f * u};
+        m.plus[i] = {x + colW - 0.105f * u, y + 0.015f * u, 0.095f * u, 0.095f * u};
+    }
+    return m;
+}
+
 bool HitButton(const HudButton& b, float x, float y, float slop) {
     const float dx = std::fabs(x - b.cx), dy = std::fabs(y - b.cy);
     if (b.round) return dx * dx + dy * dy <= (b.hw * slop) * (b.hw * slop);
@@ -169,13 +221,66 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
     const float margin = 0.07f * u;
     const InputState& in = g.LastInput();
 
-    // ---- red flash when hurt ----
-    if (g.HurtFlash() > 0.0f) ui.Rect(0, 0, W, H, 0.8f, 0.0f, 0.0f, std::min(0.45f, g.HurtFlash() * 0.5f));
+    const Settings& cfg = g.Cfg();
+    const bool playing = g.Alive() && !g.AnyMenuOpen();
 
-    // ---- crosshair (gap follows spread) ----
-    {
+    // ---- scope (snipers) ----
+    if (g.ScopeT() > 0.02f) {
+        const float a = std::min(1.0f, g.ScopeT() * 1.2f);
+        const float cx = W * 0.5f, cy = H * 0.5f, R = 0.47f * u;
+        constexpr int kRows = 48;
+        for (int i = 0; i < kRows; ++i) {
+            const float y0 = H * static_cast<float>(i) / kRows, y1 = H * static_cast<float>(i + 1) / kRows;
+            const float dy = std::max(std::fabs(y0 - cy), std::fabs(y1 - cy));
+            const float half = dy >= R ? 0.0f : std::sqrt(R * R - dy * dy);
+            ui.Rect(0, y0, cx - half, y1 - y0 + 1.0f, 0, 0, 0, a);
+            ui.Rect(cx + half, y0, W - cx - half, y1 - y0 + 1.0f, 0, 0, 0, a);
+        }
+        if (g.Scoped()) {
+            const float th = 0.0025f * u;
+            ui.Rect(cx - R, cy - th * 0.5f, 2.0f * R, th, 0, 0, 0, 0.85f);
+            ui.Rect(cx - th * 0.5f, cy - R, th, 2.0f * R, 0, 0, 0, 0.85f);
+            ui.Rect(cx - 0.004f * u, cy - 0.004f * u, 0.008f * u, 0.008f * u, 0.9f, 0.1f, 0.1f, 0.9f);
+        }
+    }
+
+    // ---- wounds: red flash, tunnel vision at low health, blood running down the screen ----
+    if (g.HurtFlash() > 0.0f) ui.Rect(0, 0, W, H, 0.8f, 0.0f, 0.0f, std::min(0.45f, g.HurtFlash() * 0.5f));
+    if (g.Alive()) {
+        const float low = std::clamp((45.0f - static_cast<float>(g.Health())) / 45.0f, 0.0f, 1.0f);
+        if (low > 0.0f) {
+            Vignette(ui, W, H, 0.35f, 0.0f, 0.0f, low * (0.9f + 0.6f * g.Heartbeat()));
+            ui.Rect(0, 0, W, H, 0.0f, 0.0f, 0.0f, low * 0.16f);
+        }
+    }
+    for (const ScreenSplat& sp : g.Splats()) {
+        const float a = std::min(0.85f, sp.life / sp.maxLife * 1.6f);
+        const float cx = sp.x * W, cy = sp.y * H, rad = sp.size * u;
+        ui.Disc(cx, cy, rad, 0.42f, 0.02f, 0.02f, a);
+        ui.Disc(cx + rad * 0.9f, cy - rad * 0.6f, rad * 0.4f, 0.42f, 0.02f, 0.02f, a);
+        ui.Disc(cx - rad * 0.8f, cy + rad * 0.9f, rad * 0.3f, 0.42f, 0.02f, 0.02f, a);
+        ui.Rect(cx - rad * 0.12f, cy, rad * 0.24f, rad * (1.0f + (1.0f - sp.life / sp.maxLife) * 6.0f), 0.38f, 0.02f, 0.02f, a * 0.8f);  // drip
+    }
+    if (playing) {
+        // where the shots came from
+        const float cx = W * 0.5f, cy = H * 0.5f, ring = 0.24f * u;
+        for (const HitDir& h : g.HitDirs()) {
+            if (h.life <= 0.0f) continue;
+            for (int t = -3; t <= 3; ++t) {
+                const float ang = h.angle + static_cast<float>(t) * 0.07f;
+                const float s = 0.014f * u * (1.0f - std::fabs(static_cast<float>(t)) * 0.12f);
+                ui.Rect(cx + std::sin(ang) * ring - s * 0.5f, cy - std::cos(ang) * ring - s * 0.5f, s, s, 0.9f, 0.05f, 0.05f,
+                        std::min(1.0f, h.life / 0.8f));
+            }
+        }
+    }
+
+    // ---- crosshair (gap follows spread; shrinks to a dot while aiming) ----
+    if (!g.Scoped() && playing) {
         const float cx = W * 0.5f, cy = H * 0.5f;
-        const float gap = (0.008f + g.SpreadDeg() * 0.0035f) * u, len = 0.016f * u, th = 0.003f * u;
+        const float adsK = 1.0f - g.AimT();
+        const float gap = (0.008f + g.SpreadDeg() * 0.0035f) * u, len = 0.016f * u * adsK, th = 0.003f * u;
+        if (g.AimT() > 0.3f) ui.Rect(cx - 0.0025f * u, cy - 0.0025f * u, 0.005f * u, 0.005f * u, 1.0f, 0.35f, 0.25f, 0.9f);
         float cr = 1, cg = 1, cb = 1;
         if (g.HitMarker() > 0.0f) {
             cg = g.LastHitKill() ? 0.2f : 1.0f;
@@ -285,6 +390,13 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         const HudButton& rel = buttons[2];
         ui.Disc(rel.cx, rel.cy, rel.hw, 1, 1, 1, 0.22f);
         Text(ui, "RELOAD", rel.cx, rel.cy - 0.007f * u, 0.0026f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& aim = buttons[8];
+        ui.Disc(aim.cx, aim.cy, aim.hw, 0.3f, 0.7f, 1.0f, in.aimHeld || g.AimT() > 0.5f ? 0.55f : 0.25f);
+        Text(ui, "AIM", aim.cx, aim.cy - 0.009f * u, 0.0034f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& pause = buttons[9];
+        ui.Disc(pause.cx, pause.cy, pause.hw, 1, 1, 1, 0.22f);
+        ui.Rect(pause.cx - 0.016f * u, pause.cy - 0.018f * u, 0.011f * u, 0.036f * u, 1, 1, 1, 0.95f);
+        ui.Rect(pause.cx + 0.005f * u, pause.cy - 0.018f * u, 0.011f * u, 0.036f * u, 1, 1, 1, 0.95f);
         const HudButton& buy = buttons[7];
         ui.Disc(buy.cx, buy.cy, buy.hw, 0.95f, 0.8f, 0.2f, 0.35f);
         Text(ui, "BUY", buy.cx, buy.cy - 0.008f * u, 0.0032f * u, 1, 1, 1, 1, 1.0f);
@@ -356,9 +468,68 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
             Text(ui, "BUY ONLY IN THE SPAWN AREA", m.panel.x + m.panel.w - 0.02f * u, m.panel.y + m.panel.h - 0.065f * u, 0.0045f * u, 2, 1.0f, 0.4f, 0.3f, 1.0f);
     }
 
+    // ---- bodycam overlay ----
+    if (cfg.bodycam && g.Alive() && !g.Scoped()) {
+        Vignette(ui, W, H, 0.0f, 0.0f, 0.0f, 0.75f);
+        const bool blink = std::fmod(g.Time(), 1.2f) < 0.7f;
+        const float bx = margin, by = H - 0.115f * u;
+        if (blink) ui.Disc(bx + 0.012f * u, by + 0.014f * u, 0.011f * u, 0.95f, 0.1f, 0.1f, 0.95f);
+        Text(ui, "REC", bx + 0.035f * u, by, 0.0038f * u, 0, 1, 1, 1, 0.9f);
+        const int secs = static_cast<int>(g.Time());
+        char tb[40];
+        std::snprintf(tb, sizeof(tb), "CAM 01  %02d:%02d:%02d", secs / 3600, (secs / 60) % 60, secs % 60);
+        Text(ui, tb, bx, by + 0.034f * u, 0.0030f * u, 0, 0.9f, 0.9f, 0.9f, 0.8f);
+        const float c = 0.045f * u, t2 = 0.003f * u, m2 = 0.02f * u;
+        const float cr[4][2] = {{m2, m2}, {W - m2 - c, m2}, {m2, H - m2 - t2}, {W - m2 - c, H - m2 - t2}};
+        for (int i = 0; i < 4; ++i) {
+            ui.Rect(cr[i][0], cr[i][1], c, t2, 1, 1, 1, 0.35f);
+            const float vy = (i < 2) ? cr[i][1] : cr[i][1] - c + t2;
+            const float vx = (i % 2 == 0) ? cr[i][0] : cr[i][0] + c - t2;
+            ui.Rect(vx, vy, t2, c, 1, 1, 1, 0.35f);
+        }
+    }
+    if (cfg.showFps) {
+        char fb[24];
+        std::snprintf(fb, sizeof(fb), "FPS %d", static_cast<int>(g.Fps() + 0.5f));
+        Text(ui, fb, W * 0.5f, 0.012f * u, 0.0034f * u, 1, 0.6f, 1.0f, 0.6f, 0.9f);
+    }
+
+    // ---- pause menu and settings ----
+    if (g.Screen() == 1) {
+        const PauseLayout m = PauseMenuLayout(W, H);
+        ui.Rect(0, 0, W, H, 0, 0, 0, 0.62f);
+        ui.Rect(m.panel.x, m.panel.y, m.panel.w, m.panel.h, 0.08f, 0.09f, 0.11f, 0.96f);
+        Text(ui, "PAUSED", m.panel.x + m.panel.w * 0.5f, m.panel.y + 0.04f * u, 0.0085f * u, 1, 1, 1, 1, 1.0f);
+        for (int i = 0; i < kPauseButtons; ++i) {
+            const MenuRect& b = m.buttons[i];
+            ui.Rect(b.x, b.y, b.w, b.h, i == 3 ? 0.45f : 0.20f, i == 3 ? 0.16f : 0.23f, i == 3 ? 0.16f : 0.27f, 1.0f);
+            Text(ui, PauseButtonName(i), b.x + b.w * 0.5f, b.y + b.h * 0.5f - 0.015f * u, 0.0055f * u, 1, 1, 1, 1, 1.0f);
+        }
+    } else if (g.Screen() == 2) {
+        const SettingsLayout m = SettingsMenuLayout(W, H);
+        ui.Rect(0, 0, W, H, 0, 0, 0, 0.7f);
+        ui.Rect(m.panel.x, m.panel.y, m.panel.w, m.panel.h, 0.08f, 0.09f, 0.11f, 0.97f);
+        Text(ui, "SETTINGS", m.panel.x + 0.03f * u, m.panel.y + 0.04f * u, 0.0075f * u, 0, 1, 1, 1, 1.0f);
+        ui.Rect(m.back.x, m.back.y, m.back.w, m.back.h, 0.95f, 0.7f, 0.2f, 1.0f);
+        Text(ui, "BACK", m.back.x + m.back.w * 0.5f, m.back.y + 0.025f * u, 0.0050f * u, 1, 0, 0, 0, 1.0f, false);
+        for (int i = 0; i < kSettingRows; ++i) {
+            const MenuRect& row = m.row[i];
+            ui.Rect(row.x, row.y, row.w, row.h, 0.14f, 0.16f, 0.19f, 1.0f);
+            Text(ui, SettingName(i), row.x + 0.02f * u, row.y + 0.040f * u, 0.0038f * u, 0, 0.9f, 0.9f, 0.9f, 1.0f);
+            ui.Rect(m.minus[i].x, m.minus[i].y, m.minus[i].w, m.minus[i].h, 0.25f, 0.28f, 0.33f, 1.0f);
+            ui.Rect(m.plus[i].x, m.plus[i].y, m.plus[i].w, m.plus[i].h, 0.25f, 0.28f, 0.33f, 1.0f);
+            Text(ui, "-", m.minus[i].x + m.minus[i].w * 0.5f, m.minus[i].y + 0.030f * u, 0.0060f * u, 1, 1, 1, 1, 1.0f);
+            Text(ui, "+", m.plus[i].x + m.plus[i].w * 0.5f, m.plus[i].y + 0.030f * u, 0.0060f * u, 1, 1, 1, 1, 1.0f);
+            char vb[24];
+            SettingValue(cfg, i, vb, sizeof(vb));
+            Text(ui, vb, (m.minus[i].x + m.minus[i].w + m.plus[i].x) * 0.5f, row.y + 0.040f * u, 0.0040f * u, 1, 1.0f, 0.85f, 0.3f, 1.0f);
+        }
+    }
+
     // ---- death overlay ----
     if (!g.Alive()) {
-        ui.Rect(0, 0, W, H, 0, 0, 0, 0.55f);
+        ui.Rect(0, 0, W, H, 0.25f, 0.0f, 0.0f, 0.60f);
+        Vignette(ui, W, H, 0.0f, 0.0f, 0.0f, 1.0f);
         Text(ui, "YOU DIED", W * 0.5f, H * 0.42f, 0.014f * u, 1, 1.0f, 0.3f, 0.25f, 1.0f);
     }
 }

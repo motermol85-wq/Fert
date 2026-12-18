@@ -1,0 +1,47 @@
+#pragma once
+// Procedural humanoid made of oriented boxes, posed with simple inverse kinematics (walk cycle, rifle hold).
+// Local space: feet at the origin, facing +Z, +Y up. Used for drawing and for locating bullet wounds.
+#include <vector>
+
+#include "game/Math.h"
+
+namespace game {
+
+using render::Float3;
+using render::Mat4;
+
+enum BotSeg { kSegTorso = 0, kSegHead, kSegThighL, kSegShinL, kSegThighR, kSegShinR, kSegArmUL, kSegArmFL, kSegArmUR, kSegArmFR, kSegPelvis, kSegGear };
+
+struct BotPoseIn {
+    float phase = 0;   // walk cycle, radians
+    float speed = 0;   // m/s
+    float aim = 0;     // 0 rifle low, 1 rifle shouldered
+    float flinch = 0;  // 0..1 right after being hit
+    int team = 0;      // 0 terrorist look, 1 special forces look
+    bool lod = false;  // far away: fewer boxes
+};
+
+struct BotBox {
+    Mat4 world;
+    Float3 color;
+    int seg = 0;
+    Float3 center{};
+    Float3 ax[3]{};   // unit axes of the box
+    Float3 half{};
+    bool wound = false;  // blood patch, drawn in the blood colour
+};
+
+struct BotRig {
+    std::vector<BotBox> boxes;
+    Mat4 gun;  // weapon origin (the right hand on the grip), bot-local
+};
+
+void BuildBot(const BotPoseIn& in, BotRig& out);
+
+// Box matrix for a limb between two points (w x d cross-section), usable with any parent frame.
+Mat4 LimbMatrix(Float3 p0, Float3 p1, float w, float d, Float3 hint);
+
+// Nearest box to a bot-local point. `unit` is the point in the box's own [-0.5, 0.5] coordinates.
+bool LocateOnBot(const BotRig& rig, Float3 p, int& boxIndex, Float3& unit);
+
+}  // namespace game

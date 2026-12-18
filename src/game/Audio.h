@@ -8,7 +8,7 @@
 namespace game {
 
 enum class Snd : uint8_t {
-    Pistol, Smg, Rifle, Sniper, Shotgun, Lmg, Knife, BotShot, Hit, Kill, Reload, Pickup, Empty, Hurt, Step, Buy, Count
+    Pistol, Smg, Rifle, Sniper, Shotgun, Lmg, Knife, BotShot, Hit, Kill, Reload, Pickup, Empty, Hurt, Step, Buy, Splat, Heart, Land, Draw, Count
 };
 constexpr int kSndCount = static_cast<int>(Snd::Count);
 
@@ -23,6 +23,7 @@ public:
     Mixer();
 
     void Play(Snd id, float gain = 1.0f);                // main thread
+    void SetVolume(float v) { volume_ = v < 0 ? 0 : (v > 1 ? 1 : v); }
     void Render(int16_t* out, int frames);               // audio thread, mono
     const std::vector<int16_t>& Bank(Snd id) const { return bank_[static_cast<int>(id)]; }
 
@@ -35,6 +36,7 @@ private:
     std::vector<int16_t> bank_[kSndCount];
     Voice voices_[16];
     std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
+    float volume_ = 1.0f;
 };
 
 }  // namespace game

@@ -23,6 +23,7 @@
 #include "game/Game.h"
 #include "game/Hud.h"
 #include "game/Math.h"
+#include "game/Settings.h"
 #include "render/Quality.h"
 #include "render/RendererFactory.h"
 
@@ -67,6 +68,11 @@ struct App {
     double fpsTimer = 0;
     int fpsFrames = 0;
     float fps = 0;
+
+    std::string settingsPath;
+    float dynScale = 1.0f;     // dynamic resolution factor, 0.6..1
+    float appliedScale = 0.0f;
+    int goodWindows = 0;       // consecutive 2 s windows with a comfortable frame rate
 };
 
 constexpr double kTick = 1.0 / 64.0;
@@ -146,10 +152,12 @@ void StartRenderer(App& a) {
     a.screenH = static_cast<float>(ANativeWindow_getHeight(win));
     a.quality = render::GetQualitySettings(a.tier);
 
-    const int bw = std::max(320, static_cast<int>(a.screenW * a.quality.renderScale));
-    const int bh = std::max(180, static_cast<int>(a.screenH * a.quality.renderScale));
+    const float scale = game::RenderScaleFor(a.game.Cfg().quality) * a.dynScale;
+    a.appliedScale = scale;
+    const int bw = std::max(320, static_cast<int>(a.screenW * scale));
+    const int bh = std::max(180, static_cast<int>(a.screenH * scale));
     core::Log("Screen %.0fx%.0f, tier %s, render scale %.2f -> %dx%d", a.screenW, a.screenH,
-              render::TierName(a.tier), a.quality.renderScale, bw, bh);
+              render::TierName(a.tier), scale, bw, bh);
 
     a.renderer = render::CreateRenderer(render::DefaultBackend());
     if (!a.renderer) return;
@@ -201,6 +209,7 @@ void OnCmd(android_app* app, int32_t cmd) {
             break;
         case APP_CMD_LOST_FOCUS:
             a->focused = false;
+            if (!a->game.Paused()) a->input.pauseEdge = true;  // pause when the app goes to the background
             StopAudio(*a);
             for (auto& p : a->pointers) p = Pointer{};
             break;
@@ -225,6 +234,8 @@ void PressButton(App& a, game::Btn b) {
         case Btn::Slot1: a.input.selectEdge = 1; break;
         case Btn::Slot2: a.input.selectEdge = 2; break;
         case Btn::Buy: a.input.buyEdge = true; break;
+        case Btn::Aim: a.input.aimEdge = true; break;
+        case Btn::Pause: a.input.pauseEdge = true; break;
         default: break;
     }
 }
@@ -242,7 +253,7 @@ void PointerDown(App& a, int id, float x, float y) {
     slot->x = slot->ox = slot->lx = x;
     slot->y = slot->oy = slot->ly = y;
 
-    if (a.game.MenuOpen()) {  // the buy menu takes every touch
+    if (a.game.AnyMenuOpen()) {  // buy / pause / settings screens take every touch
         a.input.tap = true;
         a.input.tapX = x;
         a.input.tapY = y;
@@ -266,6 +277,13 @@ void PointerDown(App& a, int id, float x, float y) {
 
 int32_t OnInput(android_app* app, AInputEvent* ev) {
     auto* a = static_cast<App*>(app->userData);
+    if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_KEY) {
+        if (AKeyEvent_getKeyCode(ev) == AKEYCODE_BACK) {
+            if (AKeyEvent_getAction(ev) == AKEY_EVENT_ACTION_UP) a->input.pauseEdge = true;
+            return 1;
+        }
+        return 0;
+    }
     if (AInputEvent_getType(ev) != AINPUT_EVENT_TYPE_MOTION) return 0;
 
     const int32_t action = AMotionEvent_getAction(ev);
@@ -313,7 +331,7 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
 // Turns the current finger positions into move / hold state for the game.
 void GatherHeldInput(App& a) {
     a.input.moveX = a.input.moveZ = 0;
-    a.input.fireHeld = a.input.jumpHeld = false;
+    a.input.fireHeld = a.input.jumpHeld = a.input.aimHeld = false;
     const float r = 0.17f * a.screenH;
     for (const auto& p : a.pointers) {
         if (p.id < 0) continue;
@@ -331,8 +349,19 @@ void GatherHeldInput(App& a) {
         } else if (p.role == Role::Button) {
             if (p.button == static_cast<int>(game::Btn::Fire)) a.input.fireHeld = true;
             if (p.button == static_cast<int>(game::Btn::Jump)) a.input.jumpHeld = true;
+            if (p.button == static_cast<int>(game::Btn::Aim)) a.input.aimHeld = true;
         }
     }
+}
+
+void ApplyRenderScale(App& a) {
+    if (!a.renderer) return;
+    const float scale = game::RenderScaleFor(a.game.Cfg().quality) * a.dynScale;
+    if (a.appliedScale > 0.0f && std::fabs(scale - a.appliedScale) / a.appliedScale < 0.08f) return;
+    a.appliedScale = scale;
+    a.renderer->Resize(std::max(320, static_cast<int>(a.screenW * scale)),
+                       std::max(180, static_cast<int>(a.screenH * scale)));
+    core::Log("Render scale %.2f", scale);
 }
 
 void Frame(App& a) {
@@ -341,6 +370,8 @@ void Frame(App& a) {
     a.last = now;
 
     GatherHeldInput(a);
+    a.mixer.SetVolume(a.game.Cfg().volume);
+    a.game.SetFps(a.fps);
     // A full-height swipe turns the view about 130 degrees.
     const float k = 2.3f / a.screenH;
     a.game.Look(a.lookDx * k, -a.lookDy * k);
@@ -354,6 +385,14 @@ void Frame(App& a) {
 
     a.game.Render(*a.renderer, a.screenW, a.screenH);
 
+    if (a.game.SettingsDirty()) {
+        game::SaveSettings(a.settingsPath.c_str(), a.game.Cfg());
+        a.game.ClearSettingsDirty();
+        a.goodWindows = 0;
+        ApplyRenderScale(a);  // the quality row may have changed
+    }
+    if (a.game.QuitRequested()) ANativeActivity_finish(a.app->activity);
+
     a.sounds.clear();
     a.game.DrainSounds(a.sounds);
     for (const game::SoundEvent& e : a.sounds) a.mixer.Play(e.id, e.gain);
@@ -365,6 +404,22 @@ void Frame(App& a) {
         core::Log("%.1f FPS (%.2f ms)", a.fps, 1000.0f / std::max(a.fps, 0.001f));
         a.fpsTimer = 0;
         a.fpsFrames = 0;
+        // Dynamic resolution: drop quickly when slow, climb back slowly when there is headroom.
+        if (!a.game.Paused()) {
+            if (a.fps < 48.0f && a.dynScale > 0.61f) {
+                a.dynScale = std::max(0.6f, a.dynScale - 0.1f);
+                a.goodWindows = 0;
+                ApplyRenderScale(a);
+            } else if (a.fps >= 58.0f && a.dynScale < 0.99f) {
+                if (++a.goodWindows >= 2) {  // at least ~4 s of headroom
+                    a.dynScale = std::min(1.0f, a.dynScale + 0.1f);
+                    a.goodWindows = 0;
+                    ApplyRenderScale(a);
+                }
+            } else {
+                a.goodWindows = 0;
+            }
+        }
     }
 }
 
@@ -376,6 +431,11 @@ void android_main(android_app* app) {
     app->userData = &a;
     app->onAppCmd = OnCmd;
     app->onInputEvent = OnInput;
+
+    if (app->activity && app->activity->internalDataPath) {
+        a.settingsPath = std::string(app->activity->internalDataPath) + "/settings.cfg";
+        game::LoadSettings(a.settingsPath.c_str(), a.game.Cfg());
+    }
 
     core::Log("Tactical FPS (Android) starting; content: %zu weapons, %zu modes, %zu maps",
               content::Weapons().size(), content::Modes().size(), content::Maps().size());

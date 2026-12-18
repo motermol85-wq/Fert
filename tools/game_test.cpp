@@ -7,7 +7,9 @@
 #include <iterator>
 
 #include "game/Game.h"
+#include "game/BotModel.h"
 #include "game/Hud.h"
+#include "game/Settings.h"
 
 namespace {
 
@@ -21,24 +23,32 @@ int g_failed = 0;
     } while (0)
 
 struct NullRenderer : render::IRenderer {
-    int boxes = 0, meshes = 0, rects = 0, created = 0, depthClears = 0, cameras = 0;
+    int boxes = 0, meshes = 0, rects = 0, created = 0, depthClears = 0, cameras = 0, blends = 0, interiors = 0;
     bool Init(const render::NativeWindow&, int, int, bool) override { return true; }
     void Resize(int, int) override {}
     void SetVSync(bool) override {}
     bool VSync() const override { return true; }
     bool Ready() const override { return true; }
     float Aspect() const override { return 2400.0f / 1080.0f; }
-    void BeginFrame(const render::Mat4&, const render::Mat4&, const render::Float3&) override { boxes = meshes = rects = 0; }
+    void BeginFrame(const render::Mat4&, const render::Mat4&, const render::Float3&) override { boxes = meshes = rects = blends = 0; }
     void DrawBox(const render::Mat4&, const render::Float3&, bool) override { ++boxes; }
     void EndFrame() override {}
     void DrawRect2D(float, float, float, float, float, float, float, float) override { ++rects; }
     int CreateMesh(const render::MeshVertex*, size_t, const uint32_t*, size_t) override { return created++; }
-    void DrawMesh(int, const render::Mat4&, const render::Float3*) override { ++meshes; }
+    void DrawMesh(int, const render::Mat4&, const render::Float3*, bool) override { ++meshes; }
+    void DrawBoxBlend(const render::Mat4&, const render::Float3&, float, render::Blend) override { ++blends; }
+    void SetInteriors(const float (*)[4], int n) override { interiors = n; }
     void SetCamera(const render::Mat4&, const render::Mat4&, const render::Float3&) override { ++cameras; }
     void ClearDepth() override { ++depthClears; }
     int Width() const override { return 2400; }
     int Height() const override { return 1080; }
 };
+
+game::InputState Fwd() {
+    game::InputState i;
+    i.moveZ = 1;
+    return i;
+}
 
 constexpr float kTick = 1.0f / 64.0f;
 
@@ -46,7 +56,7 @@ void Run(game::Game& g, game::InputState in, float seconds) {
     for (int i = 0; i < static_cast<int>(seconds / kTick); ++i) {
         game::InputState copy = in;
         g.Update(kTick, copy);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = false;
         in.selectEdge = -1;
     }
 }
@@ -92,21 +102,31 @@ int main(int argc, char** argv) {
         // ---- walls stop the player; the doorway does not ----
         Teleport(g, -30, -12, 0.0f);  // facing the divider wall (z = -15 is behind, wall at z=-16..-15) -> go south
         Teleport(g, -30, -20, 0.0f);  // facing +Z: wall z -16..-15 between x -40..-24
-        Run(g, {0, 1, false, false}, 6.0f);
+        Run(g, Fwd(), 6.0f);
         CHECK(g.PlayerZ() < -16.0f);
         Teleport(g, 0, -20, 0.0f);  // doorway x -3..3
-        Run(g, {0, 1, false, false}, 6.0f);
+        Run(g, Fwd(), 6.0f);
         CHECK(g.PlayerZ() > -10.0f);
 
         // ---- jump onto a 1 m crate; the 2 m stack stays out of reach ----
         Teleport(g, 0, 8.0f, 0.0f);  // crate z 9..11 at x -1..1, 1.0 m high
-        game::InputState hop{0, 1, false, true, false, false, false, -1};
-        Run(g, hop, 1.2f);
-        CHECK(g.PlayerY() > 0.9f && g.PlayerY() < 1.1f);
+        game::InputState hop;
+        hop.moveZ = 1;
+        hop.jumpHeld = true;
+        Teleport(g, 0, 8.4f, 0.0f);
+        Run(g, hop, 0.1f);
+        hop.jumpHeld = false;
+        float onCrate = 0.0f;  // the player keeps walking, so look for the moment he stands on the crate
+        for (int i = 0; i < 120; ++i) {
+            Run(g, hop, kTick);
+            if (g.PlayerZ() > 9.2f && g.PlayerZ() < 10.8f && g.PlayerY() > 0.95f && g.PlayerY() < 1.05f) onCrate += kTick;
+        }
+        std::printf("crate: onCrate=%.2f y=%.2f z=%.2f\n", onCrate, g.PlayerY(), g.PlayerZ());
+        CHECK(onCrate > 0.2f);
 
         // ---- stairs: four steps up to the 1.4 m platform ----
         Teleport(g, 25, -4, 1.5708f);  // facing +X
-        Run(g, {0, 1, false, false}, 1.4f);  // ends on top of the platform (x ~ 32)
+        Run(g, Fwd(), 1.4f);  // ends on top of the platform (x ~ 32)
         std::printf("stairs: x=%.2f y=%.2f z=%.2f\n", g.PlayerX(), g.PlayerY(), g.PlayerZ());
         CHECK(g.PlayerY() > 1.3f && g.PlayerY() < 1.5f);
     }
@@ -242,7 +262,7 @@ int main(int argc, char** argv) {
             return true;
         };
         g.AttachRenderer(r, load);
-        CHECK(r.created == 24);
+        CHECK(r.created >= 24);  // weapons plus static level batches
         Run(g, {}, 0.5f);
         g.Render(r, 2400.0f, 1080.0f);
         CHECK(r.meshes >= 20);  // pickups
@@ -266,6 +286,107 @@ int main(int argc, char** argv) {
                 CHECK(apart);
             }
         }
+    }
+
+    {
+        // ---- ADS, blood, pause/settings, bot model, patrols ----
+        game::Game g;
+        g.TestBots().clear();
+        game::InputState aim;
+        aim.aimHeld = true;
+        Run(g, aim, 0.6f);
+        CHECK(g.AimT() > 0.95f);
+        Run(g, {}, 0.6f);
+        CHECK(g.AimT() < 0.05f);
+
+        const int hp0 = g.Health();
+        g.TestHurt(30);
+        CHECK(g.Health() < hp0);
+        Run(g, {}, 0.1f);
+        CHECK(!g.Splats().empty());
+
+        game::Game b;
+        OneBot(b, 0.0f, -17.0f);
+        Teleport(b, 0.0f, -27.0f, 0.0f);
+        b.TestSetView(0.0f, -std::atan(0.047f));
+        game::InputState f;
+        for (int i = 0; i < 4; ++i) {
+            f.fireEdge = true;
+            Run(b, f, 0.3f);
+        }
+        CHECK(!b.Bots()[0].wounds.empty());
+        CHECK(b.TestBloodDecals() > 0 || b.TestBloodDrops() > 0);
+
+        // pause menu and settings
+        game::Game p;
+        p.TestBots().clear();
+        game::InputState pe;
+        pe.pauseEdge = true;
+        Run(p, pe, 0.05f);
+        CHECK(p.Paused() && p.Screen() == 1 && p.AnyMenuOpen());
+        const auto pl = game::PauseMenuLayout(2400, 1080);
+        game::InputState t;
+        t.tap = true;
+        t.tapX = pl.buttons[1].x + pl.buttons[1].w * 0.5f;  // SETTINGS
+        t.tapY = pl.buttons[1].y + pl.buttons[1].h * 0.5f;
+        Run(p, t, 0.05f);
+        CHECK(p.Screen() == 2);
+        const auto sl = game::SettingsMenuLayout(2400, 1080);
+        const float sens0 = p.Cfg().sens;
+        game::InputState t2;
+        t2.tap = true;
+        t2.tapX = sl.plus[0].x + sl.plus[0].w * 0.5f;
+        t2.tapY = sl.plus[0].y + sl.plus[0].h * 0.5f;
+        Run(p, t2, 0.05f);
+        CHECK(p.Cfg().sens > sens0 && p.SettingsDirty());
+        game::InputState t3;
+        t3.tap = true;
+        t3.tapX = sl.back.x + sl.back.w * 0.5f;
+        t3.tapY = sl.back.y + sl.back.h * 0.5f;
+        Run(p, t3, 0.05f);
+        CHECK(p.Screen() == 1);
+        Run(p, pe, 0.05f);
+        CHECK(!p.Paused());
+
+        // settings round trip
+        game::Settings s;
+        s.sens = 1.5f;
+        s.fov = 80;
+        s.blood = false;
+        s.quality = 2;
+        game::SaveSettings("/tmp/settings_test.cfg", s);
+        game::Settings l;
+        game::LoadSettings("/tmp/settings_test.cfg", l);
+        CHECK(std::fabs(l.sens - 1.5f) < 0.01f && std::fabs(l.fov - 80) < 0.5f && !l.blood && l.quality == 2);
+
+        // bot model
+        game::BotPoseIn pose;
+        pose.speed = 3.0f;
+        pose.aim = 1.0f;
+        game::BotRig rig;
+        game::BuildBot(pose, rig);
+        CHECK(rig.boxes.size() > 20 && rig.boxes.size() < 80);
+        int bi = -1;
+        render::Float3 unit{};
+        CHECK(game::LocateOnBot(rig, {0.0f, 1.3f, 0.0f}, bi, unit) && bi >= 0);
+        pose.lod = true;
+        game::BotRig low;
+        game::BuildBot(pose, low);
+        CHECK(low.boxes.size() < rig.boxes.size());
+
+        // patrol segments are not blocked by the level
+        game::Game m;
+        for (const auto& pa : m.GetMap().patrols)
+            for (size_t i = 0; i < pa.points.size(); ++i) {
+                const auto a = pa.points[i];
+                const auto c = pa.points[(i + 1) % pa.points.size()];
+                for (int k = 0; k <= 40; ++k) {
+                    const float u = k / 40.0f;
+                    const float x = a.x + (c.x - a.x) * u, z = a.z + (c.z - a.z) * u;
+                    if (game::Blocked(m.GetMap().solids, x, 0, z)) std::printf("patrol blocked at %.1f %.1f\n", x, z);
+                    CHECK(!game::Blocked(m.GetMap().solids, x, 0, z));
+                }
+            }
     }
 
     {

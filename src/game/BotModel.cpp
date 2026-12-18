@@ -1,0 +1,209 @@
+#include "game/BotModel.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace game {
+
+namespace {
+
+Float3 Add(Float3 a, Float3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+Float3 Mulf(Float3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+float Len(Float3 a) { return std::sqrt(gm::Dot(a, a)); }
+Float3 Lerp(Float3 a, Float3 b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t}; }
+float Smooth(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct Look {
+    Float3 shirt, pants, vest, gear, headgear, skin, boots, glove, accent;
+    bool helmet;
+};
+
+const Look kLooks[2] = {
+    // terrorist: sand shirt, dark vest, black balaclava, light scarf
+    {{0.34f, 0.30f, 0.20f}, {0.22f, 0.20f, 0.16f}, {0.17f, 0.15f, 0.12f}, {0.22f, 0.19f, 0.13f}, {0.07f, 0.07f, 0.08f},
+     {0.62f, 0.46f, 0.36f}, {0.10f, 0.08f, 0.06f}, {0.08f, 0.08f, 0.08f}, {0.66f, 0.62f, 0.52f}, false},
+    // special forces: navy fatigues, plate carrier, helmet and goggles
+    {{0.14f, 0.17f, 0.24f}, {0.12f, 0.14f, 0.20f}, {0.10f, 0.11f, 0.14f}, {0.13f, 0.15f, 0.12f}, {0.17f, 0.20f, 0.23f},
+     {0.55f, 0.42f, 0.34f}, {0.06f, 0.06f, 0.07f}, {0.06f, 0.06f, 0.07f}, {0.20f, 0.42f, 0.52f}, true},
+};
+
+struct Builder {
+    BotRig& rig;
+    // Rigid frame `f` (rotation + translation). Box centred at `c` (frame space) with size `s`.
+    void Box(const Mat4& f, Float3 c, Float3 s, Float3 color, int seg) {
+        BotBox b;
+        b.world = gm::Mul(gm::Mul(gm::Scaling(s.x, s.y, s.z), gm::Translation(c.x, c.y, c.z)), f);
+        b.color = color;
+        b.seg = seg;
+        b.center = gm::TransformPoint(f, c);
+        b.ax[0] = gm::Normalize({f.m[0], f.m[1], f.m[2]});
+        b.ax[1] = gm::Normalize({f.m[4], f.m[5], f.m[6]});
+        b.ax[2] = gm::Normalize({f.m[8], f.m[9], f.m[10]});
+        b.half = Mulf(s, 0.5f);
+        rig.boxes.push_back(b);
+    }
+    // Box between two points (limb segment). Width across x, depth across y of the limb frame.
+    void Limb(Float3 p0, Float3 p1, float w, float d, Float3 hint, Float3 color, int seg) {
+        const Float3 dv = gm::Sub(p1, p0);
+        const float len = Len(dv);
+        if (len < 1e-4f) return;
+        Float3 dir = Mulf(dv, 1.0f / len);
+        if (std::fabs(gm::Dot(dir, hint)) > 0.95f) hint = {1, 0, 0};
+        const Mat4 f = gm::CameraToWorld(p0, dir, hint);
+        Box(f, {0, 0, len * 0.5f}, {w, d, len + 0.02f}, color, seg);
+    }
+};
+
+// Two-bone IK: elbow/knee position for a chain s -> t with bone lengths l1, l2; the bend points toward `pole`.
+Float3 Ik2(Float3 s, Float3& t, float l1, float l2, Float3 pole) {
+    Float3 d = gm::Sub(t, s);
+    float dist = Len(d);
+    if (dist < 1e-4f) return s;
+    const Float3 dir = Mulf(d, 1.0f / dist);
+    dist = std::clamp(dist, std::fabs(l1 - l2) + 0.01f, l1 + l2 - 0.002f);
+    t = Add(s, Mulf(dir, dist));
+    const float a = (l1 * l1 - l2 * l2 + dist * dist) / (2.0f * dist);
+    const float h = std::sqrt(std::max(0.0f, l1 * l1 - a * a));
+    Float3 pp = gm::Sub(pole, Mulf(dir, gm::Dot(pole, dir)));
+    pp = gm::Normalize(pp);
+    return Add(Add(s, Mulf(dir, a)), Mulf(pp, h));
+}
+
+Float3 FootPos(float phase, float side, float amp, float lift) {
+    float t = phase / (2.0f * gm::kPi);
+    t -= std::floor(t);
+    float z, y = 0.0f;
+    if (t < 0.6f) {
+        z = amp * (1.0f - 2.0f * (t / 0.6f));
+    } else {
+        const float u = (t - 0.6f) / 0.4f;
+        z = -amp + 2.0f * amp * Smooth(u);
+        y = lift * std::sin(gm::kPi * u);
+    }
+    return {side * 0.105f, y, z};
+}
+
+}  // namespace
+
+void BuildBot(const BotPoseIn& in, BotRig& rig) {
+    rig.boxes.clear();
+    Builder B{rig};
+    const Look& L = kLooks[in.team & 1];
+    const float sp = std::clamp(in.speed / 2.4f, 0.0f, 1.2f);  // 0 standing .. 1 patrol pace
+    const float amp = sp * 0.30f;
+    const float lift = 0.05f + 0.07f * sp;
+
+    // ---- pelvis and legs ----
+    const float bob = sp * 0.035f * std::fabs(std::sin(in.phase));
+    const float hipY = 0.965f - bob;
+    const Mat4 pelvisF = gm::Translation(0, hipY, 0);
+    B.Box(pelvisF, {0, 0.02f, 0}, {0.34f, 0.20f, 0.22f}, L.pants, kSegPelvis);
+    B.Box(pelvisF, {0, 0.10f, 0}, {0.36f, 0.06f, 0.24f}, {0.15f, 0.11f, 0.08f}, kSegGear);  // belt
+    for (int side = -1; side <= 1; side += 2) {
+        const float s = static_cast<float>(side);
+        const int thigh = side < 0 ? kSegThighL : kSegThighR, shin = side < 0 ? kSegShinL : kSegShinR;
+        const Float3 hip{s * 0.10f, hipY - 0.04f, 0};
+        const float ph = in.phase + (side < 0 ? 0.0f : gm::kPi);
+        Float3 foot = FootPos(ph, s, amp, lift);
+        Float3 ankle = Add(foot, {0, 0.085f, -0.01f});
+        const Float3 knee = Ik2(hip, ankle, 0.43f, 0.43f, {0, 0.25f, 1.0f});
+        B.Limb(hip, knee, 0.155f, 0.165f, {1, 0, 0}, L.pants, thigh);
+        B.Limb(knee, ankle, 0.125f, 0.130f, {1, 0, 0}, L.pants, shin);
+        if (!in.lod) {
+            B.Box(gm::Translation(ankle.x, ankle.y, ankle.z), {0, -0.03f, 0.05f}, {0.125f, 0.12f, 0.30f}, L.boots, shin);
+            B.Box(gm::Translation(knee.x, knee.y, knee.z), {0, 0, 0.07f}, {0.13f, 0.12f, 0.06f}, L.gear, kSegGear);  // knee pad
+        } else {
+            B.Box(gm::Translation(ankle.x, ankle.y, ankle.z), {0, -0.03f, 0.05f}, {0.125f, 0.12f, 0.30f}, L.boots, shin);
+        }
+    }
+
+    // ---- torso ----
+    const float lean = 0.05f + 0.05f * sp + 0.07f * in.aim - 0.35f * in.flinch;
+    const Mat4 T = gm::Mul(gm::RotationX(lean), gm::Translation(0, hipY + 0.09f, 0));
+    B.Box(T, {0, 0.24f, 0}, {0.40f, 0.48f, 0.24f}, L.shirt, kSegTorso);
+    B.Box(T, {0, 0.26f, 0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);   // front plate
+    B.Box(T, {0, 0.26f, -0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);  // back plate
+    B.Box(T, {0, 0.44f, 0}, {0.46f, 0.06f, 0.26f}, L.vest, kSegTorso);         // shoulder yoke
+    if (!in.lod) {
+        for (int k = -1; k <= 1; ++k)
+            B.Box(T, {0.10f * static_cast<float>(k), 0.06f, 0.18f}, {0.08f, 0.11f, 0.05f}, L.gear, kSegTorso);  // mag pouches
+        B.Box(T, {0, 0.22f, -0.26f}, {0.28f, 0.34f, 0.14f}, L.gear, kSegGear);                                   // backpack
+    }
+
+    // ---- head ----
+    const Mat4 H = gm::Mul(gm::Translation(0, 0.60f, 0.015f), T);
+    B.Box(T, {0, 0.505f, 0.0f}, {0.10f, 0.08f, 0.10f}, L.skin, kSegHead);  // neck
+    if (L.helmet) {
+        B.Box(H, {0, 0, 0}, {0.19f, 0.23f, 0.21f}, L.skin, kSegHead);
+        B.Box(H, {0, 0.095f, 0}, {0.24f, 0.12f, 0.27f}, L.headgear, kSegHead);        // helmet shell
+        B.Box(H, {0, 0.03f, 0.105f}, {0.20f, 0.065f, 0.03f}, {0.05f, 0.05f, 0.06f}, kSegHead);  // goggles
+        B.Box(H, {0, 0.03f, 0.122f}, {0.17f, 0.04f, 0.01f}, L.accent, kSegHead);      // lens
+        B.Box(H, {0, -0.07f, 0.105f}, {0.17f, 0.08f, 0.03f}, L.vest, kSegHead);       // lower face cover
+    } else {
+        B.Box(H, {0, 0, 0}, {0.19f, 0.23f, 0.21f}, L.headgear, kSegHead);             // balaclava
+        B.Box(H, {0, 0.035f, 0.107f}, {0.15f, 0.045f, 0.015f}, L.skin, kSegHead);     // eye slit
+        B.Box(H, {0, -0.13f, 0.01f}, {0.24f, 0.07f, 0.24f}, L.accent, kSegHead);      // scarf around the neck
+    }
+
+    // ---- weapon and arms ----
+    // gun frame: lerp between low ready (across the chest, muzzle down) and shouldered
+    const float a = Smooth(in.aim);
+    const Float3 gunLow{0.10f, 0.10f, 0.26f}, gunHigh{0.135f, 0.31f, 0.30f};
+    const Float3 gp = Lerp(gunLow, gunHigh, a);
+    const float pitch = 0.95f * (1.0f - a);
+    const float yawG = -0.10f;
+    const Mat4 G = gm::Mul(gm::Mul(gm::RotationX(pitch), gm::RotationY(yawG)), gm::Mul(gm::Translation(gp.x, gp.y, gp.z), T));
+    rig.gun = G;
+
+    const Float3 rHand = gm::TransformPoint(G, {0.0f, -0.02f, 0.0f});
+    const Float3 lHand = gm::TransformPoint(G, {-0.01f, -0.035f, 0.25f});
+    for (int side = -1; side <= 1; side += 2) {
+        const float s = static_cast<float>(side);
+        const Float3 shoulder = gm::TransformPoint(T, {s * 0.255f, 0.42f, 0});
+        Float3 hand = side < 0 ? lHand : rHand;
+        const Float3 pole{s * 0.6f, -1.0f, -0.2f};
+        const Float3 elbow = Ik2(shoulder, hand, 0.28f, 0.27f, pole);
+        const int up = side < 0 ? kSegArmUL : kSegArmUR, fo = side < 0 ? kSegArmFL : kSegArmFR;
+        B.Limb(shoulder, elbow, 0.105f, 0.105f, {0, 1, 0}, L.shirt, up);
+        B.Limb(elbow, hand, 0.095f, 0.095f, {0, 1, 0}, L.shirt, fo);
+        if (!in.lod) B.Box(gm::Translation(hand.x, hand.y, hand.z), {0, 0, 0.0f}, {0.09f, 0.09f, 0.10f}, L.glove, fo);
+    }
+}
+
+Mat4 LimbMatrix(Float3 p0, Float3 p1, float w, float d, Float3 hint) {
+    const Float3 dv = gm::Sub(p1, p0);
+    const float len = Len(dv);
+    if (len < 1e-5f) return gm::Scaling(0, 0, 0);
+    const Float3 dir = Mulf(dv, 1.0f / len);
+    if (std::fabs(gm::Dot(dir, hint)) > 0.95f) hint = {1, 0, 0};
+    const Mat4 f = gm::CameraToWorld(p0, dir, hint);
+    return gm::Mul(gm::Mul(gm::Scaling(w, d, len + 0.02f), gm::Translation(0, 0, len * 0.5f)), f);
+}
+
+bool LocateOnBot(const BotRig& rig, Float3 p, int& boxIndex, Float3& unit) {
+    float best = 1e9f;
+    int bi = -1;
+    Float3 bu{};
+    for (size_t i = 0; i < rig.boxes.size(); ++i) {
+        const BotBox& b = rig.boxes[i];
+        if (b.seg == kSegGear) continue;
+        const Float3 d = gm::Sub(p, b.center);
+        const Float3 u{gm::Dot(d, b.ax[0]) / (b.half.x * 2.0f), gm::Dot(d, b.ax[1]) / (b.half.y * 2.0f),
+                       gm::Dot(d, b.ax[2]) / (b.half.z * 2.0f)};
+        const float m = std::max({std::fabs(u.x), std::fabs(u.y), std::fabs(u.z)});
+        if (m < best) {
+            best = m;
+            bi = static_cast<int>(i);
+            bu = u;
+        }
+    }
+    if (bi < 0 || best > 1.2f) return false;
+    boxIndex = bi;
+    unit = bu;
+    return true;
+}
+
+}  // namespace game

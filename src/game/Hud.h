@@ -8,7 +8,7 @@ namespace game {
 
 class Game;
 
-enum class Btn { Fire, Jump, Reload, Use, Slot0, Slot1, Slot2, Buy, Count };
+enum class Btn { Fire, Jump, Reload, Use, Slot0, Slot1, Slot2, Buy, Aim, Pause, Count };
 constexpr int kBtnCount = static_cast<int>(Btn::Count);
 
 struct HudButton {
@@ -35,6 +35,20 @@ MenuLayout BuyMenuLayout(float screenW, float screenH);
 // Weapon (index into kWeaponStats), game::kBuyArmor, or -1 for an empty cell.
 int BuyMenuItem(int tab, int cell);
 const char* BuyMenuTabName(int tab);
+
+// Pause menu (RESUME, SETTINGS, RESTART, QUIT) and settings screen (rows of  - value +).
+constexpr int kPauseButtons = 4;
+struct PauseLayout {
+    MenuRect panel, buttons[kPauseButtons];
+};
+PauseLayout PauseMenuLayout(float screenW, float screenH);
+const char* PauseButtonName(int i);
+
+constexpr int kSettingRowsUi = 10;
+struct SettingsLayout {
+    MenuRect panel, back, minus[kSettingRowsUi], plus[kSettingRowsUi], row[kSettingRowsUi];
+};
+SettingsLayout SettingsMenuLayout(float screenW, float screenH);
 
 // Draws one frame of HUD. `screenW/H` are in the same pixel space as the touch layout.
 void DrawHud(render::IRenderer& r, const Game& g, float screenW, float screenH);

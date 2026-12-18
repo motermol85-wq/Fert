@@ -2,6 +2,10 @@
 
 namespace game {
 
+namespace {
+Float3 Mul(Float3 c, float k) { return {c.x * k, c.y * k, c.z * k}; }
+}  // namespace
+
 Map BuildHarborYard() {
     Map m;
     const Float3 wall{0.62f, 0.60f, 0.56f};
@@ -13,83 +17,278 @@ Map BuildHarborYard() {
     const Float3 yellow{0.76f, 0.63f, 0.20f};
     const Float3 table{0.36f, 0.30f, 0.24f};
     const Float3 concrete{0.70f, 0.70f, 0.72f};
+    const Float3 steel{0.30f, 0.32f, 0.35f};
+    const Float3 black{0.07f, 0.07f, 0.08f};
 
-    auto box = [&](float x0, float z0, float x1, float z1, float y1, Float3 c, float y0 = 0.0f) {
-        m.boxes.push_back({{x0, y0, z0, x1, y1, z1}, c, true, false});
+    // solid box. grid: panel lines / grit (concrete surfaces)
+    auto box = [&](float x0, float z0, float x1, float z1, float y1, Float3 c, float y0 = 0.0f, bool grid = false) {
+        m.boxes.push_back({{x0, y0, z0, x1, y1, z1}, c, true, grid, false});
+    };
+    // decoration: no collision
+    auto deco = [&](float x0, float y0, float z0, float x1, float y1, float z1, Float3 c) {
+        m.boxes.push_back({{x0, y0, z0, x1, y1, z1}, c, false, false, true});
+    };
+    auto paint = [&](float x0, float z0, float x1, float z1, Float3 c) { deco(x0, 0.0f, z0, x1, 0.02f, z1, c); };
+
+    // shipping container with corrugation ribs, door end and roof rim
+    auto container = [&](float x0, float z0, float x1, float z1, float h, Float3 c) {
+        box(x0, z0, x1, z1, h, c);
+        const Float3 rib = Mul(c, 0.78f);
+        const bool alongX = (x1 - x0) >= (z1 - z0);
+        const float len = alongX ? x1 - x0 : z1 - z0;
+        const int n = static_cast<int>(len / 0.5f);
+        for (int i = 1; i < n; ++i) {
+            const float t = 0.5f * static_cast<float>(i);
+            if (alongX) {
+                deco(x0 + t, 0.12f, z0 - 0.045f, x0 + t + 0.07f, h - 0.1f, z0, rib);
+                deco(x0 + t, 0.12f, z1, x0 + t + 0.07f, h - 0.1f, z1 + 0.045f, rib);
+            } else {
+                deco(x0 - 0.045f, 0.12f, z0 + t, x0, h - 0.1f, z0 + t + 0.07f, rib);
+                deco(x1, 0.12f, z0 + t, x1 + 0.045f, h - 0.1f, z0 + t + 0.07f, rib);
+            }
+        }
+        deco(x0 - 0.03f, h - 0.1f, z0 - 0.03f, x1 + 0.03f, h + 0.06f, z1 + 0.03f, Mul(c, 0.6f));  // roof rim
+        // door end with two locking bars
+        if (alongX) {
+            deco(x1, 0.2f, z0 + 0.1f, x1 + 0.05f, h - 0.2f, z1 - 0.1f, Mul(c, 0.7f));
+            deco(x1, 0.3f, z0 + 0.35f, x1 + 0.09f, h - 0.3f, z0 + 0.42f, steel);
+            deco(x1, 0.3f, z1 - 0.42f, x1 + 0.09f, h - 0.3f, z1 - 0.35f, steel);
+        } else {
+            deco(x0 + 0.1f, 0.2f, z1, x1 - 0.1f, h - 0.2f, z1 + 0.05f, Mul(c, 0.7f));
+            deco(x0 + 0.35f, 0.3f, z1, x0 + 0.42f, h - 0.3f, z1 + 0.09f, steel);
+            deco(x1 - 0.42f, 0.3f, z1, x1 - 0.35f, h - 0.3f, z1 + 0.09f, steel);
+        }
+    };
+    auto crate = [&](float cx, float cz, float s, float y0 = 0.0f) {
+        box(cx - s / 2, cz - s / 2, cx + s / 2, cz + s / 2, y0 + s, wood, y0);
+        const Float3 band = Mul(wood, 0.62f);  // plank frame
+        deco(cx - s / 2 - 0.02f, y0 + s * 0.46f, cz - s / 2 - 0.02f, cx + s / 2 + 0.02f, y0 + s * 0.54f, cz + s / 2 + 0.02f, band);
+        deco(cx - s / 2 - 0.02f, y0, cz - s / 2 - 0.02f, cx - s / 2 + 0.07f, y0 + s, cz + s / 2 + 0.02f, band);
+        deco(cx + s / 2 - 0.07f, y0, cz - s / 2 - 0.02f, cx + s / 2 + 0.02f, y0 + s, cz + s / 2 + 0.02f, band);
+    };
+    auto barrel = [&](float cx, float cz, Float3 c) {
+        box(cx - 0.29f, cz - 0.29f, cx + 0.29f, cz + 0.29f, 0.95f, c);
+        deco(cx - 0.31f, 0.2f, cz - 0.31f, cx + 0.31f, 0.27f, cz + 0.31f, Mul(c, 0.6f));
+        deco(cx - 0.31f, 0.66f, cz - 0.31f, cx + 0.31f, 0.73f, cz + 0.31f, Mul(c, 0.6f));
+        deco(cx - 0.25f, 0.95f, cz - 0.25f, cx + 0.25f, 0.98f, cz + 0.25f, black);
+    };
+    auto pole = [&](float cx, float cz) {
+        box(cx - 0.1f, cz - 0.1f, cx + 0.1f, cz + 0.1f, 5.2f, steel);
+        deco(cx - 0.45f, 5.1f, cz - 0.16f, cx + 0.45f, 5.28f, cz + 0.16f, black);
+        deco(cx - 0.40f, 5.04f, cz - 0.12f, cx + 0.40f, 5.1f, cz + 0.12f, {1.0f, 0.93f, 0.72f});  // lamp
+    };
+    auto pallet = [&](float cx, float cz, int stack) {
+        box(cx - 0.6f, cz - 0.5f, cx + 0.6f, cz + 0.5f, 0.14f, wood);
+        for (int i = 0; i < stack; ++i)
+            box(cx - 0.5f, cz - 0.42f, cx + 0.5f, cz + 0.42f, 0.14f + 0.42f * static_cast<float>(i + 1), {0.58f, 0.50f, 0.36f}, 0.14f + 0.42f * static_cast<float>(i));
     };
 
-    m.boxes.push_back({{-150, -1.0f, -150, 150, 0.0f, 150}, {0.50f, 0.52f, 0.54f}, false, true});  // ground
+    // ---------------- ground and surroundings
+    m.boxes.push_back({{-150, -1.0f, -150, 150, 0.0f, 150}, {0.46f, 0.48f, 0.49f}, false, true, false});  // ground (visual)
+    // concrete aprons and lane markings
+    deco(-40, 0.0f, -15, 40, 0.012f, 15, {0.52f, 0.53f, 0.55f});
+    deco(-40, 0.0f, -30, 40, 0.012f, -16, {0.44f, 0.46f, 0.47f});
+    for (int i = 0; i < 12; ++i) {
+        const float x = -36.0f + 6.5f * static_cast<float>(i);
+        paint(x, -0.08f, x + 3.0f, 0.08f, {0.85f, 0.85f, 0.80f});  // dashed centre line
+    }
+    paint(-39, -15.5f, 39, -15.4f, {0.20f, 0.50f, 0.80f});         // buy zone border
+    for (int i = 0; i < 10; ++i)                                    // puddles
+        paint(-33.0f + 7.4f * static_cast<float>(i), 3.0f + 4.0f * static_cast<float>(i % 3) - 6.0f,
+              -31.0f + 7.4f * static_cast<float>(i), 5.2f + 4.0f * static_cast<float>(i % 3) - 6.0f, {0.28f, 0.31f, 0.34f});
+    // hazard stripes at the three doorways
+    const float doors[3] = {-21.5f, 0.0f, 21.5f};
+    for (float dx : doors)
+        for (int i = 0; i < 6; ++i) {
+            const float x = dx - 2.4f + 0.8f * static_cast<float>(i);
+            deco(x, 0.0f, -17.2f, x + 0.4f, 0.025f, -16.2f, i % 2 ? black : yellow);
+        }
 
-    // outer walls
-    box(-41, -31, 41, -30, 6, wall);
-    box(-41, 30, 41, 31, 6, wall);
-    box(-41, -30, -40, 30, 6, wall);
-    box(40, -30, 41, 30, 6, wall);
+    // ---------------- outer walls (with caps and a skyline behind them)
+    box(-41, -31, 41, -30, 6, wall, 0.0f, true);
+    box(-41, 30, 41, 31, 6, wall, 0.0f, true);
+    box(-41, -30, -40, 30, 6, wall, 0.0f, true);
+    box(40, -30, 41, 30, 6, wall, 0.0f, true);
+    deco(-41.2f, 6.0f, -31.2f, 41.2f, 6.25f, -29.8f, dark);
+    deco(-41.2f, 6.0f, 29.8f, 41.2f, 6.25f, 31.2f, dark);
+    deco(-41.2f, 6.0f, -31.2f, -39.8f, 6.25f, 31.2f, dark);
+    deco(39.8f, 6.0f, -31.2f, 41.2f, 6.25f, 31.2f, dark);
+    deco(-41, 0.0f, -30.03f, 41, 0.35f, -29.95f, dark);  // dado stripe
+    deco(-41, 0.0f, 29.95f, 41, 0.35f, 30.03f, dark);
+    const Float3 stackC[5] = {red, blue, green, yellow, {0.45f, 0.45f, 0.48f}};
+    for (int i = 0; i < 7; ++i) {  // container stacks outside (backdrop)
+        const float x = -38.0f + 12.0f * static_cast<float>(i);
+        deco(x, 0.0f, 36.0f, x + 6.0f, 2.6f, 38.5f, stackC[i % 5]);
+        deco(x + 1.0f, 2.6f, 36.0f, x + 7.0f, 5.2f, 38.5f, stackC[(i + 2) % 5]);
+        deco(x, 0.0f, -40.0f, x + 6.0f, 2.6f, -37.5f, stackC[(i + 1) % 5]);
+        deco(x + 2.0f, 2.6f, -40.0f, x + 8.0f, 5.2f, -37.5f, stackC[(i + 3) % 5]);
+    }
+    for (int i = 0; i < 5; ++i) {
+        const float z = -28.0f + 14.0f * static_cast<float>(i);
+        deco(46.0f, 0.0f, z, 48.5f, 2.6f, z + 6.0f, stackC[i % 5]);
+        deco(-48.5f, 0.0f, z + 2.0f, -46.0f, 2.6f, z + 8.0f, stackC[(i + 2) % 5]);
+    }
+    // gantry crane behind the east wall
+    deco(52.0f, 0.0f, -14.0f, 53.2f, 26.0f, -12.8f, steel);
+    deco(52.0f, 0.0f, 12.8f, 53.2f, 26.0f, 14.0f, steel);
+    deco(51.0f, 26.0f, -15.0f, 54.2f, 28.0f, 15.0f, {0.75f, 0.42f, 0.14f});
+    deco(49.0f, 22.5f, -3.0f, 56.0f, 26.0f, 3.0f, {0.85f, 0.55f, 0.15f});
 
-    // spawn / midfield divider with three doorways
-    box(-40, -16, -24, -15, 4, dark);
-    box(-19, -16, -3, -15, 4, dark);
-    box(3, -16, 19, -15, 4, dark);
-    box(24, -16, 40, -15, 4, dark);
+    // ---------------- spawn / midfield divider with three doorways
+    box(-40, -16, -24, -15, 4, dark, 0.0f, true);
+    box(-19, -16, -3, -15, 4, dark, 0.0f, true);
+    box(3, -16, 19, -15, 4, dark, 0.0f, true);
+    box(24, -16, 40, -15, 4, dark, 0.0f, true);
+    for (int i = 0; i < 4; ++i) {  // door frames
+        const float xs[4] = {-24.0f, -19.0f, -3.0f, 3.0f};
+        deco(xs[i] - 0.15f, 0.0f, -16.15f, xs[i] + 0.15f, 4.0f, -14.85f, steel);
+    }
+    const float xs2[2] = {19.0f, 24.0f};
+    for (float x : xs2) deco(x - 0.15f, 0.0f, -16.15f, x + 0.15f, 4.0f, -14.85f, steel);
+    deco(-40, 4.0f, -16.2f, 40, 4.25f, -14.8f, steel);  // wall cap
 
-    // armory: four tables, six weapons each (24 pickups, one per weapon)
+    // ---------------- armory: four tables, six weapons each (24 pickups, one per weapon)
     const float tableX[2] = {-8.0f, 8.0f};
     const float tableZ[2] = {-27.0f, -21.0f};
     for (float tz : tableZ)
         for (float tx : tableX) {
             box(tx - 2.1f, tz - 0.7f, tx + 2.1f, tz + 0.7f, 0.9f, table);
+            deco(tx - 2.2f, 0.88f, tz - 0.8f, tx + 2.2f, 0.94f, tz + 0.8f, Mul(table, 1.35f));  // table top
+            deco(tx - 2.0f, 0.0f, tz - 0.6f, tx - 1.9f, 0.88f, tz - 0.5f, steel);
+            deco(tx + 1.9f, 0.0f, tz + 0.5f, tx + 2.0f, 0.88f, tz + 0.6f, steel);
             for (int k = 0; k < 6; ++k) m.pickupSpots.push_back({tx - 1.65f + 0.66f * static_cast<float>(k), 1.2f, tz - 0.3f});
         }
+    // spawn yard dressing
+    crate(-30, -27, 1.2f);
+    crate(-30, -25.2f, 1.2f);
+    crate(-29.4f, -26.1f, 1.0f, 1.2f);
+    crate(31, -26, 1.2f);
+    barrel(33, -27.5f, red);
+    barrel(33.7f, -26.6f, blue);
+    barrel(-35, -22, green);
+    barrel(-35.8f, -21.2f, red);
+    pallet(-24, -26, 3);
+    pallet(25, -22, 2);
+    pole(-14, -24);
+    pole(14, -24);
 
-    // midfield cover
+    // ---------------- midfield cover
     box(-12, -8, -10, -6, 1.0f, wood);
+    deco(-12.03f, 0.45f, -8.03f, -9.97f, 0.55f, -5.97f, Mul(wood, 0.62f));
     box(-11.5f, -7.5f, -10.5f, -6.5f, 2.0f, wood, 1.0f);
     box(10, -8, 12, -6, 1.0f, wood);
     box(12, -6, 14, -4, 1.0f, wood);
-    box(-8, -10, -4, -9.4f, 1.2f, concrete);
-    box(4, -10, 8, -9.4f, 1.2f, concrete);
-    box(-3, -3, 3, 3, 2.6f, red);              // central container
-    box(-22, -2, -16, 0.6f, 2.6f, blue);
-    box(16, -4, 22, -1.4f, 2.6f, green);
-    box(-8, 5, -2, 7.6f, 2.6f, yellow);
-    box(4, 5, 10, 7.6f, 2.6f, red);
+    box(-8, -10, -4, -9.4f, 1.2f, concrete, 0.0f, true);   // jersey barriers
+    box(4, -10, 8, -9.4f, 1.2f, concrete, 0.0f, true);
+    deco(-8, 1.2f, -10.05f, -4, 1.3f, -9.35f, Mul(concrete, 0.8f));
+    deco(4, 1.2f, -10.05f, 8, 1.3f, -9.35f, Mul(concrete, 0.8f));
+    container(-3, -3, 3, 3, 2.6f, red);                    // central container
+    container(-22, -2, -16, 0.6f, 2.6f, blue);
+    container(16, -4, 22, -1.4f, 2.6f, green);
+    container(-8, 5, -2, 7.6f, 2.6f, yellow);
+    container(4, 5, 10, 7.6f, 2.6f, red);
     box(-1, 9, 1, 11, 1.0f, wood);
     box(1, 9, 3, 11, 1.0f, wood);
+    deco(-1.03f, 0.45f, 8.97f, 3.03f, 0.55f, 11.03f, Mul(wood, 0.62f));
+    pole(-14, 12);
+    pole(14, 12);
+    barrel(-26, 3, blue);
+    barrel(-26.8f, 3.8f, red);
+    barrel(24, 3, green);
+    barrel(24.8f, 3.9f, yellow);
+    // forklift
+    box(-30.5f, 5.0f, -29.2f, 7.2f, 1.1f, yellow);                // body
+    deco(-30.4f, 1.1f, 5.4f, -29.3f, 2.1f, 5.5f, black);          // cab frame
+    deco(-30.4f, 1.1f, 6.1f, -29.3f, 2.1f, 6.2f, black);
+    deco(-30.5f, 2.1f, 5.3f, -29.2f, 2.2f, 6.4f, black);
+    deco(-30.3f, 0.0f, 7.2f, -29.4f, 2.4f, 7.35f, steel);         // mast
+    deco(-30.5f, 0.1f, 7.2f, -29.2f, 0.2f, 8.4f, steel);          // forks
+    deco(-30.65f, 0.0f, 5.2f, -30.5f, 0.55f, 5.9f, black);        // wheels
+    deco(-29.2f, 0.0f, 5.2f, -29.05f, 0.55f, 5.9f, black);
+    // parked truck near the east platform
+    box(30.0f, -14.5f, 32.4f, -12.5f, 2.2f, {0.72f, 0.72f, 0.70f});    // cab
+    deco(30.0f, 1.4f, -12.45f, 32.4f, 2.0f, -12.4f, {0.25f, 0.38f, 0.50f});  // windscreen
+    box(30.0f, -12.4f, 32.6f, -8.2f, 3.0f, {0.80f, 0.80f, 0.78f}, 0.5f);  // trailer box (clear underneath is not walkable)
+    deco(29.9f, 0.0f, -14.0f, 30.05f, 0.9f, -13.3f, black);
+    deco(32.35f, 0.0f, -14.0f, 32.5f, 0.9f, -13.3f, black);
 
-    // east sniper platform with steps
-    box(30, -8, 38, 0, 1.4f, dark);
+    // ---------------- east sniper platform with steps
+    box(30, -8, 38, 0, 1.4f, dark, 0.0f, true);
+    deco(29.9f, 1.4f, -8.1f, 38.1f, 1.5f, 0.1f, Mul(dark, 1.3f));
     box(27, -6, 28, -2, 0.35f, concrete);
     box(28, -6, 29, -2, 0.70f, concrete);
     box(29, -6, 30, -2, 1.05f, concrete);
+    box(30, -8, 38, -7.8f, 2.2f, steel, 1.4f);   // low railing / cover on the platform edge
+    deco(30, 2.2f, -8.05f, 38, 2.3f, -7.75f, black);
 
-    // site A (west)
-    m.boxes.push_back({{-30, 0.0f, 16, -22, 0.03f, 24}, {0.75f, 0.25f, 0.20f}, false, false});
-    box(-38, 10, -30, 10.6f, 3, wall);
+    // ---------------- site A (west)
+    m.boxes.push_back({{-30, 0.0f, 16, -22, 0.03f, 24}, {0.75f, 0.25f, 0.20f}, false, false, false});
+    box(-38, 10, -30, 10.6f, 3, wall, 0.0f, true);
     box(-34, 12, -31, 15, 1.5f, wood);
+    deco(-34.03f, 0.7f, 11.97f, -30.97f, 0.8f, 15.03f, Mul(wood, 0.62f));
     box(-27, 19, -25, 21, 1.0f, wood);
-    box(-22, 24, -19, 27, 2.0f, blue);
+    container(-22, 24, -19, 27, 2.0f, blue);
     box(-37, 20, -35, 22, 1.0f, wood);
+    deco(-29.6f, 0.0f, 19.4f, -22.4f, 0.04f, 19.55f, {0.95f, 0.85f, 0.2f});  // site markings
+    deco(-29.6f, 0.0f, 20.45f, -22.4f, 0.04f, 20.6f, {0.95f, 0.85f, 0.2f});
+    deco(-26.3f, 0.0f, 17.5f, -25.7f, 0.04f, 22.5f, {0.95f, 0.85f, 0.2f});
+    pole(-30, 27);
 
-    // site B (east)
-    m.boxes.push_back({{22, 0.0f, 16, 30, 0.03f, 24}, {0.75f, 0.25f, 0.20f}, false, false});
-    box(26, 10, 38, 10.6f, 3, wall);
+    // ---------------- site B (east)
+    m.boxes.push_back({{22, 0.0f, 16, 30, 0.03f, 24}, {0.75f, 0.25f, 0.20f}, false, false, false});
+    box(26, 10, 38, 10.6f, 3, wall, 0.0f, true);
     box(31, 13, 34, 16, 1.5f, wood);
+    deco(30.97f, 0.7f, 12.97f, 34.03f, 0.8f, 16.03f, Mul(wood, 0.62f));
     box(24, 20, 26, 22, 1.0f, wood);
-    box(19, 24, 25, 26.6f, 2.6f, red);
+    container(19, 24, 25, 26.6f, 2.6f, red);
     box(35, 21, 37, 23, 1.0f, wood);
+    deco(22.4f, 0.0f, 19.4f, 29.6f, 0.04f, 19.55f, {0.95f, 0.85f, 0.2f});
+    deco(22.4f, 0.0f, 20.45f, 29.6f, 0.04f, 20.6f, {0.95f, 0.85f, 0.2f});
+    deco(25.7f, 0.0f, 17.5f, 26.3f, 0.04f, 22.5f, {0.95f, 0.85f, 0.2f});
+    barrel(36.5f, 27, red);
+    barrel(35.7f, 27.8f, blue);
+    pole(34, 25);
 
-    // warehouse in the middle-north
-    box(-12, 16, -2, 16.6f, 4, wall);
-    box(2, 16, 12, 16.6f, 4, wall);
-    box(-12, 16, -11.4f, 21, 4, wall);
-    box(-12, 25, -11.4f, 28, 4, wall);
-    box(11.4f, 16, 12, 21, 4, wall);
-    box(11.4f, 25, 12, 28, 4, wall);
-    box(-12, 28, 12, 28.6f, 4, wall);
-    box(-6, 21, -5, 22, 4, dark);
-    box(5, 21, 6, 22, 4, dark);
+    // ---------------- warehouse in the middle-north, roofed, with a mezzanine
+    box(-12, 16, -2, 16.6f, 4, wall, 0.0f, true);
+    box(2, 16, 12, 16.6f, 4, wall, 0.0f, true);
+    box(-12, 16, -11.4f, 21, 4, wall, 0.0f, true);
+    box(-12, 25, -11.4f, 28, 4, wall, 0.0f, true);
+    box(11.4f, 16, 12, 21, 4, wall, 0.0f, true);
+    box(11.4f, 25, 12, 28, 4, wall, 0.0f, true);
+    box(-12, 28, 12, 28.6f, 4, wall, 0.0f, true);
+    box(-6, 21, -5, 22, 4, dark, 0.0f, true);
+    box(5, 21, 6, 22, 4, dark, 0.0f, true);
     box(-3, 22, 3, 24, 1.0f, wood);
+    deco(-3.03f, 0.45f, 21.97f, 3.03f, 0.55f, 24.03f, Mul(wood, 0.62f));
+    // roof strips with skylight gaps (the sun comes through as visible beams)
+    const float roofZ[8] = {16.0f, 18.5f, 19.5f, 22.5f, 23.5f, 26.5f, 27.5f, 28.6f};
+    for (int i = 0; i < 8; i += 2) box(-12.0f, roofZ[i], 12.0f, roofZ[i + 1], 4.3f, steel, 4.0f);
+    for (int i = 0; i < 3; ++i) {
+        const float gz = 0.5f * (roofZ[1 + 2 * i] + roofZ[2 + 2 * i]);
+        m.shafts.push_back({{0.0f, 4.0f, gz}, 22.0f, 1.0f});
+    }
+    m.interiors.push_back({-11.4f, 16.6f, 11.4f, 28.0f});
+    // mezzanine at the back, reached by stairs from the east door
+    box(-11.4f, 24.85f, 11.4f, 28.0f, 2.6f, {0.38f, 0.40f, 0.43f}, 2.25f);
+    for (int i = 0; i < 4; ++i) {
+        const float cx = -10.5f + 7.0f * static_cast<float>(i);
+        box(cx - 0.25f, 24.95f, cx + 0.25f, 25.45f, 2.25f, steel);
+    }
+    for (int i = 0; i < 7; ++i)
+        box(9.6f, 21.0f + 0.55f * static_cast<float>(i), 11.3f, 21.55f + 0.55f * static_cast<float>(i), 0.37f * static_cast<float>(i + 1), concrete, 0.0f, true);
+    box(-11.4f, 24.85f, 9.4f, 25.0f, 3.5f, steel, 2.6f);       // front rail (solid cover)
+    deco(-11.4f, 3.5f, 24.8f, 9.4f, 3.58f, 25.05f, black);
+    // warehouse dressing
+    pallet(-9, 18.5f, 3);
+    pallet(8.8f, 27, 2);
+    pallet(-9.2f, 26.8f, 1);
+    crate(-4.5f, 27, 1.2f);
+    barrel(-10.5f, 23, red);
+    deco(-12.0f, 2.45f, 16.62f, 12.0f, 2.65f, 16.72f, steel);   // pipes along the north wall
+    deco(-12.0f, 2.80f, 16.62f, 12.0f, 2.95f, 16.75f, {0.55f, 0.20f, 0.16f});
 
+    // ---------------- patrol routes
     m.patrols = {
         {{{-20, 0, -9}, {-6, 0, -12}, {-20, 0, -4}}},
         {{{20, 0, -10}, {8, 0, -12}, {20, 0, -6}}},

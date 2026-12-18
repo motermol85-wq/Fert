@@ -31,7 +31,8 @@ void main() {
     vec4 w = uWorld * vec4(aPos, 1.0);
     vWorld = w.xyz;
     vN = uNormal * aNrm;
-    vAlbedo = pow(uColors[int(aMat + 0.5)], vec3(2.2));
+    vec3 c = uColors[int(aMat + 0.5)];
+    vAlbedo = c * c;  // sRGB -> linear (gamma 2.0 is close enough and much cheaper than pow)
     gl_Position = uVP * w;
 }
 )";
@@ -43,27 +44,73 @@ in vec3 vWorld;
 in vec3 vAlbedo;
 uniform vec3 uEye;
 uniform float uGrid;
+uniform float uUnlit;
+uniform float uAlpha;
+uniform vec4 uShade[2];   // roofed regions: minX, minZ, maxX, maxZ
 out vec4 oColor;
+
+float hash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
 void main() {
+    if (uUnlit > 0.5) {
+        oColor = vec4(sqrt(vAlbedo), uAlpha);
+        return;
+    }
     vec3 n = normalize(vN);
     vec3 L = normalize(vec3(-0.45, 0.85, -0.35));
-    float ndl = max(dot(n, L), 0.0);
-    vec3 sky = vec3(0.30, 0.38, 0.50);
-    vec3 ground = vec3(0.18, 0.16, 0.14);
-    vec3 amb = mix(ground, sky, n.y * 0.5 + 0.5);
-    vec3 col = vAlbedo * (amb + vec3(1.0, 0.93, 0.80) * ndl * 1.2);
+    float ndl = dot(n, L);
+    float diff = max(ndl, 0.0);
+
+    // sun does not reach roofed areas
+    float sunMask = 1.0;
+    for (int i = 0; i < 2; ++i) {
+        vec4 r = uShade[i];
+        float inside = step(r.x, vWorld.x) * step(vWorld.x, r.z) * step(r.y, vWorld.z) * step(vWorld.z, r.w) * step(vWorld.y, 3.95);
+        sunMask *= 1.0 - 0.85 * inside;
+    }
+
+    vec3 skyC = vec3(0.30, 0.38, 0.52);
+    vec3 groundC = vec3(0.17, 0.15, 0.13);
+    vec3 amb = mix(groundC, skyC, n.y * 0.5 + 0.5);
+    float vert = 1.0 - smoothstep(0.55, 0.9, abs(n.y));            // 1 on walls
+    float ao = mix(1.0, mix(0.50, 1.0, smoothstep(0.0, 1.8, vWorld.y)), vert);
+    ao *= mix(0.65, 1.0, smoothstep(-0.9, 0.2, n.y));             // undersides
+    amb *= mix(1.0, 0.55, 1.0 - sunMask) ;
+
+    vec3 albedo = vAlbedo;
+    if (uGrid > 0.5) {
+        vec2 uv = abs(n.y) > 0.6 ? vWorld.xz : vec2(abs(n.x) > 0.6 ? vWorld.z : vWorld.x, vWorld.y);
+        vec2 g = abs(fract(uv) - 0.5);
+        float line = step(0.488, max(g.x, g.y));
+        albedo *= mix(1.0, 0.62, line);
+        float gr = hash(floor(uv * 5.0));
+        albedo *= 0.90 + 0.20 * gr;
+        albedo *= 0.96 + 0.08 * hash(floor(uv * 23.0));
+    }
+
+    vec3 sunC = vec3(1.0, 0.90, 0.72) * 1.35 * sunMask;
+    vec3 col = albedo * (amb * ao + sunC * diff);
     vec3 V = normalize(uEye - vWorld);
     vec3 H = normalize(L + V);
-    col += vec3(0.15) * pow(max(dot(n, H), 0.0), 32.0) * ndl;
-    if (uGrid > 0.5) {
-        vec2 g = abs(fract(vWorld.xz) - 0.5);
-        float line = step(0.47, max(g.x, g.y));
-        col *= mix(1.0, 0.55, line);
-    }
+    float sp = max(dot(n, H), 0.0);
+    sp *= sp; sp *= sp; sp *= sp; sp *= sp; sp *= sp;  // ^32
+    col += vec3(0.16) * sp * diff * sunMask;
+
+    // distance haze, warmer toward the sun
     float d = length(uEye - vWorld);
-    float fog = clamp((d - 40.0) / 120.0, 0.0, 1.0);
-    col = mix(col, pow(vec3(0.45, 0.58, 0.75), vec3(2.2)), fog);
-    oColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+    float fog = smoothstep(32.0, 150.0, d);
+    vec3 fogC = vec3(0.66, 0.76, 0.88);
+    fogC *= fogC;
+    float sunDot = max(dot(-V, L), 0.0);
+    fogC += vec3(0.30, 0.20, 0.08) * sunDot * sunDot * sunDot * sunDot;
+    col = mix(col, fogC, fog);
+
+    col = col * 1.12 / (1.0 + col * 0.30);  // gentle highlight roll-off
+    oColor = vec4(sqrt(col), 1.0);
 }
 )";
 
@@ -170,6 +217,9 @@ bool GLESRenderer::BuildResources() {
     uColor_ = glGetUniformLocation(prog3d_, "uColors");
     uGrid_ = glGetUniformLocation(prog3d_, "uGrid");
     uEye_ = glGetUniformLocation(prog3d_, "uEye");
+    uUnlit_ = glGetUniformLocation(prog3d_, "uUnlit");
+    uAlpha_ = glGetUniformLocation(prog3d_, "uAlpha");
+    uShade_ = glGetUniformLocation(prog3d_, "uShade");
     uScreen_ = glGetUniformLocation(prog2d_, "uScreen");
 
     // Unit cube: 24 vertices (position + normal), 36 indices.
@@ -247,16 +297,26 @@ bool GLESRenderer::Init(const NativeWindow& window, int width, int height, bool 
         return false;
     }
 
-    const EGLint attribs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-                              EGL_RED_SIZE,        8,                  EGL_GREEN_SIZE,   8,
-                              EGL_BLUE_SIZE,       8,                  EGL_DEPTH_SIZE,   24,
-                              EGL_NONE};
+    // Prefer a stencil buffer (one-pass shadows); fall back to plain depth if the device has no such config.
+    const EGLint attribsStencil[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                                     EGL_RED_SIZE,        8,                  EGL_GREEN_SIZE,   8,
+                                     EGL_BLUE_SIZE,       8,                  EGL_DEPTH_SIZE,   24,
+                                     EGL_STENCIL_SIZE,    8,                  EGL_NONE};
+    const EGLint attribsPlain[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                                   EGL_RED_SIZE,        8,                  EGL_GREEN_SIZE,   8,
+                                   EGL_BLUE_SIZE,       8,                  EGL_DEPTH_SIZE,   16,
+                                   EGL_NONE};
     EGLConfig config = nullptr;
     EGLint numConfigs = 0;
-    if (!eglChooseConfig(display_, attribs, &config, 1, &numConfigs) || numConfigs < 1) {
-        core::Log("GLES: no suitable EGL config (0x%x)", eglGetError());
-        return false;
+    hasStencil_ = true;
+    if (!eglChooseConfig(display_, attribsStencil, &config, 1, &numConfigs) || numConfigs < 1) {
+        hasStencil_ = false;
+        if (!eglChooseConfig(display_, attribsPlain, &config, 1, &numConfigs) || numConfigs < 1) {
+            core::Log("GLES: no suitable EGL config (0x%x)", eglGetError());
+            return false;
+        }
     }
+    core::Log("GLES: stencil %s", hasStencil_ ? "yes" : "no");
 
     EGLint format = 0;
     eglGetConfigAttrib(display_, config, EGL_NATIVE_VISUAL_ID, &format);
@@ -335,23 +395,80 @@ void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& 
     glDepthMask(GL_TRUE);
     glClearColor(0.45f, 0.58f, 0.75f, 1.0f);
     glClearDepthf(1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClearStencil(0);
+    glDisable(GL_STENCIL_TEST);
+    glStencilMask(0xFF);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (hasStencil_ ? GL_STENCIL_BUFFER_BIT : 0));
     inFrame_ = true;
     batch_.clear();
     SetCamera(view, proj, eye);
 }
 
-void GLESRenderer::Enter3d() {
-    if (mode_ == 1) return;
+void GLESRenderer::Use3dProgram() {
+    if (mode_ == 1 || mode_ == 3) return;  // program and camera uniforms are current
     FlushRects();
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);  // winding of the blockout cube is not relied upon yet
     glUseProgram(prog3d_);
     glUniformMatrix4fv(uVP_, 1, GL_FALSE, viewProj_.m);
     glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
+    glUniform4fv(uShade_, 2, shade_);
+}
+
+void GLESRenderer::Enter3d() {
+    if (mode_ == 1) return;
+    Use3dProgram();
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);  // winding of the blockout cube is not relied upon yet
+    glUniform1f(uUnlit_, 0.0f);
+    glUniform1f(uAlpha_, 1.0f);
     mode_ = 1;
+}
+
+void GLESRenderer::EnterBlend(Blend mode) {
+    if (mode_ == 3 && blend_ == mode) return;
+    Use3dProgram();
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, mode == Blend::Add ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+    if (mode == Blend::Shadow && hasStencil_) {
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_EQUAL, 0, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    } else {
+        glDisable(GL_STENCIL_TEST);
+    }
+    glUniform1f(uUnlit_, 1.0f);
+    glUniform1f(uGrid_, 0.0f);
+    mode_ = 3;
+    blend_ = mode;
+}
+
+void GLESRenderer::SetInteriors(const float (*regions)[4], int count) {
+    for (int i = 0; i < 2; ++i) {
+        if (regions && i < count) {
+            for (int k = 0; k < 4; ++k) shade_[i * 4 + k] = regions[i][k];
+        } else {
+            shade_[i * 4 + 0] = shade_[i * 4 + 1] = 1.0f;
+            shade_[i * 4 + 2] = shade_[i * 4 + 3] = -1.0f;
+        }
+    }
+    mode_ = (mode_ == 2) ? 2 : 0;  // re-upload on the next 3D draw
+}
+
+void GLESRenderer::DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {
+    if (!ready_ || !inFrame_) return;
+    EnterBlend(mode);
+    glBindVertexArray(vao_);
+    const Float3 colors[3] = {color, color, color};
+    DrawIndexed(world, colors);
+    glUniform1f(uAlpha_, alpha);
+    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
 }
 
 void GLESRenderer::DrawIndexed(const Mat4& world, const Float3 colors[3]) {
@@ -401,13 +518,13 @@ int GLESRenderer::CreateMesh(const MeshVertex* vertices, size_t vertexCount, con
     return static_cast<int>(meshes_.size()) - 1;
 }
 
-void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3]) {
+void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid) {
     if (!ready_ || !inFrame_ || mesh < 0 || static_cast<size_t>(mesh) >= meshes_.size()) return;
     Enter3d();
     const GpuMesh& m = meshes_[static_cast<size_t>(mesh)];
     glBindVertexArray(m.vao);
     DrawIndexed(world, colors);
-    glUniform1f(uGrid_, 0.0f);
+    glUniform1f(uGrid_, grid ? 1.0f : 0.0f);
     glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_SHORT, nullptr);
 }
 
@@ -416,6 +533,7 @@ void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float
     if (mode_ != 2) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
+        glDisable(GL_STENCIL_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         mode_ = 2;

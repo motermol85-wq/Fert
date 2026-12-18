@@ -1,6 +1,7 @@
 #pragma once
 // Level data. "Harbor Yard" is built from axis-aligned boxes, so collision, rendering and the minimap
 // all use the same list.
+#include <array>
 #include <vector>
 
 #include "game/Physics.h"
@@ -11,7 +12,15 @@ struct MapBox {
     Aabb b;
     Float3 color;
     bool solid = true;   // false: flat marker painted on the floor
-    bool grid = false;
+    bool grid = false;   // panel lines and grit in the shader
+    bool detail = false; // decoration only: no collision, not on the minimap
+};
+
+// A sun beam through a roof gap: a sheet `sheetLen` long (along X) and `width` wide, starting at `top`.
+struct Shaft {
+    Float3 top;
+    float sheetLen;
+    float width;
 };
 
 struct PatrolPath {
@@ -25,6 +34,8 @@ struct Map {
     float spawnYaw = 0.0f;
     std::vector<Float3> pickupSpots;
     std::vector<PatrolPath> patrols;
+    std::vector<Shaft> shafts;
+    std::vector<std::array<float, 4>> interiors;  // roofed regions: minX, minZ, maxX, maxZ
     Float3 siteA{-26, 0, 18}, siteB{28, 0, 18};
     float minX = -41, maxX = 41, minZ = -31, maxZ = 31;
 
