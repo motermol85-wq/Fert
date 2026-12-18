@@ -55,16 +55,20 @@ void Game::DrawSky(render::IRenderer& r, float W, float H) {
     const float pitch = pitch_ + punch_ + camPitch_;
     const float horizonY = H * 0.5f + std::tan(pitch) * focal;
     const Float3 zen{0.22f, 0.42f, 0.78f}, hor{0.66f, 0.76f, 0.88f};
-    constexpr int kStrips = 20;
-    for (int i = 0; i < kStrips; ++i) {
-        const float y0 = H * static_cast<float>(i) / kStrips, y1 = H * static_cast<float>(i + 1) / kStrips;
-        const float yc = 0.5f * (y0 + y1);
+    auto skyAt = [&](float y) {
         Float3 c = hor;  // below the horizon: the haze colour the shader fades distant ground into
-        if (yc < horizonY) {
-            const float e = std::atan2(horizonY - yc, focal);  // elevation above the horizon
+        if (y < horizonY) {
+            const float e = std::atan2(horizonY - y, focal);  // elevation above the horizon
             c = Lerp3(hor, zen, std::pow(std::clamp(e / (70.0f * kDeg), 0.0f, 1.0f), 0.65f));
         }
-        rect(0, y0, W, y1 - y0 + 1.0f, c.x, c.y, c.z, 1.0f);
+        return c;
+    };
+    constexpr int kStrips = 20;
+    for (int i = 0; i < kStrips; ++i) {
+        const float y0 = H * static_cast<float>(i) / kStrips, y1 = H * static_cast<float>(i + 1) / kStrips + 1.0f;
+        const Float3 c0 = skyAt(y0), c1 = skyAt(y1);
+        const float q[4][4] = {{c0.x, c0.y, c0.z, 1}, {c0.x, c0.y, c0.z, 1}, {c1.x, c1.y, c1.z, 1}, {c1.x, c1.y, c1.z, 1}};
+        r.DrawGradient2D(0, y0 * sy, W * sx, (y1 - y0) * sy, q);
     }
 
     // sun glow, only when the sun is in front of the camera
@@ -103,14 +107,14 @@ void Game::DrawShadows(render::IRenderer& r) {
         const float dx = c.x - e.x, dz = c.z - e.z;
         if (dx * dx + dz * dz > (rad + 42.0f) * (rad + 42.0f)) continue;
         if (!InView(c, rad)) continue;
-        r.DrawBoxBlend(ShadowMatrix(a), {0.01f, 0.015f, 0.03f}, 0.38f, Blend::Shadow);
+        r.DrawBoxBlend(ShadowMatrix(a), {0.01f, 0.015f, 0.03f}, 0.58f, Blend::Shadow);
         if (++drawn >= 60) break;
     }
     for (const Bot& b : bots_) {
         if (!b.alive) continue;
         const float dx = b.x - e.x, dz = b.z - e.z;
         if (dx * dx + dz * dz > 40.0f * 40.0f || !InView({b.x, 1.0f, b.z}, 1.5f)) continue;
-        r.DrawBoxBlend(ShadowMatrix({b.x - 0.28f, 0.0f, b.z - 0.22f, b.x + 0.28f, 1.75f, b.z + 0.22f}), {0.01f, 0.015f, 0.03f}, 0.38f,
+        r.DrawBoxBlend(ShadowMatrix({b.x - 0.28f, 0.0f, b.z - 0.22f, b.x + 0.28f, 1.75f, b.z + 0.22f}), {0.01f, 0.015f, 0.03f}, 0.58f,
                        Blend::Shadow);
     }
 }

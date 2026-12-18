@@ -17,9 +17,12 @@ struct Ui {
     void Rect(float x, float y, float w, float h, float R, float G, float B, float A) const {
         r->DrawRect2D(x * sx, y * sy, w * sx, h * sy, R, G, B, A);
     }
+    void Grad(float x, float y, float w, float h, const float (*c)[4]) const {
+        r->DrawGradient2D(x * sx, y * sy, w * sx, h * sy, c);
+    }
     // Filled circle made from horizontal strips.
     void Disc(float cx, float cy, float rad, float R, float G, float B, float A) const {
-        constexpr int kStrips = 12;
+        constexpr int kStrips = 24;
         for (int i = 0; i < kStrips; ++i) {
             const float y0 = -1.0f + 2.0f * static_cast<float>(i) / kStrips;
             const float y1 = -1.0f + 2.0f * static_cast<float>(i + 1) / kStrips;
@@ -107,17 +110,16 @@ void Text(const Ui& ui, const char* s, float x, float y, float px, int align, fl
 void Vignette(const Ui& ui, float W, float H, float R, float G, float B, float strength) {
     if (strength <= 0.01f) return;
     const float m = std::min(W, H);
-    constexpr int kBands = 9;
-    const float step = 0.05f * m;
-    for (int i = 0; i < kBands; ++i) {
-        const float t = 1.0f - static_cast<float>(i) / kBands;
-        const float a = strength * t * t * 0.28f;
-        const float y = step * static_cast<float>(i);
-        ui.Rect(0, y, W, step, R, G, B, a);
-        ui.Rect(0, H - y - step, W, step, R, G, B, a);
-        ui.Rect(y, y + step, step, H - 2.0f * (y + step), R, G, B, a);
-        ui.Rect(W - y - step, y + step, step, H - 2.0f * (y + step), R, G, B, a);
-    }
+    const float d = 0.30f * m;  // fade distance
+    const float a = std::min(1.0f, strength * 0.42f);
+    const float top[4][4] = {{R, G, B, a}, {R, G, B, a}, {R, G, B, 0}, {R, G, B, 0}};
+    const float bot[4][4] = {{R, G, B, 0}, {R, G, B, 0}, {R, G, B, a}, {R, G, B, a}};
+    const float lef[4][4] = {{R, G, B, a}, {R, G, B, 0}, {R, G, B, 0}, {R, G, B, a}};
+    const float rig[4][4] = {{R, G, B, 0}, {R, G, B, a}, {R, G, B, a}, {R, G, B, 0}};
+    ui.Grad(0, 0, W, d, top);
+    ui.Grad(0, H - d, W, d, bot);
+    ui.Grad(0, 0, d, H, lef);
+    ui.Grad(W - d, 0, d, H, rig);
 }
 
 void Shorten(const char* name, char* out, size_t n) {

@@ -55,6 +55,19 @@ float hash(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+vec3 skyColor(vec3 r) {
+    float h = clamp(r.y, 0.0, 1.0);
+    vec3 c = mix(vec3(0.66, 0.76, 0.88), vec3(0.20, 0.36, 0.66), pow(h, 0.55));
+    c *= c;
+    return c;
+}
+
 void main() {
     if (uUnlit > 0.5) {
         oColor = vec4(sqrt(vAlbedo), uAlpha);
@@ -73,8 +86,8 @@ void main() {
         sunMask *= 1.0 - 0.85 * inside;
     }
 
-    vec3 skyC = vec3(0.30, 0.38, 0.52);
-    vec3 groundC = vec3(0.17, 0.15, 0.13);
+    vec3 skyC = vec3(0.22, 0.28, 0.38);
+    vec3 groundC = vec3(0.12, 0.105, 0.09);
     vec3 amb = mix(groundC, skyC, n.y * 0.5 + 0.5);
     float vert = 1.0 - smoothstep(0.55, 0.9, abs(n.y));            // 1 on walls
     float ao = mix(1.0, mix(0.50, 1.0, smoothstep(0.0, 1.8, vWorld.y)), vert);
@@ -90,15 +103,40 @@ void main() {
         float gr = hash(floor(uv * 5.0));
         albedo *= 0.90 + 0.20 * gr;
         albedo *= 0.96 + 0.08 * hash(floor(uv * 23.0));
+        // large soft dirt patches and, on walls, streaks running down from the top
+        float dirt = vnoise(uv * 0.55) * 0.6 + vnoise(uv * 1.9) * 0.4;
+        albedo *= 0.78 + 0.40 * dirt;
+        if (abs(n.y) < 0.6) {
+            float streak = vnoise(vec2(uv.x * 2.3, uv.y * 0.18));
+            albedo *= 1.0 - 0.22 * smoothstep(0.55, 0.9, streak) * smoothstep(0.0, 3.5, vWorld.y);
+        }
+    }
+    // wet ground: puddles that darken the concrete and mirror the sky
+    float puddle = 0.0;
+    if (n.y > 0.9 && vWorld.y < 0.06) {
+        float pn = vnoise(vWorld.xz * 0.23) * 0.65 + vnoise(vWorld.xz * 0.9) * 0.35;
+        puddle = smoothstep(0.64, 0.72, pn);
+        albedo *= 1.0 - 0.60 * puddle;
     }
 
-    vec3 sunC = vec3(1.0, 0.90, 0.72) * 1.35 * sunMask;
+    vec3 sunC = vec3(1.0, 0.88, 0.68) * 1.55 * sunMask;
     vec3 col = albedo * (amb * ao + sunC * diff);
     vec3 V = normalize(uEye - vWorld);
     vec3 H = normalize(L + V);
     float sp = max(dot(n, H), 0.0);
     sp *= sp; sp *= sp; sp *= sp; sp *= sp; sp *= sp;  // ^32
     col += vec3(0.16) * sp * diff * sunMask;
+    if (puddle > 0.0) {
+        float ndv = max(dot(n, V), 0.0);
+        float fr = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+        vec3 R = reflect(-V, n);
+        float glint = pow(max(dot(R, L), 0.0), 220.0);
+        col += puddle * (skyColor(R) * (0.03 + fr * 0.30) * mix(0.35, 1.0, sunMask) + vec3(1.0, 0.9, 0.7) * 6.0 * glint * sunMask);
+    } else {
+        // faint sky reflection at grazing angles gives metal and wet walls a sheen
+        float ndv = max(dot(n, V), 0.0);
+        col += skyColor(reflect(-V, n)) * pow(1.0 - ndv, 4.0) * 0.10 * mix(0.4, 1.0, sunMask) * (1.0 - smoothstep(0.4, 0.9, n.y));
+    }
 
     // distance haze, warmer toward the sun
     float d = length(uEye - vWorld);
@@ -109,8 +147,13 @@ void main() {
     fogC += vec3(0.30, 0.20, 0.08) * sunDot * sunDot * sunDot * sunDot;
     col = mix(col, fogC, fog);
 
-    col = col * 1.12 / (1.0 + col * 0.30);  // gentle highlight roll-off
-    oColor = vec4(sqrt(col), 1.0);
+    // filmic tone curve (ACES fit) and a little grading: cool shadows, warm highlights, mild saturation
+    col *= 1.0;
+    col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    col *= mix(vec3(0.97, 1.0, 1.04), vec3(1.08, 1.01, 0.90), smoothstep(0.15, 0.75, lum));
+    col = mix(vec3(lum), col, 1.12);
+    oColor = vec4(sqrt(clamp(col, 0.0, 1.0)), 1.0);
 }
 )";
 
@@ -542,6 +585,27 @@ void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float
     const float v[36] = {x, y, r, g, b, a, x1, y, r, g, b, a, x, y1, r, g, b, a,
                          x1, y, r, g, b, a, x1, y1, r, g, b, a, x, y1, r, g, b, a};
     batch_.insert(batch_.end(), v, v + 36);
+    if (batch_.size() >= 36u * 2000u) FlushRects();
+}
+
+void GLESRenderer::DrawGradient2D(float x, float y, float w, float h, const float (*c)[4]) {
+    if (!ready_ || !inFrame_) return;
+    if (mode_ != 2) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_STENCIL_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        mode_ = 2;
+    }
+    const float x1 = x + w, y1 = y + h;
+    const float px[4] = {x, x1, x1, x}, py[4] = {y, y, y1, y1};
+    const int order[6] = {0, 1, 3, 1, 2, 3};
+    for (int k = 0; k < 6; ++k) {
+        const int i = order[k];
+        const float v[6] = {px[i], py[i], c[i][0], c[i][1], c[i][2], c[i][3]};
+        batch_.insert(batch_.end(), v, v + 6);
+    }
     if (batch_.size() >= 36u * 2000u) FlushRects();
 }
 

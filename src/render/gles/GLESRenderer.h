@@ -26,6 +26,7 @@ public:
     void DrawBox(const Mat4& world, const Float3& color, bool grid = false) override;
     void EndFrame() override;
     void DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) override;
+    void DrawGradient2D(float x, float y, float w, float h, const float (*c)[4]) override;
     int CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) override;
     void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid = false) override;
     void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) override;

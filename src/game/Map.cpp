@@ -16,7 +16,7 @@ Map BuildHarborYard() {
     const Float3 green{0.26f, 0.42f, 0.30f};
     const Float3 yellow{0.76f, 0.63f, 0.20f};
     const Float3 table{0.36f, 0.30f, 0.24f};
-    const Float3 concrete{0.70f, 0.70f, 0.72f};
+    const Float3 concrete{0.54f, 0.54f, 0.56f};
     const Float3 steel{0.30f, 0.32f, 0.35f};
     const Float3 black{0.07f, 0.07f, 0.08f};
 
@@ -84,18 +84,15 @@ Map BuildHarborYard() {
     };
 
     // ---------------- ground and surroundings
-    m.boxes.push_back({{-150, -1.0f, -150, 150, 0.0f, 150}, {0.46f, 0.48f, 0.49f}, false, true, false});  // ground (visual)
+    m.boxes.push_back({{-150, -1.0f, -150, 150, 0.0f, 150}, {0.33f, 0.34f, 0.34f}, false, true, false});  // ground (visual)
     // concrete aprons and lane markings
-    deco(-40, 0.0f, -15, 40, 0.012f, 15, {0.52f, 0.53f, 0.55f});
-    deco(-40, 0.0f, -30, 40, 0.012f, -16, {0.44f, 0.46f, 0.47f});
+    deco(-40, 0.0f, -15, 40, 0.012f, 15, {0.40f, 0.41f, 0.42f});
+    deco(-40, 0.0f, -30, 40, 0.012f, -16, {0.34f, 0.35f, 0.36f});
     for (int i = 0; i < 12; ++i) {
         const float x = -36.0f + 6.5f * static_cast<float>(i);
         paint(x, -0.08f, x + 3.0f, 0.08f, {0.85f, 0.85f, 0.80f});  // dashed centre line
     }
     paint(-39, -15.5f, 39, -15.4f, {0.20f, 0.50f, 0.80f});         // buy zone border
-    for (int i = 0; i < 10; ++i)                                    // puddles
-        paint(-33.0f + 7.4f * static_cast<float>(i), 3.0f + 4.0f * static_cast<float>(i % 3) - 6.0f,
-              -31.0f + 7.4f * static_cast<float>(i), 5.2f + 4.0f * static_cast<float>(i % 3) - 6.0f, {0.28f, 0.31f, 0.34f});
     // hazard stripes at the three doorways
     const float doors[3] = {-21.5f, 0.0f, 21.5f};
     for (float dx : doors)
@@ -287,6 +284,179 @@ Map BuildHarborYard() {
     barrel(-10.5f, 23, red);
     deco(-12.0f, 2.45f, 16.62f, 12.0f, 2.65f, 16.72f, steel);   // pipes along the north wall
     deco(-12.0f, 2.80f, 16.62f, 12.0f, 2.95f, 16.75f, {0.55f, 0.20f, 0.16f});
+
+    // ================= v3 additions: second sniper walkway, booths, vehicles, wall detail, ground detail
+    const Float3 sand{0.66f, 0.58f, 0.40f};
+    const Float3 asphaltDark{0.18f, 0.18f, 0.19f};
+    const Float3 oil{0.14f, 0.12f, 0.10f};
+    const Float3 safety{0.92f, 0.62f, 0.10f};
+    const Float3 white{0.82f, 0.83f, 0.82f};
+
+    auto sandbags = [&](float x0, float z0, float x1, float z1, float h) {
+        box(x0, z0, x1, z1, h, sand);
+        const bool alongX = (x1 - x0) >= (z1 - z0);
+        for (float y = 0.25f; y < h; y += 0.25f) {
+            if (alongX) {
+                deco(x0 - 0.04f, y - 0.03f, z0 - 0.05f, x1 + 0.04f, y + 0.03f, z1 + 0.05f, Mul(sand, 0.72f));
+            } else {
+                deco(x0 - 0.05f, y - 0.03f, z0 - 0.04f, x1 + 0.05f, y + 0.03f, z1 + 0.04f, Mul(sand, 0.72f));
+            }
+        }
+    };
+    auto car = [&](float cx, float cz, bool alongX, Float3 c) {
+        const float l = 2.15f, w = 0.95f;
+        const float ex = alongX ? l : w, ez = alongX ? w : l;
+        box(cx - ex, cz - ez, cx + ex, cz + ez, 0.95f, c, 0.28f);                        // body
+        const float cxs = alongX ? 1.1f : w - 0.1f, czs = alongX ? w - 0.1f : 1.1f;
+        box(cx - cxs, cz - czs, cx + cxs, cz + czs, 1.5f, c, 0.95f);                      // cabin
+        const float gx = alongX ? 1.12f : w - 0.08f, gz = alongX ? w - 0.08f : 1.12f;
+        deco(cx - gx, 1.0f, cz - gz, cx + gx, 1.42f, cz + gz, {0.10f, 0.14f, 0.19f});      // glass band
+        for (int i = 0; i < 4; ++i) {                                                       // wheels
+            const float sxm = (i & 1) ? 1.0f : -1.0f, szm = (i & 2) ? 1.0f : -1.0f;
+            const float wx = alongX ? sxm * 1.35f : szm * (w + 0.0f), wz = alongX ? szm * (w + 0.0f) : sxm * 1.35f;
+            deco(cx + wx - 0.34f, 0.0f, cz + wz - 0.34f, cx + wx + 0.34f, 0.62f, cz + wz + 0.34f, black);
+        }
+    };
+    auto tires = [&](float cx, float cz, int n) {
+        for (int i = 0; i < n; ++i)
+            box(cx - 0.42f, cz - 0.42f, cx + 0.42f, cz + 0.42f, 0.28f * static_cast<float>(i + 1), {0.08f, 0.08f, 0.09f}, 0.28f * static_cast<float>(i));
+    };
+    auto letter = [&](char ch, float x, float zc, float dir) {  // block letter on a side wall; dir = +1 inwards from the west wall
+        const float t = 0.10f;
+        auto bar = [&](float z0, float z1, float y0, float y1) { deco(x, y0, zc + z0, x + dir * t, y1, zc + z1, safety); };
+        if (ch == 'A') {
+            bar(-1.2f, -0.7f, 2.0f, 5.0f);
+            bar(0.7f, 1.2f, 2.0f, 5.0f);
+            bar(-1.2f, 1.2f, 4.5f, 5.0f);
+            bar(-1.2f, 1.2f, 3.2f, 3.7f);
+        } else {
+            bar(-1.2f, -0.7f, 2.0f, 5.0f);
+            bar(-1.2f, 1.0f, 4.5f, 5.0f);
+            bar(-1.2f, 1.0f, 3.2f, 3.8f);
+            bar(-1.2f, 1.0f, 2.0f, 2.5f);
+            bar(0.7f, 1.2f, 3.8f, 4.5f);
+            bar(0.7f, 1.2f, 2.5f, 3.2f);
+        }
+    };
+
+    // west walkway, mirror of the east platform
+    box(-38, -8, -30, 0, 1.4f, dark, 0.0f, true);
+    deco(-38.1f, 1.4f, -8.1f, -29.9f, 1.5f, 0.1f, Mul(dark, 1.3f));
+    box(-28, -6, -27, -2, 0.35f, concrete);
+    box(-29, -6, -28, -2, 0.70f, concrete);
+    box(-30, -6, -29, -2, 1.05f, concrete);
+    box(-38, -8, -30, -7.8f, 2.2f, steel, 1.4f);
+    deco(-38, 2.2f, -8.05f, -30, 2.3f, -7.75f, black);
+
+    // guard booths (solid, with windows and a door on the face towards the middle)
+    auto booth = [&](float x0, float z0, float x1, float z1, Float3 c) {
+        box(x0, z0, x1, z1, 2.7f, c, 0.0f, true);
+        deco(x0 - 0.15f, 2.7f, z0 - 0.15f, x1 + 0.15f, 2.9f, z1 + 0.15f, Mul(c, 0.55f));       // roof slab
+        deco(x0 + 0.5f, 1.2f, z0 - 0.04f, x1 - 1.6f, 2.2f, z0, {0.12f, 0.17f, 0.24f});          // window
+        deco(x1 - 1.3f, 0.0f, z0 - 0.04f, x1 - 0.4f, 2.1f, z0, {0.28f, 0.20f, 0.12f});          // door
+        deco(x0 + 0.45f, 1.15f, z0 - 0.07f, x1 - 1.55f, 1.2f, z0 - 0.02f, black);               // sill
+        deco(x0 + 0.5f, 2.25f, z0 - 0.5f, x0 + 1.6f, 2.32f, z0, safety);                        // awning
+    };
+    booth(33, 3, 37.5f, 6.5f, {0.70f, 0.70f, 0.66f});
+    booth(-37.5f, 3, -33, 6.5f, {0.62f, 0.66f, 0.70f});
+
+    // vehicles and heavy props
+    car(-7.4f, 12.6f, true, {0.30f, 0.34f, 0.42f});
+    car(10.0f, 12.6f, true, {0.62f, 0.60f, 0.55f});
+    box(-17.6f, 11.4f, -15.0f, 13.0f, 1.0f, {0.18f, 0.40f, 0.26f});                               // dumpster
+    deco(-17.7f, 1.0f, 11.3f, -14.9f, 1.12f, 13.1f, {0.12f, 0.28f, 0.18f});
+    tires(-19.5f, 12.4f, 3);
+    tires(-19.3f, 13.4f, 2);
+    box(36.0f, -13.2f, 38.6f, -11.6f, 1.7f, {0.50f, 0.52f, 0.47f});                              // generator
+    deco(36.1f, 1.7f, -13.1f, 38.5f, 1.78f, -11.7f, safety);
+    for (int i = 0; i < 4; ++i) deco(35.96f, 0.5f, -13.0f + 0.38f * static_cast<float>(i), 36.0f, 1.4f, -12.8f + 0.38f * static_cast<float>(i), black);
+    box(-38.4f, -13.2f, -36.0f, -11.6f, 1.4f, {0.22f, 0.30f, 0.46f});                            // utility cabinet
+    deco(-38.3f, 1.4f, -13.1f, -36.1f, 1.46f, -11.7f, black);
+    // concrete pipes
+    box(16, 13.2f, 19.2f, 14.4f, 1.2f, concrete, 0.0f, true);
+    box(16.4f, 14.4f, 18.8f, 15.4f, 1.0f, concrete, 0.0f, true);
+    // sandbag lines and barrels
+    sandbags(-34, -13.2f, -30, -12.6f, 1.0f);
+    sandbags(34, -12.6f, 36, -12.0f, 0.75f);
+    sandbags(-16.4f, -2.4f, -13.6f, -1.8f, 1.0f);
+    sandbags(13.6f, -13.4f, 16.4f, -12.8f, 1.0f);
+    sandbags(-15, 20.5f, -14.4f, 22.5f, 1.0f);
+    sandbags(14.4f, 20.5f, 15, 22.5f, 1.0f);
+    barrel(-14.0f, -13.0f, red);
+    barrel(-14.8f, -12.4f, yellow);
+    barrel(14.0f, -2.0f, blue);
+    barrel(14.9f, -2.6f, green);
+
+    // wall detail: buttresses, high windows, site letters
+    for (int i = 0; i < 10; ++i) {
+        const float x = -36.0f + 8.0f * static_cast<float>(i);
+        if (x > 36.5f) break;
+        deco(x - 0.4f, 0.0f, 29.62f, x + 0.4f, 6.0f, 30.0f, Mul(wall, 0.86f));
+        deco(x - 0.4f, 0.0f, -30.0f, x + 0.4f, 6.0f, -29.62f, Mul(wall, 0.86f));
+        if (i < 9) {
+            deco(x + 1.2f, 3.9f, 29.94f, x + 6.8f, 5.3f, 30.0f, {0.10f, 0.15f, 0.22f});
+            deco(x + 1.2f, 3.9f, -30.0f, x + 6.8f, 5.3f, -29.94f, {0.10f, 0.15f, 0.22f});
+        }
+    }
+    for (int i = 0; i < 7; ++i) {
+        const float z = -24.0f + 8.0f * static_cast<float>(i);
+        deco(-40.0f, 0.0f, z - 0.4f, -39.62f, 6.0f, z + 0.4f, Mul(wall, 0.86f));
+        deco(39.62f, 0.0f, z - 0.4f, 40.0f, 6.0f, z + 0.4f, Mul(wall, 0.86f));
+        if (i < 6) {
+            deco(-40.0f, 3.9f, z + 1.2f, -39.94f, 5.3f, z + 6.8f, {0.10f, 0.15f, 0.22f});
+            deco(39.94f, 3.9f, z + 1.2f, 40.0f, 5.3f, z + 6.8f, {0.10f, 0.15f, 0.22f});
+        }
+    }
+    letter('A', -40.0f, 20.0f, +1.0f);
+    letter('B', 40.0f, 20.0f, -1.0f);
+
+    // warehouse ceiling beams and lamps
+    for (int i = 0; i < 6; ++i) {
+        const float z = 17.0f + 2.2f * static_cast<float>(i);
+        deco(-11.4f, 3.55f, z, 11.4f, 3.85f, z + 0.22f, steel);
+    }
+    for (int i = 0; i < 3; ++i) {
+        const float z = 19.0f + 3.5f * static_cast<float>(i);
+        for (float x : {-6.0f, 0.0f, 6.0f}) {
+            deco(x - 0.5f, 3.35f, z, x + 0.5f, 3.5f, z + 0.3f, black);
+            deco(x - 0.45f, 3.3f, z + 0.03f, x + 0.45f, 3.35f, z + 0.27f, {1.0f, 0.95f, 0.78f});
+        }
+    }
+
+    // ground detail: oil stains, tyre marks, cracks, manholes, parking bays, arrows
+    for (int i = 0; i < 9; ++i) {
+        const float x = -34.0f + 8.5f * static_cast<float>(i), z = -9.0f + 6.0f * static_cast<float>((i * 5) % 7) - 4.0f;
+        paint(x, z, x + 1.8f + 0.2f * static_cast<float>(i % 3), z + 1.3f, oil);
+        paint(x + 0.4f, z + 0.3f, x + 1.3f, z + 0.9f, asphaltDark);
+    }
+    for (int i = 0; i < 6; ++i) {  // tyre marks
+        const float x = -30.0f + 11.0f * static_cast<float>(i);
+        paint(x, 7.0f + 1.5f * static_cast<float>(i % 3), x + 7.0f, 7.12f + 1.5f * static_cast<float>(i % 3), asphaltDark);
+        paint(x, 7.9f + 1.5f * static_cast<float>(i % 3), x + 7.0f, 8.02f + 1.5f * static_cast<float>(i % 3), asphaltDark);
+    }
+    for (int i = 0; i < 12; ++i) {  // cracks
+        const float x = -36.0f + 6.3f * static_cast<float>(i), z = -12.0f + 3.1f * static_cast<float>((i * 7) % 9);
+        paint(x, z, x + 2.2f, z + 0.035f, black);
+        paint(x + 1.5f, z, x + 1.535f, z + 1.0f, black);
+    }
+    const float manX[5] = {-26.0f, -8.0f, 12.0f, 28.0f, 1.0f};
+    const float manZ[5] = {-4.0f, 13.0f, 2.0f, -12.0f, -20.0f};
+    for (int i = 0; i < 5; ++i) {
+        paint(manX[i] - 0.5f, manZ[i] - 0.5f, manX[i] + 0.5f, manZ[i] + 0.5f, {0.16f, 0.16f, 0.17f});
+        paint(manX[i] - 0.38f, manZ[i] - 0.38f, manX[i] + 0.38f, manZ[i] + 0.38f, {0.26f, 0.26f, 0.27f});
+    }
+    for (int i = 0; i < 8; ++i) {  // parking bays in the spawn yard
+        const float x = -38.0f + 2.8f * static_cast<float>(i);
+        paint(x, -29.5f, x + 0.12f, -27.0f, white);
+    }
+    for (float dx : doors) {
+        paint(dx - 0.1f, -13.8f, dx + 0.1f, -12.2f, white);
+        paint(dx - 0.5f, -12.4f, dx + 0.5f, -12.2f, white);
+    }
+    // safety lines around the warehouse
+    paint(-12.0f, 15.2f, 12.0f, 15.4f, safety);
+    paint(-12.2f, 15.2f, -12.0f, 21.0f, safety);
+    paint(12.0f, 15.2f, 12.2f, 21.0f, safety);
 
     // ---------------- patrol routes
     m.patrols = {

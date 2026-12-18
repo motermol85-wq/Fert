@@ -62,6 +62,10 @@ public:
     virtual void DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) {
         (void)x; (void)y; (void)w; (void)h; (void)r; (void)g; (void)b; (void)a;
     }
+    // Gradient quad: per-corner RGBA in the order top-left, top-right, bottom-right, bottom-left.
+    virtual void DrawGradient2D(float x, float y, float w, float h, const float (*c)[4]) {
+        (void)x; (void)y; (void)w; (void)h; (void)c;
+    }
     // Static indexed meshes (weapons). CreateMesh returns a handle, or -1 when unsupported / failed.
     virtual int CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) {
         (void)vertices; (void)vertexCount; (void)indices; (void)indexCount;

@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
         CHECK(r.boxes > 60 && r.boxes < 400);
         CHECK(r.depthClears == 1 && r.cameras == 1);
         std::printf("draw budget: %d boxes, %d meshes, %d HUD rects\n", r.boxes, r.meshes, r.rects);
-        CHECK(r.rects > 50 && r.rects < 2500);
+        CHECK(r.rects > 50 && r.rects < 4000);
     }
 
     {
