@@ -70,6 +70,7 @@ void Game::Reset() {
     decals_.clear();
     decalHead_ = 0;
     drops_.clear();
+    gibs_.clear();
     bloodDecals_.clear();
     bloodDecalHead_ = 0;
     splats_.clear();
@@ -366,31 +367,67 @@ void Game::AddDecal(Float3 p, int axis, float sign) {
 void Game::SpawnBlood(Float3 p, Float3 dir, int count, float speed, float spread) {
     if (!cfg_.blood) return;
     for (int i = 0; i < count; ++i) {
-        if (drops_.size() >= 280) drops_.erase(drops_.begin());
+        if (drops_.size() >= 380) drops_.erase(drops_.begin());
         BloodDrop d;
         d.p = p;
         const float sp = speed * (0.35f + Rand() * 0.9f);
         d.v = {dir.x * sp + (Rand() - 0.5f) * spread * 2.0f, dir.y * sp + (Rand() - 0.2f) * spread * 1.6f + 0.4f,
                dir.z * sp + (Rand() - 0.5f) * spread * 2.0f};
         d.life = 1.8f;
-        d.size = 0.016f + Rand() * 0.034f;
+        d.size = 0.014f + Rand() * Rand() * 0.05f;  // many small drops, a few fat ones
         const float k = Rand();
-        d.col = k < 0.6f ? Float3{0.42f, 0.02f, 0.02f} : (k < 0.9f ? Float3{0.62f, 0.04f, 0.04f} : Float3{0.50f, 0.14f, 0.12f});
+        d.col = k < 0.6f ? Float3{0.36f, 0.015f, 0.015f} : (k < 0.9f ? Float3{0.55f, 0.03f, 0.03f} : Float3{0.46f, 0.10f, 0.09f});
+        drops_.push_back(d);
+    }
+}
+
+// fine pink-red mist that hangs in the air for a moment
+void Game::SpawnMist(Float3 p, Float3 dir, int count) {
+    if (!cfg_.blood) return;
+    for (int i = 0; i < count; ++i) {
+        if (drops_.size() >= 380) drops_.erase(drops_.begin());
+        BloodDrop d;
+        d.p = p;
+        const float sp = 2.0f + Rand() * 5.0f;
+        d.v = {dir.x * sp + (Rand() - 0.5f) * 3.0f, dir.y * sp + (Rand() - 0.3f) * 3.0f + 0.3f, dir.z * sp + (Rand() - 0.5f) * 3.0f};
+        d.life = 0.35f + Rand() * 0.35f;
+        d.size = 0.007f + Rand() * 0.007f;
+        d.mist = true;
+        d.col = {0.55f, 0.07f, 0.06f};
+        drops_.push_back(d);
+    }
+}
+
+// flesh and bone fragments thrown out of a wound
+void Game::SpawnChunks(Float3 p, Float3 dir, int count) {
+    if (!cfg_.blood) return;
+    for (int i = 0; i < count; ++i) {
+        if (drops_.size() >= 380) drops_.erase(drops_.begin());
+        BloodDrop d;
+        d.p = p;
+        const float sp = 1.5f + Rand() * 4.0f;
+        d.v = {dir.x * sp + (Rand() - 0.5f) * 3.0f, dir.y * sp + 1.5f + Rand() * 3.0f, dir.z * sp + (Rand() - 0.5f) * 3.0f};
+        d.life = 10.0f;
+        d.size = 0.025f + Rand() * 0.04f;
+        d.chunk = true;
+        const float k = Rand();
+        d.col = k < 0.55f ? Float3{0.50f, 0.07f, 0.07f} : (k < 0.8f ? Float3{0.66f, 0.26f, 0.22f} : Float3{0.80f, 0.76f, 0.64f});
         drops_.push_back(d);
     }
 }
 
 void Game::AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool) {
     if (!cfg_.blood) return;
-    constexpr size_t kMax = 110;
+    constexpr size_t kMax = 130;
     BloodDecal d;
     d.pos = p;
     d.axis = axis;
     d.sign = sign;
     d.sx = size * (0.7f + Rand() * 0.7f);
     d.sz = size * (0.7f + Rand() * 0.7f);
-    d.life = pool ? 60.0f : 40.0f;
-    d.grow = pool ? 3.0f : 0.0f;
+    d.life = pool ? 70.0f : 45.0f;
+    d.grow = pool ? 6.0f : 0.0f;
+    if (axis != 1 && size > 0.05f) d.drip = 1.0f + Rand() * 1.6f;  // splashes on walls run down
     if (bloodDecals_.size() < kMax) {
         bloodDecals_.push_back(d);
     } else {
@@ -404,37 +441,69 @@ void Game::UpdateBlood(float dt) {
         d.life -= dt;
         if (d.grow > 0.0f) {
             d.grow -= dt;
-            d.sx += dt * 0.22f;
-            d.sz += dt * 0.22f;
+            const float k = 0.14f * dt * std::max(0.25f, d.grow / 6.0f);  // slows down as it spreads
+            d.sx += k;
+            d.sz += k;
+        }
+        if (d.drip > 0.0f) {
+            d.drip -= dt;
+            const float add = dt * 0.10f;
+            float& vert = d.axis == 0 ? d.sx : d.sz;  // which extent runs up and down on this wall
+            vert += add;
+            d.pos.y -= add * 0.5f;
+            if (d.pos.y < 0.05f) d.drip = 0.0f;
         }
     }
     for (size_t i = 0; i < drops_.size();) {
         BloodDrop& d = drops_[i];
         d.life -= dt;
-        d.v.y -= 11.0f * dt;
+        d.v.y -= (d.mist ? 4.0f : 11.0f) * dt;
         d.p.x += d.v.x * dt;
         d.p.y += d.v.y * dt;
         d.p.z += d.v.z * dt;
         bool gone = d.life <= 0.0f;
-        if (!gone && d.p.y <= 0.0f) {
-            AddBloodDecal({d.p.x, 0.0f, d.p.z}, 1, 1.0f, 0.04f + d.size * 3.0f, false);
-            gone = true;
-        }
-        if (!gone && d.p.y < 6.0f) {
-            for (const Aabb& b : map_.solids) {
-                if (d.p.x < b.x0 || d.p.x > b.x1 || d.p.y < b.y0 || d.p.y > b.y1 || d.p.z < b.z0 || d.p.z > b.z1) continue;
-                const float dist[6] = {d.p.x - b.x0, b.x1 - d.p.x, d.p.y - b.y0, b.y1 - d.p.y, d.p.z - b.z0, b.z1 - d.p.z};
-                int best = 0;
-                for (int k = 1; k < 6; ++k)
-                    if (dist[k] < dist[best]) best = k;
-                const int axis = best / 2;
-                const float sign = (best % 2) ? 1.0f : -1.0f;
-                Float3 q = d.p;
-                float* c[3] = {&q.x, &q.y, &q.z};
-                *c[axis] = (sign > 0 ? (axis == 0 ? b.x1 : axis == 1 ? b.y1 : b.z1) : (axis == 0 ? b.x0 : axis == 1 ? b.y0 : b.z0));
-                AddBloodDecal(q, axis, sign, 0.03f + d.size * 2.5f, false);
+        if (!gone && d.mist) {
+            gone = d.p.y <= 0.0f;
+        } else if (!gone && d.chunk) {
+            if (d.p.y <= d.size * 0.5f) {
+                d.p.y = d.size * 0.5f;
+                if (d.v.y < -1.2f) {
+                    AddBloodDecal({d.p.x, 0.0f, d.p.z}, 1, 1.0f, 0.06f + d.size, false);
+                    d.v = {d.v.x * 0.5f, -d.v.y * 0.3f, d.v.z * 0.5f};
+                } else {
+                    d.v = {0, 0, 0};
+                }
+            }
+            if (d.p.y < 6.0f)
+                for (const Aabb& b : map_.solids)
+                    if (d.p.x > b.x0 && d.p.x < b.x1 && d.p.y > b.y0 && d.p.y < b.y1 && d.p.z > b.z0 && d.p.z < b.z1) {
+                        d.p.x -= d.v.x * dt;
+                        d.p.y -= d.v.y * dt;
+                        d.p.z -= d.v.z * dt;
+                        d.v = {-d.v.x * 0.2f, d.v.y * 0.2f, -d.v.z * 0.2f};
+                        break;
+                    }
+        } else if (!gone) {
+            if (d.p.y <= 0.0f) {
+                AddBloodDecal({d.p.x, 0.0f, d.p.z}, 1, 1.0f, 0.04f + d.size * 3.0f, false);
                 gone = true;
-                break;
+            }
+            if (!gone && d.p.y < 6.0f) {
+                for (const Aabb& b : map_.solids) {
+                    if (d.p.x < b.x0 || d.p.x > b.x1 || d.p.y < b.y0 || d.p.y > b.y1 || d.p.z < b.z0 || d.p.z > b.z1) continue;
+                    const float dist[6] = {d.p.x - b.x0, b.x1 - d.p.x, d.p.y - b.y0, b.y1 - d.p.y, d.p.z - b.z0, b.z1 - d.p.z};
+                    int best = 0;
+                    for (int k = 1; k < 6; ++k)
+                        if (dist[k] < dist[best]) best = k;
+                    const int axis = best / 2;
+                    const float sign = (best % 2) ? 1.0f : -1.0f;
+                    Float3 q = d.p;
+                    float* c[3] = {&q.x, &q.y, &q.z};
+                    *c[axis] = (sign > 0 ? (axis == 0 ? b.x1 : axis == 1 ? b.y1 : b.z1) : (axis == 0 ? b.x0 : axis == 1 ? b.y0 : b.z0));
+                    AddBloodDecal(q, axis, sign, 0.03f + d.size * 2.5f, false);
+                    gone = true;
+                    break;
+                }
             }
         }
         if (gone) {
@@ -443,6 +512,193 @@ void Game::UpdateBlood(float dt) {
         } else {
             ++i;
         }
+    }
+    UpdateGibs(dt);
+}
+
+// ------------------------------------------------------------------ dismemberment
+
+namespace {
+
+int CutBitOfSeg(int seg) {
+    switch (seg) {
+        case kSegHead: return kCutHead;
+        case kSegArmUL: case kSegArmFL: return kCutArmL;
+        case kSegArmUR: case kSegArmFR: return kCutArmR;
+        case kSegThighL: case kSegShinL: return kCutLegL;
+        case kSegThighR: case kSegShinR: return kCutLegR;
+        default: return 0;
+    }
+}
+
+int BitIndex(unsigned bit) {
+    int i = 0;
+    while (bit > 1u) {
+        bit >>= 1;
+        ++i;
+    }
+    return i;
+}
+
+// end of an oriented box that is highest (top) or lowest (!top)
+Float3 BoxEnd(const BotBox& b, bool top) {
+    int ax = 0;
+    for (int i = 1; i < 3; ++i)
+        if (std::fabs(b.ax[i].y) > std::fabs(b.ax[ax].y)) ax = i;
+    const float h = (b.half.x * (ax == 0) + b.half.y * (ax == 1) + b.half.z * (ax == 2));
+    const float s = ((b.ax[ax].y > 0.0f) == top) ? 1.0f : -1.0f;
+    return {b.center.x + b.ax[ax].x * h * s, b.center.y + b.ax[ax].y * h * s, b.center.z + b.ax[ax].z * h * s};
+}
+
+}  // namespace
+
+Mat4 Game::BotPlace(const Bot& b) const {
+    const float ang = b.alive ? 0.0f : 1.45f * b.fall * b.fall * b.fallDir;
+    return gm::Mul(gm::Mul(gm::RotationX(ang), gm::RotationY(b.yaw)), gm::Translation(b.x, -0.07f * b.fall, b.z));
+}
+
+// Cuts the parts in `mask` off a bot (pose as it is right now) and throws them away as gibs.
+void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force) {
+    if (!cfg_.blood) return;
+    mask &= ~b.severed;
+    if (!mask) return;
+    BotRig rig;
+    BuildBot(PoseOf(b, false), rig);
+    const Mat4 place = BotPlace(b);
+    for (unsigned bit = 1; bit <= kCutLegR; bit <<= 1) {
+        if (!(mask & bit)) continue;
+        const int bi = BitIndex(bit);
+        // collect the boxes of this part and find the cut end
+        Float3 sum{};
+        int n = 0;
+        const BotBox* root = nullptr;
+        for (const BotBox& bx : rig.boxes) {
+            if (CutBitOfSeg(bx.seg) != static_cast<int>(bit)) continue;
+            sum = {sum.x + bx.center.x, sum.y + bx.center.y, sum.z + bx.center.z};
+            ++n;
+            const bool head = bit == kCutHead;
+            const bool isRoot = bx.seg == kSegArmUL || bx.seg == kSegArmUR || bx.seg == kSegThighL || bx.seg == kSegThighR || head;
+            if (isRoot && (!root || (head ? bx.center.y < root->center.y : bx.center.y > root->center.y))) root = &bx;
+        }
+        if (n == 0 || !root) continue;
+        const Float3 cl{sum.x / static_cast<float>(n), sum.y / static_cast<float>(n), sum.z / static_cast<float>(n)};
+        const Float3 cut = BoxEnd(*root, bit != kCutHead);
+        b.stump[bi] = cut;
+        b.severed |= bit;
+
+        Gib g;
+        const Float3 cw = gm::TransformPoint(place, cl);
+        const Mat4 toLocal = gm::Mul(place, gm::Translation(-cw.x, -cw.y, -cw.z));
+        for (const BotBox& bx : rig.boxes)
+            if (CutBitOfSeg(bx.seg) == static_cast<int>(bit)) g.boxes.push_back({gm::Mul(bx.world, toLocal), bx.color});
+        const Float3 cutW = gm::TransformPoint(place, cut);
+        const float cap = bit == kCutHead ? 0.13f : (bit == kCutArmL || bit == kCutArmR) ? 0.10f : 0.15f;
+        g.boxes.push_back({gm::Mul(gm::Scaling(cap, 0.04f, cap), gm::Translation(cutW.x - cw.x, cutW.y - cw.y, cutW.z - cw.z)),
+                           {0.45f, 0.035f, 0.035f}});
+        g.boxes.push_back({gm::Mul(gm::Scaling(cap * 0.35f, 0.055f, cap * 0.35f),
+                                   gm::Translation(cutW.x - cw.x, cutW.y - cw.y + 0.004f, cutW.z - cw.z)),
+                           {0.82f, 0.78f, 0.66f}});
+        if (bit == kCutArmR) {  // the rifle goes with the right hand
+            const int gi = botGunMesh_[b.team & 1];
+            if (gi >= 0) {
+                g.hasGun = true;
+                g.gunMesh = gi;
+                g.gunLocal = gm::Mul(rig.gun, toLocal);
+            }
+        }
+        g.p = cw;
+        g.rot = gm::Identity();
+        const float f = force * (bit == kCutHead ? 0.8f : 1.0f) * (0.6f + Rand() * 0.8f);
+        g.v = {dir.x * f + (Rand() - 0.5f) * 2.0f, 1.5f + Rand() * 3.0f + (bit == kCutHead ? 1.5f : 0.0f), dir.z * f + (Rand() - 0.5f) * 2.0f};
+        g.w = {(Rand() - 0.5f) * 20.0f, (Rand() - 0.5f) * 14.0f, (Rand() - 0.5f) * 20.0f};
+        g.bleed = 3.5f;
+        g.life = 0;
+        if (gibs_.size() >= 14) gibs_.erase(gibs_.begin());
+        gibs_.push_back(g);
+
+        // fountain, chunks, mist and a bigger pool
+        const Float3 up = gm::Normalize(gm::Sub(gm::TransformPoint(place, {cut.x, cut.y + 0.3f, cut.z}), cutW));
+        SpawnBlood(cutW, up, 30, 4.8f, 1.5f);
+        SpawnBlood(cutW, dir, 18, 3.5f, 1.2f);
+        SpawnChunks(cutW, dir, 7);
+        SpawnMist(cutW, dir, 22);
+        b.spurt = 6.0f;
+        b.spurtPulse = 0.0f;
+    }
+    AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.5f, true);
+    Emit(Snd::Splat, 1.0f);
+    trauma_ = std::min(1.0f, trauma_ + 0.12f);
+}
+
+void Game::UpdateGibs(float dt) {
+    for (size_t i = 0; i < gibs_.size();) {
+        Gib& g = gibs_[i];
+        g.life += dt;
+        if (g.life > 16.0f) {
+            gibs_.erase(gibs_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        if (!g.settled) {
+            g.v.y -= 9.8f * dt;
+            g.p = {g.p.x + g.v.x * dt, g.p.y + g.v.y * dt, g.p.z + g.v.z * dt};
+            g.rot = gm::Mul(g.rot, gm::Mul(gm::RotationX(g.w.x * dt), gm::Mul(gm::RotationY(g.w.y * dt), gm::RotationZ(g.w.z * dt))));
+
+            // lowest point of the part against the floor
+            const Mat4 gw = gm::Mul(g.rot, gm::Translation(g.p.x, g.p.y, g.p.z));
+            float low = 1e9f;
+            for (const GibBox& bx : g.boxes) {
+                const Mat4 m = gm::Mul(bx.local, gw);
+                for (int c = 0; c < 8; ++c) {
+                    const Float3 q = gm::TransformPoint(m, {(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f});
+                    low = std::min(low, q.y);
+                }
+            }
+            if (low < 0.0f) {
+                g.p.y -= low;
+                if (g.v.y < -1.0f) {
+                    AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, 0.12f + 0.03f * Rand(), false);
+                    SpawnBlood({g.p.x, 0.05f, g.p.z}, {0, 1, 0}, 6, 1.6f, 1.0f);
+                    Emit(Snd::Land, 0.5f);
+                }
+                g.v = {g.v.x * 0.65f, g.v.y < -1.0f ? -g.v.y * 0.28f : 0.0f, g.v.z * 0.65f};
+                g.w = {g.w.x * 0.55f, g.w.y * 0.55f, g.w.z * 0.55f};
+                if (std::fabs(g.v.x) + std::fabs(g.v.z) < 0.35f && g.v.y < 0.2f) g.settled = true;
+            }
+            // walls and crates
+            if (g.p.y < 6.0f)
+                for (const Aabb& b : map_.solids) {
+                    const float m = 0.12f;
+                    if (g.p.x < b.x0 - m || g.p.x > b.x1 + m || g.p.y < b.y0 - m || g.p.y > b.y1 + m || g.p.z < b.z0 - m || g.p.z > b.z1 + m)
+                        continue;
+                    const float dist[6] = {g.p.x - b.x0 + m, b.x1 - g.p.x + m, g.p.y - b.y0 + m, b.y1 - g.p.y + m, g.p.z - b.z0 + m, b.z1 - g.p.z + m};
+                    int best = 0;
+                    for (int k = 1; k < 6; ++k)
+                        if (dist[k] < dist[best]) best = k;
+                    const int axis = best / 2;
+                    const float sign = (best % 2) ? 1.0f : -1.0f;
+                    float* pc[3] = {&g.p.x, &g.p.y, &g.p.z};
+                    float* vc[3] = {&g.v.x, &g.v.y, &g.v.z};
+                    *pc[axis] += sign * dist[best];
+                    *vc[axis] = -*vc[axis] * 0.3f;
+                    g.w = {g.w.x * 0.6f, g.w.y * 0.6f, g.w.z * 0.6f};
+                    break;
+                }
+            // blood trail
+            g.bleed -= dt;
+            g.bleedT -= dt;
+            if (g.bleed > 0.0f && g.bleedT <= 0.0f) {
+                g.bleedT = 0.05f;
+                SpawnBlood(g.p, {0, 0, 0}, 2, 0.6f, 0.8f);
+            }
+        } else {
+            g.bleed -= dt;
+            g.bleedT -= dt;
+            if (g.bleed > 0.0f && g.bleedT <= 0.0f) {  // keeps leaking on the ground
+                g.bleedT = 0.35f;
+                AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, 0.07f + 0.03f * Rand(), false);
+            }
+        }
+        ++i;
     }
 }
 
@@ -497,7 +753,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
     float bestT = range;
     enum { kNone, kStatic, kBot } kind = kNone;
     RayHit sh, h;
-    int botIdx = -1;
+    int botIdx = -1, partIdx = -1;
     float mult = 1.0f;
 
     for (const Aabb& b : map_.solids)
@@ -518,17 +774,19 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
     }
     for (size_t i = 0; i < bots_.size(); ++i) {
         const Bot& b = bots_[i];
-        if (!b.alive) continue;
+        // a body that has only just gone down can still be torn apart by the rest of a shotgun blast
+        if (!b.alive && !(b.deadT < 0.05f && b.fall < 0.01f)) continue;
         const float c = std::cos(b.yaw), s = std::sin(b.yaw);
         const float ox = o.x - b.x, oz = o.z - b.z;
         const Float3 lo{ox * c - oz * s, o.y, ox * s + oz * c};      // world -> bot local (inverse of RotationY)
         const Float3 ld{d.x * c - d.z * s, d.y, d.x * s + d.z * c};
-        for (const Part& p : kParts)
-            if (RayAabb(lo, ld, p.a, bestT, h) && h.t < bestT) {
+        for (size_t pi = 0; pi < sizeof(kParts) / sizeof(kParts[0]); ++pi)
+            if (RayAabb(lo, ld, kParts[pi].a, bestT, h) && h.t < bestT) {
                 bestT = h.t;
                 kind = kBot;
                 botIdx = static_cast<int>(i);
-                mult = p.mult;
+                partIdx = static_cast<int>(pi);
+                mult = kParts[pi].mult;
             }
     }
 
@@ -537,6 +795,19 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         if (decals) AddDecal(hitP, sh.axis, sh.sign);
     } else if (kind == kBot) {
         Bot& b = bots_[static_cast<size_t>(botIdx)];
+        if (!b.alive) {  // corpse still standing: more pellets, more gore
+            hitMarker_ = 0.12f;
+            SpawnBlood(hitP, d, 10, 4.5f, 1.3f);
+            SpawnMist(hitP, d, 10);
+            Emit(Snd::Splat, 0.5f);
+            AddWound(b, hitP);
+            if (damage >= 6 && Rand() < 0.5f) {
+                static const unsigned kBitOfPart[6] = {kCutLegL, kCutLegR, 0u, kCutHead, kCutArmL, kCutArmR};
+                const unsigned bit = kBitOfPart[partIdx];
+                if (bit) Sever(b, bit, d, 4.0f);
+            }
+            return;
+        }
         const int dmg = static_cast<int>(static_cast<float>(damage) * mult);
         b.hp -= dmg;
         b.alert = 4.0f;
@@ -552,6 +823,8 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         const int n = 8 + dmg / 5 + (head ? 14 : 0);
         SpawnBlood(hitP, d, n, head ? 6.5f : 4.5f, 1.3f);
         SpawnBlood(hitP, {-d.x, -d.y, -d.z}, n / 3, 1.8f, 0.8f);
+        SpawnMist(hitP, d, 8 + (head ? 8 : 0));
+        SpawnMist(hitP, {-d.x, -d.y, -d.z}, 5);
         if (b.hp <= 0) {
             b.alive = false;
             b.deadT = 0;
@@ -568,6 +841,28 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             SpawnBlood(hitP, d, head ? 40 : 24, head ? 7.0f : 5.0f, 1.8f);
             AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.35f, true);
             trauma_ = std::min(1.0f, trauma_ + 0.1f);
+            // dismemberment: the harder the killing blow, the likelier the hit part comes off
+            const float over = static_cast<float>(-b.hp);
+            unsigned cut = 0;
+            const float heavy = damage >= 70 ? 0.35f : 0.0f;
+            switch (partIdx) {
+                case 3:
+                    if (Rand() < std::min(0.95f, 0.35f + 0.5f * std::min(over / 60.0f, 1.0f) + heavy)) cut = kCutHead;
+                    break;
+                case 4:
+                case 5:
+                    if (over >= 12.0f && Rand() < 0.7f + heavy) cut = partIdx == 4 ? kCutArmL : kCutArmR;
+                    break;
+                case 0:
+                case 1:
+                    if (over >= 18.0f && Rand() < 0.6f + heavy) cut = partIdx == 0 ? kCutLegL : kCutLegR;
+                    break;
+                default:  // torso blast: an arm, with a huge overkill the head too
+                    if (over >= 35.0f && Rand() < 0.5f) cut |= Rand() < 0.5f ? kCutArmL : kCutArmR;
+                    if (over >= 70.0f && Rand() < 0.5f) cut |= kCutHead;
+                    break;
+            }
+            if (cut) Sever(b, cut, d, 3.0f + std::min(over, 80.0f) * 0.05f);
             char buf[48];
             std::snprintf(buf, sizeof(buf), head ? "HEADSHOT! BOT %d +$300" : "BOT %d ELIMINATED +$300", b.id);
             PushFeed(buf);
@@ -662,6 +957,22 @@ void Game::UpdateBots(float dt) {
         if (!b.alive) {
             b.deadT += dt;
             b.fall = std::min(1.0f, b.fall + dt / 0.55f);
+            if (b.spurt > 0.0f && b.severed) {  // arterial spray from the stumps, in pulses like a heartbeat
+                b.spurt -= dt;
+                b.spurtPulse -= dt;
+                if (b.spurtPulse <= 0.0f) {
+                    b.spurtPulse = 0.32f;
+                    const Mat4 place = BotPlace(b);
+                    const float power = 1.0f + 3.2f * std::clamp(b.spurt / 6.0f, 0.0f, 1.0f);
+                    for (unsigned bit = 1, i = 0; bit <= kCutLegR; bit <<= 1, ++i) {
+                        if (!(b.severed & bit)) continue;
+                        const Float3 p0 = gm::TransformPoint(place, b.stump[i]);
+                        const Float3 p1 = gm::TransformPoint(place, {b.stump[i].x, b.stump[i].y + (bit == kCutHead ? 0.3f : -0.3f), b.stump[i].z});
+                        const Float3 dirv = gm::Normalize(gm::Sub(p1, p0));
+                        SpawnBlood(p0, dirv, 7, power, 0.45f);
+                    }
+                }
+            }
             if (b.deadT > 8.5f) {
                 b.alive = true;
                 b.hp = 100;
@@ -673,6 +984,8 @@ void Game::UpdateBots(float dt) {
                 b.fall = 0;
                 b.aimT = 0;
                 b.wounds.clear();
+                b.severed = 0;
+                b.spurt = 0;
             }
             continue;
         }

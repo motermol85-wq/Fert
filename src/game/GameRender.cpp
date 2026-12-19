@@ -71,10 +71,44 @@ void Game::DrawSky(render::IRenderer& r, float W, float H) {
         r.DrawGradient2D(0, y0 * sy, W * sx, (y1 - y0) * sy, q);
     }
 
-    // sun glow, only when the sun is in front of the camera
     const Float3 f = ViewDir();
     const Float3 right = gm::Normalize(gm::Cross({0, 1, 0}, f));
     const Float3 up = gm::Cross(f, right);
+
+    // soft clouds drifting slowly across the sky: a few puffs, lit on top and shaded underneath
+    {
+        const float th = std::tan(vfov * 0.5f);
+        const float aspect = W / H;
+        struct Cloud { float az, el, size; };
+        static const Cloud kClouds[] = {{0.3f, 0.45f, 1.0f}, {1.5f, 0.35f, 1.3f}, {2.6f, 0.55f, 0.9f}, {3.5f, 0.30f, 1.2f}, {4.5f, 0.50f, 1.0f}, {5.5f, 0.38f, 1.4f}};
+        static const float kPuff[5][3] = {{0.0f, 0.0f, 1.0f}, {-0.9f, 0.12f, 0.7f}, {0.9f, 0.10f, 0.75f}, {-0.35f, -0.20f, 0.6f}, {0.45f, -0.18f, 0.65f}};
+        for (const Cloud& c : kClouds) {
+            const float az = c.az + time_ * 0.006f;
+            const Float3 dir{std::sin(az) * std::cos(c.el), std::sin(c.el), std::cos(az) * std::cos(c.el)};
+            const float d = gm::Dot(dir, f);
+            if (d < 0.15f) continue;
+            const float px = W * 0.5f + (gm::Dot(dir, right) / d) / (th * aspect) * W * 0.5f;
+            const float py = H * 0.5f - (gm::Dot(dir, up) / d) / th * H * 0.5f;
+            const float unit = 0.085f * H * c.size / std::max(0.5f, d);
+            for (int layer = 0; layer < 2; ++layer) {
+                for (const auto& pf : kPuff) {
+                    const float rad = unit * pf[2];
+                    const float cx = px + pf[0] * unit * 1.6f, cy = py - pf[1] * unit - (layer ? rad * 0.18f : -rad * 0.10f);
+                    const float rr = layer ? rad * 0.82f : rad;
+                    constexpr int kRows = 5;
+                    for (int i = 0; i < kRows; ++i) {
+                        const float y0 = -1.0f + 2.0f * static_cast<float>(i) / kRows, y1 = -1.0f + 2.0f * static_cast<float>(i + 1) / kRows;
+                        const float ym = 0.5f * (y0 + y1);
+                        const float half = std::sqrt(std::max(0.0f, 1.0f - ym * ym)) * rr * 1.5f;
+                        if (layer == 0) rect(cx - half, cy + y0 * rr * 0.75f, half * 2.0f, (y1 - y0) * rr * 0.75f + 0.5f, 0.62f, 0.69f, 0.82f, 0.55f);
+                        else rect(cx - half, cy + y0 * rr * 0.75f, half * 2.0f, (y1 - y0) * rr * 0.75f + 0.5f, 1.0f, 0.99f, 0.96f, 0.70f);
+                    }
+                }
+            }
+        }
+    }
+
+    // sun glow, only when the sun is in front of the camera
     const float df = gm::Dot(kSun, f);
     if (df > 0.08f) {
         const float th = std::tan(vfov * 0.5f);
@@ -160,6 +194,19 @@ void Game::DrawWorld(render::IRenderer& r) {
     }
 }
 
+namespace {
+unsigned CutBitOf(int seg) {
+    switch (seg) {
+        case kSegHead: return kCutHead;
+        case kSegArmUL: case kSegArmFL: return kCutArmL;
+        case kSegArmUR: case kSegArmFR: return kCutArmR;
+        case kSegThighL: case kSegShinL: return kCutLegL;
+        case kSegThighR: case kSegShinR: return kCutLegR;
+        default: return 0;
+    }
+}
+}  // namespace
+
 void Game::DrawBots(render::IRenderer& r) {
     const Float3 eye = Eye();
     BotRig rig;
@@ -170,9 +217,22 @@ void Game::DrawBots(render::IRenderer& r) {
         if (dist > 75.0f || !InView({b.x, 0.9f, b.z}, 1.2f)) continue;
 
         BuildBot(PoseOf(b, dist > 26.0f), rig);
-        const float ang = b.alive ? 0.0f : 1.45f * b.fall * b.fall * b.fallDir;
-        const Mat4 place = gm::Mul(gm::Mul(gm::RotationX(ang), gm::RotationY(b.yaw)), gm::Translation(b.x, -0.07f * b.fall, b.z));
-        for (const BotBox& bx : rig.boxes) r.DrawBox(gm::Mul(bx.world, place), bx.color);
+        const Mat4 place = BotPlace(b);
+        for (const BotBox& bx : rig.boxes) {
+            if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
+            r.DrawBox(gm::Mul(bx.world, place), bx.color);
+        }
+        if (b.severed) {  // torn flesh and a bone end where each part was
+            for (unsigned bit = 1, i = 0; bit <= kCutLegR; bit <<= 1, ++i) {
+                if (!(b.severed & bit)) continue;
+                const float cap = bit == kCutHead ? 0.13f : (bit == kCutArmL || bit == kCutArmR) ? 0.10f : 0.15f;
+                const float dir = bit == kCutHead ? 1.0f : -1.0f;
+                const Float3 s = b.stump[i];
+                r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(cap, 0.05f, cap), gm::Translation(s.x, s.y, s.z)), place), {0.40f, 0.03f, 0.03f});
+                r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(cap * 0.4f, 0.06f, cap * 0.4f), gm::Translation(s.x, s.y + dir * 0.012f, s.z)), place),
+                          {0.82f, 0.78f, 0.66f});
+            }
+        }
 
         if (cfg_.blood) {
             for (const Wound& w : b.wounds) {
@@ -203,7 +263,7 @@ void Game::DrawBots(render::IRenderer& r) {
         // rifle in the hands
         const int gi = botGunMesh_[b.team & 1];
         const Mat4 gunWorld = gm::Mul(rig.gun, place);
-        if (gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
+        if (!(b.severed & kCutArmR) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(gi)];
             r.DrawMesh(mi.handle, gunWorld, mi.colors);
             if (b.alive && b.flash > 0.0f) {
@@ -226,15 +286,63 @@ void Game::DrawBlood(render::IRenderer& r) {
         for (int i = 0; i < 3; ++i) s[i] = i == d.axis ? 0.006f : (t++ == 0 ? d.sx : d.sz);
         float c[3] = {d.pos.x, d.pos.y, d.pos.z};
         c[d.axis] += d.sign * 0.009f;
+        const float age = std::min(1.0f, ((d.grow > 0.0f || d.sx > 0.3f ? 70.0f : 45.0f) - d.life) / 30.0f);  // blood darkens as it dries
+        const Float3 col{0.40f - 0.24f * age, 0.020f + 0.008f * age, 0.020f + 0.003f * age};
         const float alpha = 0.92f * std::min(1.0f, d.life / 4.0f);
-        r.DrawBoxBlend(gm::Mul(gm::Scaling(s[0], s[1], s[2]), gm::Translation(c[0], c[1], c[2])), {0.30f, 0.012f, 0.012f}, alpha,
-                       Blend::Alpha);
+        // an irregular blob: two rectangles turned against each other around the surface normal
+        const float ang = std::fmod(std::fabs(d.pos.x * 12.9898f + d.pos.z * 78.233f + d.pos.y * 37.7f), 3.14159f);
+        auto rot = [&](float a) {
+            return d.axis == 0 ? gm::RotationX(a) : d.axis == 1 ? gm::RotationY(a) : gm::RotationZ(a);
+        };
+        r.DrawBoxBlend(gm::Mul(gm::Mul(gm::Scaling(s[0], s[1], s[2]), rot(ang)), gm::Translation(c[0], c[1], c[2])), col, alpha, Blend::Alpha);
+        if (std::max(d.sx, d.sz) > 0.10f) {
+            const float k = 0.72f;
+            r.DrawBoxBlend(gm::Mul(gm::Mul(gm::Scaling(s[0] * (d.axis == 0 ? 1.0f : k), s[1] * (d.axis == 1 ? 1.0f : k), s[2] * (d.axis == 2 ? 1.0f : k)),
+                                           rot(ang + 0.8f)),
+                                   gm::Translation(c[0], c[1], c[2])),
+                           col, alpha * 0.9f, Blend::Alpha);
+        }
     }
-    // flying drops
+    // pools get a wet highlight
+    for (const BloodDecal& d : bloodDecals_) {
+        if (d.life <= 0.0f || d.axis != 1 || d.sx < 0.24f) continue;
+        const float dx = d.pos.x - eye.x, dz = d.pos.z - eye.z;
+        if (dx * dx + dz * dz > 18.0f * 18.0f || !InView(d.pos, 1.0f)) continue;
+        const float alpha = 0.30f * std::min(1.0f, d.life / 4.0f);
+        r.DrawBoxBlend(gm::Mul(gm::Scaling(d.sx * 0.42f, 0.006f, d.sz * 0.30f), gm::Translation(d.pos.x - d.sx * 0.12f, 0.0105f, d.pos.z + d.sz * 0.10f)),
+                       {0.62f, 0.09f, 0.07f}, alpha, Blend::Alpha);
+    }
+    // flying drops, streaked along their velocity; chunks are small lumps
     for (const BloodDrop& d : drops_) {
         const float dx = d.p.x - eye.x, dz = d.p.z - eye.z;
         if (dx * dx + dz * dz > 40.0f * 40.0f) continue;
-        r.DrawBox(gm::Mul(gm::Scaling(d.size, d.size * 1.4f, d.size), gm::Translation(d.p.x, d.p.y, d.p.z)), d.col);
+        if (d.chunk) {
+            r.DrawBox(gm::Mul(gm::Scaling(d.size, d.size * 0.7f, d.size * 1.2f), gm::Translation(d.p.x, d.p.y, d.p.z)), d.col);
+            continue;
+        }
+        const float sp = std::sqrt(d.v.x * d.v.x + d.v.y * d.v.y + d.v.z * d.v.z);
+        if (sp > 2.0f) {
+            const float k = std::min(0.05f, 0.012f * sp) / sp;
+            const Float3 tail{d.p.x - d.v.x * k, d.p.y - d.v.y * k, d.p.z - d.v.z * k};
+            r.DrawBox(LimbMatrix(tail, d.p, d.size, d.size, {0, 1, 0}), d.col);
+        } else {
+            r.DrawBox(gm::Mul(gm::Scaling(d.size, d.size * 1.3f, d.size), gm::Translation(d.p.x, d.p.y, d.p.z)), d.col);
+        }
+    }
+}
+
+void Game::DrawGibs(render::IRenderer& r) {
+    const Float3 eye = Eye();
+    for (const Gib& g : gibs_) {
+        const float dx = g.p.x - eye.x, dz = g.p.z - eye.z;
+        if (dx * dx + dz * dz > 60.0f * 60.0f || !InView(g.p, 1.0f)) continue;
+        const float s = g.life > 15.2f ? std::max(0.0f, (16.0f - g.life) / 0.8f) : 1.0f;
+        const Mat4 gw = gm::Mul(gm::Mul(gm::Scaling(s, s, s), g.rot), gm::Translation(g.p.x, g.p.y, g.p.z));
+        for (const GibBox& bx : g.boxes) r.DrawBox(gm::Mul(bx.local, gw), bx.color);
+        if (g.hasGun && g.gunMesh >= 0 && static_cast<size_t>(g.gunMesh) < meshes_.size() && meshes_[static_cast<size_t>(g.gunMesh)].handle >= 0) {
+            const MeshInfo& mi = meshes_[static_cast<size_t>(g.gunMesh)];
+            r.DrawMesh(mi.handle, gm::Mul(g.gunLocal, gw), mi.colors);
+        }
     }
 }
 
@@ -353,6 +461,7 @@ void Game::Render(render::IRenderer& r, float W, float H) {
 
     // translucent things last: shadows, blood, light shafts
     DrawShadows(r);
+    DrawGibs(r);
     DrawBlood(r);
     if (cfg_.shadows) {
         const Float3 sunDir = gm::Normalize({-kSun.x, -kSun.y, -kSun.z});

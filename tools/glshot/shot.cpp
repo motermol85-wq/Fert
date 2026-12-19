@@ -38,6 +38,38 @@ int main(int argc, char** argv) {
         {"ware", 0, 14, 0.0f, 0.0f},           {"wareIn", 0, 18, 0.2f, -0.05f},
         {"plat", 24, -4, 1.5708f, 0.0f},       {"north", 0, 4, 3.14159f, 0.0f},
     };
+    {   // gore scenes: a bot shot dead with limbs torn off, then a few ticks of physics
+        auto& bots = g.TestBots();
+        for (size_t i = 1; i < bots.size(); ++i) { bots[i].x = 200; bots[i].z = 200; bots[i].path = -1; }
+        struct Gore { const char* name; unsigned mask; float t; };
+        const Gore gore[] = {{"gore0", 1u, 0.25f}, {"gore1", 1u | 4u, 0.9f}, {"gore2", 1u | 2u | 16u, 2.5f}};
+        for (const Gore& gr : gore) {
+            if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
+            game::Game gg;
+            gg.AttachRenderer(r, [&](const std::string& p, std::vector<uint8_t>& o) {
+                std::ifstream f(assets + "/" + p, std::ios::binary);
+                if (!f) return false;
+                o.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+                return true;
+            });
+            auto& bb = gg.TestBots();
+            for (size_t i = 1; i < bb.size(); ++i) { bb[i].x = 200; bb[i].z = 200; bb[i].path = -1; }
+            bb[0].x = 0; bb[0].z = -20; bb[0].yaw = 3.14159f; bb[0].path = -1; bb[0].alert = 0;
+            game::Body& body = gg.TestBody();
+            body.x = 0.5f; body.y = 0; body.z = -22.3f;
+            gg.TestSetView(-0.10f, -0.50f);
+            gg.TestSever(0, gr.mask);
+            for (int i = 0; i < static_cast<int>(gr.t * 64); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
+            gg.TestSnapEye();
+            gg.Render(r, static_cast<float>(W), static_cast<float>(H));
+            std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            std::ofstream f(out + "/" + gr.name + ".ppm", std::ios::binary);
+            f << "P6\n" << W << " " << H << "\n255\n";
+            for (int y = H - 1; y >= 0; --y)
+                for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);
+        }
+    }
     const char* only = std::getenv("SHOTS");  // comma separated names, default all
     for (const Shot& s : shots) {
         if (only && !std::strstr(only, s.name)) continue;

@@ -390,6 +390,25 @@ int main(int argc, char** argv) {
     }
 
     {
+        // ---- dismemberment ----
+        game::Game g;
+        g.TestBots()[0].path = -1;
+        g.TestSever(0, game::kCutHead | game::kCutArmR);
+        CHECK(g.TestGibs() == 2);
+        CHECK((g.TestBots()[0].severed & game::kCutHead) != 0);
+        CHECK(g.TestBloodDrops() > 40);
+        Run(g, {}, 6.0f);
+        CHECK(g.TestBloodDecals() > 5);
+        Run(g, {}, 12.0f);
+        CHECK(g.TestGibs() == 0);  // parts vanish after a while
+
+        game::Game off;
+        off.Cfg().blood = false;
+        off.TestSever(0, game::kCutHead);
+        CHECK(off.TestGibs() == 0 && off.TestBots()[0].severed == 0);
+    }
+
+    {
         // ---- buy menu, armor, sounds ----
         game::Game g;
         g.TestBots().clear();

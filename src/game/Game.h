@@ -67,6 +67,30 @@ struct Bot {
     float phase = 0, speed = 0, aimT = 0, flinch = 0, fall = 0, fallDir = 1, bleedT = 0;
     int team = 0;
     std::vector<Wound> wounds;
+    // dismemberment: bit set per severed part (see kCut*), stump positions in bot-local space
+    unsigned severed = 0;
+    Float3 stump[5]{};
+    float spurt = 0, spurtPulse = 0;  // arterial spray left, time to the next pulse
+};
+
+enum CutBit : unsigned { kCutHead = 1, kCutArmL = 2, kCutArmR = 4, kCutLegL = 8, kCutLegR = 16 };
+
+struct GibBox {
+    Mat4 local;  // relative to the gib's centre
+    Float3 color;
+};
+
+// A severed body part flying around as a rigid group of boxes.
+struct Gib {
+    std::vector<GibBox> boxes;
+    Float3 p{}, v{}, w{};  // centre, velocity, angular velocity (rad/s)
+    Mat4 rot;
+    float rad = 0.2f;
+    float life = 0, bleed = 0, bleedT = 0;
+    bool settled = false;
+    bool hasGun = false;
+    Mat4 gunLocal;
+    int gunMesh = -1;
 };
 
 struct FeedLine {
@@ -88,12 +112,15 @@ struct BloodDecal {
     float sx = 0.1f, sz = 0.1f;
     float life = 0;
     float grow = 0;  // pools spread out for a few seconds
+    float drip = 0;  // wall splashes run downwards for a moment
 };
 
 struct BloodDrop {
     Float3 p{}, v{};
     float life = 0, size = 0.03f;
     Float3 col{0.45f, 0.02f, 0.02f};
+    bool chunk = false;  // flesh / bone fragment: bounces and stays on the ground
+    bool mist = false;   // tiny spray: vanishes on contact
 };
 
 struct ScreenSplat {
@@ -194,6 +221,13 @@ public:
     void TestMoney(int m) { money_ = m; }
     void TestBuy(int statsIndex) { Buy(statsIndex); }
     size_t TestBloodDrops() const { return drops_.size(); }
+    size_t TestGibs() const { return gibs_.size(); }
+    void TestSever(size_t bot, unsigned mask) {
+        if (bot < bots_.size()) {
+            bots_[bot].alive = false;
+            Sever(bots_[bot], mask, {0, 0, 1}, 4.0f);
+        }
+    }
     size_t TestBloodDecals() const { return bloodDecals_.size(); }
     void TestHurt(int dmg) { DamagePlayer(dmg, 0.0f); }
     float TestEyeY() const { return eyeY_; }
@@ -246,6 +280,12 @@ private:
 
     // blood and wounds
     void SpawnBlood(Float3 p, Float3 dir, int count, float speed, float spread);
+    void SpawnMist(Float3 p, Float3 dir, int count);
+    void SpawnChunks(Float3 p, Float3 dir, int count);
+    Mat4 BotPlace(const Bot& b) const;
+    void Sever(Bot& b, unsigned mask, Float3 dir, float force);
+    void UpdateGibs(float dt);
+    void DrawGibs(render::IRenderer& r);
     void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
     void UpdateBlood(float dt);
     void AddWound(Bot& b, Float3 worldHit);
@@ -306,6 +346,7 @@ private:
     std::vector<ScreenSplat> splats_;
     std::array<HitDir, 4> hitDirs_{};
     std::vector<BloodDrop> drops_;
+    std::vector<Gib> gibs_;
     std::vector<BloodDecal> bloodDecals_;
     size_t bloodDecalHead_ = 0;
 
