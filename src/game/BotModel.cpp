@@ -103,7 +103,8 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     // ---- pelvis and legs ----
     const float bob = sp * 0.035f * std::fabs(std::sin(in.phase));
     const float hipEnd = dd > 0.0f ? 0.135f : 0.245f;
-    const float hipY = 0.965f - bob - 0.465f * dA - (0.50f - hipEnd) * dB;
+    const float crouch = death > 0.0f ? 0.0f : std::clamp(in.crouch, 0.0f, 1.0f);
+    const float hipY = 0.965f - bob - 0.465f * dA - (0.50f - hipEnd) * dB - 0.40f * Smooth(crouch);
     const Mat4 pelvisF = gm::Translation(0, hipY, 0);
     B.Box(pelvisF, {0, 0.02f, 0}, {0.34f, 0.20f, 0.22f}, L.pants, kSegPelvis);
     B.Box(pelvisF, {0, 0.10f, 0}, {0.36f, 0.06f, 0.24f}, {0.15f, 0.11f, 0.08f}, kSegGear);  // belt
@@ -117,6 +118,8 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
             const float rest = side < 0 ? 0.72f : 0.48f;
             const Float3 endFoot{s * (side < 0 ? 0.17f : 0.24f), 0.07f, -dd * rest};
             foot = Lerp({s * 0.105f, 0.0f, 0.0f}, endFoot, dB);
+            foot.z += in.writhe * 0.12f * std::sin(in.writhePhase * 1.6f + s * 1.7f);
+            foot.y += in.writhe * 0.06f * std::fabs(std::sin(in.writhePhase * 1.1f + s));
         }
         Float3 ankle = Add(foot, {0, 0.085f, -0.01f});
         const Float3 pole = death > 0.0f ? Lerp({0, 0.25f, 1.0f}, {s * 0.5f, 1.0f, 0.0f}, dB) : Float3{0, 0.25f, 1.0f};
@@ -134,6 +137,10 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     // ---- torso ----
     float lean = 0.05f + 0.05f * sp + 0.07f * in.aim - 0.35f * in.flinch;
     if (death > 0.0f) lean = lean * (1.0f - dA) + dd * (0.30f * dA + 1.20f * dB);
+    if (death > 0.0f) lean += in.writhe * 0.07f * std::sin(in.writhePhase * 0.9f);
+    lean += 0.30f * Smooth(crouch);
+    if (in.grab == 4) lean += 0.40f * in.grabAmt;
+    if (in.grab == 1) lean += 0.18f * in.grabAmt;
     const Mat4 T = gm::Mul(gm::RotationX(lean), gm::Translation(0, hipY + 0.09f, 0));
     B.Box(T, {0, 0.24f, 0}, {0.40f, 0.48f, 0.24f}, L.shirt, kSegTorso);
     B.Box(T, {0, 0.26f, 0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);   // front plate
@@ -169,9 +176,9 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     const float yawG = -0.10f;
     Mat4 G = gm::Mul(gm::Mul(gm::RotationX(pitch), gm::RotationY(yawG)), gm::Mul(gm::Translation(gp.x, gp.y, gp.z), T));
     // limp arms: grip lets go, the rifle drops and the hands end up on the ground
-    const float wd = Smooth((death - 0.12f) / 0.55f);
+    const float wd = std::max(Smooth((death - 0.12f) / 0.55f), Smooth(in.grabAmt * 1.4f));
     Float3 limpR{0.34f, 0.06f, 0.0f}, limpL{-0.40f, 0.06f, 0.0f};
-    if (death > 0.0f) {
+    if (death > 0.0f || in.grabAmt > 0.0f) {
         const Float3 shR = gm::TransformPoint(T, {0.255f, 0.42f, 0});
         const Float3 shL = gm::TransformPoint(T, {-0.255f, 0.42f, 0});
         limpR = {shR.x + 0.30f, 0.06f, shR.z + dd * 0.30f};
@@ -194,8 +201,38 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     Float3 rHand = gm::TransformPoint(G, {0.0f, -0.02f, 0.0f});
     Float3 lHand = gm::TransformPoint(G, {-0.01f, -0.035f, 0.25f});
     if (death > 0.0f) {
+        const float w = in.writhe;
+        const float ph = in.writhePhase;
+        limpR.x += w * 0.18f * std::sin(ph * 1.7f);
+        limpR.z += w * 0.22f * std::sin(ph * 1.3f + 1.0f);
+        limpR.y += w * 0.12f * std::fabs(std::sin(ph * 1.5f));
+        limpL.x -= w * 0.18f * std::sin(ph * 1.4f + 2.0f);
+        limpL.z += w * 0.22f * std::sin(ph * 1.9f);
+        limpL.y += w * 0.12f * std::fabs(std::sin(ph * 1.1f + 1.0f));
         rHand = Lerp(rHand, limpR, wd);
         lHand = Lerp(lHand, limpL, wd);
+    }
+    if (in.grab != 0 && in.grabAmt > 0.0f) {  // hands go to the wound
+        const float ga = Smooth(in.grabAmt);
+        const float gs = static_cast<float>(in.grabSide);
+        Float3 tr = rHand, tl = lHand;
+        if (in.grab == 1) {  // neck: both hands clamp the throat
+            tr = gm::TransformPoint(T, {0.045f, 0.50f, 0.095f});
+            tl = gm::TransformPoint(T, {-0.045f, 0.52f, 0.095f});
+        } else if (in.grab == 2) {  // arm: the other hand squeezes the wounded upper arm, the hurt arm hangs
+            const Float3 wound = gm::TransformPoint(T, {gs * 0.30f, 0.26f, 0.02f});
+            const Float3 hang = gm::TransformPoint(T, {gs * 0.30f, -0.10f, 0.04f});
+            (gs > 0 ? tr : tl) = hang;
+            (gs > 0 ? tl : tr) = wound;
+        } else if (in.grab == 3) {  // leg: both hands on the thigh
+            tr = Add(Float3{gs * 0.13f, hipY - 0.16f, 0.12f}, {0.03f, 0, 0});
+            tl = Add(Float3{gs * 0.13f, hipY - 0.10f, 0.12f}, {-0.03f, 0, 0});
+        } else {  // belly
+            tr = gm::TransformPoint(T, {0.07f, 0.12f, 0.19f});
+            tl = gm::TransformPoint(T, {-0.07f, 0.10f, 0.19f});
+        }
+        rHand = Lerp(rHand, tr, ga);
+        lHand = Lerp(lHand, tl, ga);
     }
     for (int side = -1; side <= 1; side += 2) {
         const float s = static_cast<float>(side);

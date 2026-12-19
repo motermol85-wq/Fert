@@ -73,7 +73,20 @@ struct Bot {
     unsigned severed = 0;
     Float3 stump[5]{};
     float spurt = 0, spurtPulse = 0;  // arterial spray left, time to the next pulse
+    // behaviour
+    int state = 0;            // kBotNormal ... see below
+    float stateT = 0;         // time left in the current state
+    float brave = 0.5f;       // 0 coward .. 1 fights to the death
+    float crouchT = 0, crouchWant = 0;
+    bool crouchShooter = false;
+    int grab = 0, grabSide = 1;  // pain pose (see BotPoseIn)
+    float grabAmt = 0;
+    float neckT = 0;          // bleed-out time left after a throat shot
+    float writheT = 0, writhePhase = 0, moanT = 0;  // twitching on the ground
+    bool bled = false;        // died from a throat wound: gurgles instead of groaning
+    float fleeAng = 0, limp = 0;
 };
+enum BotState { kBotNormal = 0, kBotClutch, kBotFlee, kBotHide, kBotNeck };
 
 enum CutBit : unsigned { kCutHead = 1, kCutArmL = 2, kCutArmR = 4, kCutLegL = 8, kCutLegR = 16 };
 
@@ -315,6 +328,10 @@ private:
     void SelectOccluders(render::IRenderer& r);
     void DrawBots(render::IRenderer& r);
     void DrawBlood(render::IRenderer& r);
+    void StartClutch(Bot& b, int part, bool neck);
+    void FinishBleedOut(Bot& b);
+    float VoiceGain(const Bot& b) const;
+    bool BotStep(Bot& b, float ang, float dist);
     void DrawViewmodel(render::IRenderer& r);
 
     Settings cfg_;

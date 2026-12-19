@@ -49,6 +49,52 @@ std::vector<float> Click(float hz, float ms, float amp) {
     return o;
 }
 
+// Human-ish voice: a glottal sawtooth with vibrato run through two formant filters plus breath noise.
+std::vector<float> SynthVoice(float seconds, float f0a, float f0b, float vibHz, float vibDepth, float f1, float f2, float breath,
+                         float attack, float release, float rasp) {
+    const int n = static_cast<int>(seconds * Mixer::kRate);
+    std::vector<float> o(static_cast<size_t>(n));
+    Rng rng;
+    float ph = 0.0f;
+    float lp1 = 0, bp1 = 0, lp2 = 0, bp2 = 0;
+    const float k1 = 2.0f * std::sin(kPi * f1 / Mixer::kRate), k2 = 2.0f * std::sin(kPi * f2 / Mixer::kRate);
+    for (int i = 0; i < n; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(n);
+        const float t = u * seconds;
+        const float f0 = (f0a + (f0b - f0a) * u) * (1.0f + vibDepth * std::sin(2.0f * kPi * vibHz * t));
+        ph += f0 / Mixer::kRate;
+        ph -= std::floor(ph);
+        float src = (2.0f * ph - 1.0f) * (1.0f - 0.35f * ph);  // sawtooth
+        src += rasp * rng.Next() * (0.5f + 0.5f * std::sin(2.0f * kPi * 31.0f * t));
+        src += breath * rng.Next();
+        // state-variable band-pass filters (two formants)
+        lp1 += k1 * bp1; const float hp1 = src - lp1 - 0.25f * bp1; bp1 += k1 * hp1;
+        lp2 += k2 * bp2; const float hp2 = src - lp2 - 0.25f * bp2; bp2 += k2 * hp2;
+        float env = std::min(1.0f, t / attack) * std::min(1.0f, (seconds - t) / release);
+        env *= env;
+        o[static_cast<size_t>(i)] = (bp1 * 1.0f + bp2 * 0.6f) * env;
+    }
+    return o;
+}
+
+std::vector<float> Boom(float seconds) {
+    const int n = static_cast<int>(seconds * Mixer::kRate);
+    std::vector<float> o(static_cast<size_t>(n));
+    Rng rng;
+    float f = 0, f2 = 0;
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / Mixer::kRate;
+        const float lp = 0.03f + 0.25f * std::exp(-t / 0.15f);
+        f += (rng.Next() - f) * lp;
+        f2 += (f - f2) * lp;
+        const float blast = f2 * 2.6f * std::exp(-t / 0.55f);
+        const float sub = std::sin(2.0f * kPi * (38.0f + 70.0f * std::exp(-t / 0.12f)) * t) * std::exp(-t / 0.5f) * 1.2f;
+        const float crack = rng.Next() * std::exp(-t / 0.012f) * 1.2f;
+        o[static_cast<size_t>(i)] = blast + sub + crack;
+    }
+    return o;
+}
+
 void Append(std::vector<float>& dst, const std::vector<float>& src, float delaySec) {
     const size_t off = static_cast<size_t>(delaySec * Mixer::kRate);
     if (dst.size() < off + src.size()) dst.resize(off + src.size(), 0.0f);
@@ -135,6 +181,31 @@ Mixer::Mixer() {
         Append(v, Click(900.0f, 30.0f, 1.0f), 0.0f);
         Append(v, Click(1600.0f, 20.0f, 1.0f), 0.09f);
         set(Snd::Draw, v, 0.4f);
+    }
+    set(Snd::Scream, SynthVoice(1.15f, 430.0f, 620.0f, 6.5f, 0.045f, 850.0f, 1500.0f, 0.10f, 0.04f, 0.45f, 0.35f), 0.75f);
+    set(Snd::Groan, SynthVoice(1.0f, 150.0f, 105.0f, 4.0f, 0.03f, 520.0f, 1000.0f, 0.12f, 0.15f, 0.5f, 0.25f), 0.6f);
+    set(Snd::Yelp, SynthVoice(0.32f, 520.0f, 400.0f, 9.0f, 0.03f, 900.0f, 1700.0f, 0.06f, 0.015f, 0.12f, 0.2f), 0.7f);
+    {  // gurgle: voiced rattle chopped by a wet low-frequency flutter
+        std::vector<float> v = SynthVoice(1.4f, 120.0f, 95.0f, 3.0f, 0.04f, 420.0f, 900.0f, 0.30f, 0.1f, 0.5f, 0.6f);
+        for (size_t i = 0; i < v.size(); ++i) {
+            const float t = static_cast<float>(i) / kRate;
+            v[i] *= 0.55f + 0.45f * std::sin(2.0f * kPi * 13.0f * t + 2.0f * std::sin(2.0f * kPi * 2.1f * t));
+        }
+        set(Snd::Gurgle, v, 0.55f);
+    }
+    set(Snd::Boom, Boom(2.6f), 1.0f);
+    {
+        std::vector<float> v;
+        Append(v, Click(5200.0f, 14.0f, 1.0f), 0.0f);
+        Append(v, Click(3900.0f, 10.0f, 0.55f), 0.07f);
+        Append(v, Click(4600.0f, 8.0f, 0.3f), 0.13f);
+        set(Snd::Casing, v, 0.30f);
+    }
+    {
+        std::vector<float> v;
+        Append(v, Click(2600.0f, 12.0f, 1.0f), 0.0f);
+        Append(v, Click(1300.0f, 60.0f, 0.6f), 0.05f);
+        set(Snd::Pin, v, 0.5f);
     }
 }
 

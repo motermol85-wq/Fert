@@ -21,6 +21,12 @@ struct BotPoseIn {
     bool lod = false;  // far away: fewer boxes
     float death = 0;     // 0 alive .. 1 lying on the ground: knees buckle, the body goes limp and drops
     float deathDir = 1;  // +1 falls forward onto the chest, -1 onto the back
+    float crouch = 0;    // 0 standing .. 1 low crouch
+    int grab = 0;        // 0 none, 1 neck (both hands), 2 wounded arm, 3 wounded leg, 4 belly
+    int grabSide = 1;    // which side the wounded arm / leg is on (-1 left, +1 right)
+    float grabAmt = 0;   // 0..1 how far the hands have moved to the wound
+    float writhe = 0;    // 0..1 amplitude of twitching limbs while lying down
+    float writhePhase = 0;
 };
 
 struct BotBox {

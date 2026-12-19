@@ -25,11 +25,13 @@ struct Part {
 const Part kParts[] = {
     {{-0.20f, 0.00f, -0.12f, -0.02f, 0.88f, 0.14f}, 0.75f},  // left leg
     {{0.02f, 0.00f, -0.12f, 0.20f, 0.88f, 0.14f}, 0.75f},    // right leg
-    {{-0.24f, 0.88f, -0.15f, 0.24f, 1.50f, 0.15f}, 1.00f},   // torso
-    {{-0.13f, 1.52f, -0.13f, 0.13f, 1.78f, 0.13f}, 4.00f},   // head
+    {{-0.24f, 0.88f, -0.15f, 0.24f, 1.44f, 0.15f}, 1.00f},   // torso
+    {{-0.13f, 1.56f, -0.13f, 0.13f, 1.78f, 0.13f}, 4.00f},   // head
     {{-0.36f, 0.92f, -0.10f, -0.24f, 1.45f, 0.10f}, 0.75f},  // left arm
     {{0.24f, 0.92f, -0.10f, 0.36f, 1.45f, 0.10f}, 0.75f},    // right arm
+    {{-0.085f, 1.44f, -0.085f, 0.085f, 1.56f, 0.10f}, 1.60f},  // neck
 };
+constexpr int kNeckPart = 6;
 
 float SmoothStep(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
@@ -711,6 +713,12 @@ BotPoseIn Game::PoseOf(const Bot& b, bool lod) const {
     p.flinch = b.flinch;
     p.team = b.team;
     p.lod = lod;
+    p.crouch = b.crouchT;
+    p.grab = b.grab;
+    p.grabSide = b.grabSide;
+    p.grabAmt = b.grabAmt;
+    p.writhe = (!b.alive && b.writheT > 0.0f) ? std::min(1.0f, b.writheT) : 0.0f;
+    p.writhePhase = b.writhePhase;
     p.death = b.alive ? 0.0f : b.fall;
     p.deathDir = b.fallDir;
     return p;
@@ -783,8 +791,9 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         if (!b.alive && !(b.deadT < 0.05f && b.fall < 0.01f)) continue;
         const float c = std::cos(b.yaw), s = std::sin(b.yaw);
         const float ox = o.x - b.x, oz = o.z - b.z;
-        const Float3 lo{ox * c - oz * s, o.y, ox * s + oz * c};      // world -> bot local (inverse of RotationY)
-        const Float3 ld{d.x * c - d.z * s, d.y, d.x * s + d.z * c};
+        const float ysc = 1.0f - 0.27f * SmoothStep(b.crouchT);  // crouching bots are shorter
+        const Float3 lo{ox * c - oz * s, o.y / ysc, ox * s + oz * c};      // world -> bot local (inverse of RotationY)
+        const Float3 ld{d.x * c - d.z * s, d.y / ysc, d.x * s + d.z * c};
         for (size_t pi = 0; pi < sizeof(kParts) / sizeof(kParts[0]); ++pi)
             if (RayAabb(lo, ld, kParts[pi].a, bestT, h) && h.t < bestT) {
                 bestT = h.t;
@@ -807,7 +816,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             Emit(Snd::Splat, 0.5f);
             AddWound(b, hitP);
             if (damage >= 6 && Rand() < 0.5f) {
-                static const unsigned kBitOfPart[6] = {kCutLegL, kCutLegR, 0u, kCutHead, kCutArmL, kCutArmR};
+                static const unsigned kBitOfPart[7] = {kCutLegL, kCutLegR, 0u, kCutHead, kCutArmL, kCutArmR, kCutHead};
                 const unsigned bit = kBitOfPart[partIdx];
                 if (bit) Sever(b, bit, d, 4.0f);
             }
@@ -837,6 +846,14 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             b.speed = 0;
             const float fx = std::sin(b.yaw), fz = std::cos(b.yaw);
             b.fallDir = (d.x * fx + d.z * fz) > 0.0f ? 1.0f : -1.0f;  // shot from behind: falls forward
+            b.state = kBotNormal;
+            b.grab = 0;
+            b.grabAmt = 0;
+            b.writheT = head ? 0.0f : 2.5f + Rand() * 3.5f;  // a body hit often keeps twitching and moaning on the ground
+            b.writhePhase = Rand() * 6.0f;
+            b.moanT = 0.25f;
+            b.bled = false;
+            if (!head && Rand() < 0.7f) Emit(Snd::Scream, VoiceGain(b));
             b.x += d.x * 0.12f;
             b.z += d.z * 0.12f;
             ++kills_;
@@ -852,6 +869,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             const float heavy = damage >= 70 ? 0.35f : 0.0f;
             switch (partIdx) {
                 case 3:
+                case kNeckPart:
                     if (Rand() < std::min(0.95f, 0.35f + 0.5f * std::min(over / 60.0f, 1.0f) + heavy)) cut = kCutHead;
                     break;
                 case 4:
@@ -871,6 +889,11 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             char buf[48];
             std::snprintf(buf, sizeof(buf), head ? "HEADSHOT! BOT %d +$300" : "BOT %d ELIMINATED +$300", b.id);
             PushFeed(buf);
+        } else if (b.state != kBotNeck) {
+            // not dead: the wound hurts. Throat shots bleed out, limbs and body make the bot clutch the spot.
+            if (partIdx == kNeckPart) StartClutch(b, partIdx, true);
+            else if (partIdx != 3 && Rand() < 0.8f) StartClutch(b, partIdx, false);
+            else Emit(Snd::Yelp, VoiceGain(b) * 0.8f);
         }
     }
 }
@@ -941,6 +964,65 @@ void Game::DamagePlayer(int amount, float sourceAngle) {
     }
 }
 
+float Game::VoiceGain(const Bot& b) const {
+    const float dx = b.x - body_.x, dz = b.z - body_.z;
+    return std::clamp(1.15f - std::sqrt(dx * dx + dz * dz) / 32.0f, 0.12f, 1.0f);
+}
+
+// Tries a step in world direction `ang`; false if a wall is in the way.
+bool Game::BotStep(Bot& b, float ang, float dist) {
+    const float nx = b.x + std::sin(ang) * dist, nz = b.z + std::cos(ang) * dist;
+    if (Blocked(map_.solids, nx, 0.0f, nz)) return false;
+    if (nx < map_.minX + 0.6f || nx > map_.maxX - 0.6f || nz < map_.minZ + 0.6f || nz > map_.maxZ - 0.6f) return false;
+    b.x = nx;
+    b.z = nz;
+    return true;
+}
+
+void Game::StartClutch(Bot& b, int part, bool neck) {
+    b.grabSide = (part == 0 || part == 4) ? -1 : 1;
+    if (neck) {
+        b.state = kBotNeck;
+        b.neckT = 3.0f + Rand() * 1.4f;
+        b.grab = 1;
+        b.spurt = b.neckT;
+        b.spurtPulse = 0.0f;
+        b.moanT = 0.0f;
+        b.crouchWant = 0.0f;
+        Emit(Snd::Scream, VoiceGain(b) * 0.7f);
+        return;
+    }
+    b.state = kBotClutch;
+    b.stateT = 0.9f + Rand() * 1.0f;
+    b.grab = (part == 4 || part == 5) ? 2 : (part == 0 || part == 1) ? 3 : 4;
+    b.crouchWant = (b.grab == 3) ? 0.7f : 0.0f;
+    b.limp = b.grab == 3 ? 6.0f : 0.0f;
+    Emit(Rand() < 0.6f ? Snd::Scream : Snd::Yelp, VoiceGain(b));
+}
+
+// A bot that was shot through the throat finally collapses.
+void Game::FinishBleedOut(Bot& b) {
+    b.alive = false;
+    b.hp = 0;
+    b.deadT = 0;
+    b.fall = 0;
+    b.speed = 0;
+    b.fallDir = Rand() < 0.5f ? 1.0f : -1.0f;
+    b.state = kBotNormal;
+    b.bled = true;
+    b.writheT = 4.5f + Rand() * 2.0f;
+    b.writhePhase = Rand() * 6.0f;
+    b.moanT = 0.2f;
+    ++kills_;
+    money_ += 300;
+    lastKill_ = true;
+    hitMarker_ = 0.35f;
+    AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.5f, true);
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "BOT %d BLED OUT +$300", b.id);
+    PushFeed(buf);
+}
+
 void Game::BotShoot(Bot& b, float dist) {
     Emit(Snd::BotShot, std::clamp(1.1f - dist / 38.0f, 0.15f, 1.0f));
     const float chance = std::clamp(0.75f - dist * 0.022f, 0.12f, 0.65f) * (1.0f - 0.18f * SmoothStep(crouchT_));
@@ -962,6 +1044,25 @@ void Game::UpdateBots(float dt) {
         if (!b.alive) {
             b.deadT += dt;
             b.fall = std::min(1.0f, b.fall + dt / 0.85f);
+            b.crouchT = 0.0f;
+            if (b.writheT > 0.0f && b.fall > 0.5f) {  // twitching, moaning on the ground
+                b.writheT -= dt;
+                b.writhePhase += dt * (6.0f + 4.0f * std::min(1.0f, b.writheT));
+                b.moanT -= dt;
+                if (b.moanT <= 0.0f) {
+                    b.moanT = (b.bled ? 1.5f : 1.7f) + Rand() * 0.8f;
+                    Emit(b.bled ? Snd::Gurgle : (Rand() < 0.3f ? Snd::Scream : Snd::Groan), VoiceGain(b) * 0.85f);
+                }
+                if (b.bled) {
+                    b.bleedT -= dt;
+                    if (b.bleedT <= 0.0f) {
+                        b.bleedT = 0.28f;
+                        const float hx = b.x + std::sin(b.yaw) * 0.55f * b.fallDir, hz = b.z + std::cos(b.yaw) * 0.55f * b.fallDir;
+                        SpawnBlood({hx, 0.2f, hz}, {0, 1, 0}, 5, 1.6f, 0.5f);
+                        if (Rand() < 0.4f) AddBloodDecal({hx, 0.0f, hz}, 1, 1.0f, 0.18f, true);
+                    }
+                }
+            }
             if (b.spurt > 0.0f && b.severed) {  // arterial spray from the stumps, in pulses like a heartbeat
                 b.spurt -= dt;
                 b.spurtPulse -= dt;
@@ -991,6 +1092,14 @@ void Game::UpdateBots(float dt) {
                 b.wounds.clear();
                 b.severed = 0;
                 b.spurt = 0;
+                b.state = kBotNormal;
+                b.grab = 0;
+                b.grabAmt = 0;
+                b.crouchT = b.crouchWant = 0;
+                b.writheT = 0;
+                b.bled = false;
+                b.limp = 0;
+                b.brave = Rand();
             }
             continue;
         }
@@ -998,6 +1107,10 @@ void Game::UpdateBots(float dt) {
         b.hitFlash -= dt;
         b.shootCd -= dt;
         b.alert -= dt;
+        b.limp = std::max(0.0f, b.limp - dt);
+        b.crouchT = Approach(b.crouchT, b.crouchWant, dt * 4.0f);
+        b.grabAmt = Approach(b.grabAmt, b.grab ? 1.0f : 0.0f, dt * 6.0f);
+        if (!b.grab && b.grabAmt <= 0.0f) b.grabSide = 1;
 
         const float px = b.x, pz = b.z;
         const float dx = pe.x - b.x, dz = pe.z - b.z;
@@ -1006,46 +1119,152 @@ void Game::UpdateBots(float dt) {
         float diff = toPlayer - b.yaw;
         while (diff > gm::kPi) diff -= 2.0f * gm::kPi;
         while (diff < -gm::kPi) diff += 2.0f * gm::kPi;
+        auto turnTo = [&](float target, float rate) {
+            float w = target - b.yaw;
+            while (w > gm::kPi) w -= 2.0f * gm::kPi;
+            while (w < -gm::kPi) w += 2.0f * gm::kPi;
+            b.yaw += std::clamp(w, -rate * dt, rate * dt);
+        };
 
         bool sees = false;
         if (alive_ && dist < 35.0f && (b.alert > 0.0f || std::fabs(diff) < 1.4f))
             sees = LineOfSight(map_.solids, {b.x, 1.55f, b.z}, {pe.x, pe.y - 0.1f, pe.z});
 
-        if (sees) {
-            b.alert = 3.0f;
-            const float step = 5.0f * dt;
-            b.yaw += std::clamp(diff, -step, step);
-            b.aim += dt;
-            b.aimT = Approach(b.aimT, 1.0f, dt * 5.0f);
-            if (b.aim > 0.45f && b.shootCd <= 0.0f) {
-                b.shootCd = 0.5f;
-                b.flash = 0.06f;
-                BotShoot(b, dist);
+        bool busy = false;
+        if (b.state == kBotNeck) {  // shot through the throat: both hands clamp it, blood pumps out, then the legs give way
+            busy = true;
+            b.neckT -= dt;
+            b.aimT = Approach(b.aimT, 0.0f, dt * 4.0f);
+            b.spurtPulse -= dt;
+            if (b.spurtPulse <= 0.0f) {
+                b.spurtPulse = 0.16f;
+                const Mat4 place = BotPlace(b);
+                const Float3 np = gm::TransformPoint(place, {0.0f, 1.42f - 0.4f * b.crouchT, 0.10f});
+                const float fade = std::clamp(b.neckT / 3.0f, 0.25f, 1.0f);
+                SpawnBlood(np, {std::sin(b.yaw) * 0.6f, 0.5f, std::cos(b.yaw) * 0.6f}, 7, 2.0f + 3.0f * fade, 0.7f);
+                SpawnMist(np, {std::sin(b.yaw), 0.3f, std::cos(b.yaw)}, 4);
+                if (Rand() < 0.5f) AddBloodDecal({b.x + (Rand() - 0.5f) * 0.6f, 0.0f, b.z + (Rand() - 0.5f) * 0.6f}, 1, 1.0f, 0.12f + 0.12f * Rand(), true);
             }
-        } else {
-            b.aim = 0.0f;
-            b.aimT = Approach(b.aimT, b.alert > 0.0f ? 0.6f : 0.0f, dt * 2.0f);
-            if (b.path >= 0 && b.path < static_cast<int>(map_.patrols.size())) {
-                const auto& pts = map_.patrols[static_cast<size_t>(b.path)].points;
-                const Float3& t = pts[static_cast<size_t>(b.wp)];
-                const float tx = t.x - b.x, tz = t.z - b.z;
-                const float td = std::sqrt(tx * tx + tz * tz);
-                if (td < 0.3f) {
-                    int next = b.wp + b.dir;
-                    if (next < 0 || next >= static_cast<int>(pts.size())) {
-                        b.dir = -b.dir;
-                        next = b.wp + b.dir;
-                    }
-                    b.wp = std::clamp(next, 0, static_cast<int>(pts.size()) - 1);
+            b.moanT -= dt;
+            if (b.moanT <= 0.0f) {
+                b.moanT = 1.2f + Rand() * 0.4f;
+                Emit(Snd::Gurgle, VoiceGain(b));
+            }
+            // staggers about blindly, then drops to the knees
+            b.fleeAng += (Rand() - 0.5f) * 6.0f * dt;
+            b.yaw += std::sin(b.neckT * 3.0f) * 1.4f * dt;
+            if (b.neckT > 1.2f) BotStep(b, b.yaw + b.fleeAng * 0.2f, 0.9f * dt);
+            b.crouchWant = b.neckT < 1.5f ? 0.8f : 0.0f;
+            if (b.neckT <= 0.0f) FinishBleedOut(b);
+        } else if (b.state == kBotClutch) {
+            busy = true;
+            b.stateT -= dt;
+            b.aimT = Approach(b.aimT, 0.0f, dt * 4.0f);
+            turnTo(toPlayer, 1.5f);
+            b.moanT -= dt;
+            if (b.moanT <= 0.0f) {
+                b.moanT = 0.7f + Rand() * 0.4f;
+                if (Rand() < 0.6f) Emit(Snd::Groan, VoiceGain(b) * 0.8f);
+            }
+            if (b.grab == 3) BotStep(b, toPlayer + 3.14f, 0.35f * dt);  // limps away from the pain
+            if (b.stateT <= 0.0f) {
+                b.grab = 0;
+                b.crouchWant = 0.0f;
+                if (b.hp < 45 && b.brave < 0.7f) {
+                    b.state = kBotFlee;
+                    b.stateT = 3.0f + Rand() * 2.5f;
+                    b.fleeAng = toPlayer + 3.14159f;
+                } else if (b.hp < 80 && Rand() < 0.4f) {
+                    b.state = kBotHide;
+                    b.stateT = 2.5f + Rand() * 2.5f;
+                    b.crouchWant = 1.0f;
                 } else {
-                    float want = std::atan2(tx, tz) - b.yaw;
-                    while (want > gm::kPi) want -= 2.0f * gm::kPi;
-                    while (want < -gm::kPi) want += 2.0f * gm::kPi;
-                    const float step = 4.0f * dt;
-                    b.yaw += std::clamp(want, -step, step);
-                    if (std::fabs(want) < 0.6f) {
-                        b.x += std::sin(b.yaw) * 2.2f * dt;
-                        b.z += std::cos(b.yaw) * 2.2f * dt;
+                    b.state = kBotNormal;
+                    b.alert = 5.0f;
+                }
+            }
+        } else if (b.state == kBotFlee) {  // runs away, then ducks into cover
+            busy = true;
+            b.stateT -= dt;
+            b.aimT = Approach(b.aimT, 0.0f, dt * 4.0f);
+            b.crouchWant = 0.0f;
+            const float away = toPlayer + 3.14159f;
+            bool moved = false;
+            for (int k = 0; k < 7 && !moved; ++k) {
+                const float off = ((k + 1) / 2) * 0.55f * ((k & 1) ? 1.0f : -1.0f);
+                const float ang = away + off;
+                if (BotStep(b, ang, 5.0f * dt)) {
+                    turnTo(ang, 9.0f);
+                    moved = true;
+                }
+            }
+            if (!moved) b.stateT = 0.0f;
+            if (Rand() < dt * 0.5f) Emit(Snd::Yelp, VoiceGain(b) * 0.7f);
+            if (b.stateT <= 0.0f || dist > 28.0f) {
+                b.state = kBotHide;
+                b.stateT = 3.0f + Rand() * 3.0f;
+                b.crouchWant = 1.0f;
+            }
+        } else if (b.state == kBotHide) {
+            busy = true;
+            b.stateT -= dt;
+            b.aimT = Approach(b.aimT, 0.3f, dt * 3.0f);
+            b.crouchWant = 1.0f;
+            if (sees) turnTo(toPlayer, 2.0f);
+            if (b.stateT <= 0.0f) {  // peeks back out
+                b.state = kBotNormal;
+                b.crouchWant = 0.0f;
+                b.alert = 5.0f;
+            }
+        }
+
+        if (!busy) {
+            // a cowardly bot that has watched the player win decides it is outgunned
+            if (sees && b.brave < 0.4f && kills_ >= 2 && Rand() < dt * 0.25f) {
+                b.state = kBotFlee;
+                b.stateT = 3.0f + Rand() * 2.0f;
+                continue;
+            }
+            if (sees) {
+                if (b.alert <= 0.0f) b.crouchShooter = Rand() < 0.15f;  // some fire from a crouch
+                b.alert = 3.0f;
+                b.crouchWant = b.crouchShooter ? 1.0f : 0.0f;
+                const float step = 5.0f * dt;
+                b.yaw += std::clamp(diff, -step, step);
+                b.aim += dt;
+                b.aimT = Approach(b.aimT, 1.0f, dt * 5.0f);
+                if (b.aim > 0.45f && b.shootCd <= 0.0f) {
+                    b.shootCd = 0.5f;
+                    b.flash = 0.06f;
+                    BotShoot(b, dist);
+                }
+            } else {
+                b.aim = 0.0f;
+                b.crouchWant = 0.0f;
+                b.aimT = Approach(b.aimT, b.alert > 0.0f ? 0.6f : 0.0f, dt * 2.0f);
+                if (b.path >= 0 && b.path < static_cast<int>(map_.patrols.size())) {
+                    const auto& pts = map_.patrols[static_cast<size_t>(b.path)].points;
+                    const Float3& t = pts[static_cast<size_t>(b.wp)];
+                    const float tx = t.x - b.x, tz = t.z - b.z;
+                    const float td = std::sqrt(tx * tx + tz * tz);
+                    if (td < 0.3f) {
+                        int next = b.wp + b.dir;
+                        if (next < 0 || next >= static_cast<int>(pts.size())) {
+                            b.dir = -b.dir;
+                            next = b.wp + b.dir;
+                        }
+                        b.wp = std::clamp(next, 0, static_cast<int>(pts.size()) - 1);
+                    } else {
+                        float want = std::atan2(tx, tz) - b.yaw;
+                        while (want > gm::kPi) want -= 2.0f * gm::kPi;
+                        while (want < -gm::kPi) want += 2.0f * gm::kPi;
+                        const float step = 4.0f * dt;
+                        b.yaw += std::clamp(want, -step, step);
+                        if (std::fabs(want) < 0.6f) {
+                            const float sp = b.limp > 0.0f ? 1.0f : 2.2f;
+                            b.x += std::sin(b.yaw) * sp * dt;
+                            b.z += std::cos(b.yaw) * sp * dt;
+                        }
                     }
                 }
             }
