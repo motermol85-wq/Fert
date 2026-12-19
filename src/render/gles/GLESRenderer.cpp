@@ -108,7 +108,6 @@ void main() {
             rtShadow = min(rtShadow, 1.0 - 0.92 * cover);
         }
         sunMask *= rtShadow;
-        ao *= 1.0;
     }
 
     vec3 skyC = vec3(0.22, 0.28, 0.38);

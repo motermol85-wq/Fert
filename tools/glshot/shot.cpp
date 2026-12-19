@@ -41,8 +41,10 @@ int main(int argc, char** argv) {
     {   // gore scenes: a bot shot dead with limbs torn off, then a few ticks of physics
         auto& bots = g.TestBots();
         for (size_t i = 1; i < bots.size(); ++i) { bots[i].x = 200; bots[i].z = 200; bots[i].path = -1; }
-        struct Gore { const char* name; unsigned mask; float t; };
-        const Gore gore[] = {{"gore0", 1u, 0.25f}, {"gore1", 1u | 4u, 0.9f}, {"gore2", 1u | 2u | 16u, 2.5f}};
+        struct Gore { const char* name; unsigned mask; float t; float kill; };
+        const Gore gore[] = {{"gore0", 1u, 0.25f, 0}, {"gore1", 1u | 4u, 0.9f, 0}, {"gore2", 1u | 2u | 16u, 2.5f, 0},
+                             {"die0", 0, 0.15f, 1}, {"die1", 0, 0.35f, 1}, {"die2", 0, 0.60f, 1}, {"die3", 0, 1.3f, 1},
+                             {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -58,7 +60,8 @@ int main(int argc, char** argv) {
             game::Body& body = gg.TestBody();
             body.x = 0.5f; body.y = 0; body.z = -22.3f;
             gg.TestSetView(-0.10f, -0.50f);
-            gg.TestSever(0, gr.mask);
+            if (gr.kill != 0) gg.TestKill(0, gr.kill);
+            if (gr.mask) gg.TestSever(0, gr.mask);
             for (int i = 0; i < static_cast<int>(gr.t * 64); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
             gg.TestSnapEye();
             gg.Render(r, static_cast<float>(W), static_cast<float>(H));

@@ -92,13 +92,18 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     rig.boxes.clear();
     Builder B{rig};
     const Look& L = kLooks[in.team & 1];
-    const float sp = std::clamp(in.speed / 2.4f, 0.0f, 1.2f);  // 0 standing .. 1 patrol pace
+    const float death = std::clamp(in.death, 0.0f, 1.0f);
+    const float dd = in.deathDir >= 0.0f ? 1.0f : -1.0f;
+    const float dA = Smooth(death / 0.40f);               // knees give way
+    const float dB = Smooth((death - 0.25f) / 0.75f);     // the body topples and goes slack
+    const float sp = death > 0.0f ? 0.0f : std::clamp(in.speed / 2.4f, 0.0f, 1.2f);  // 0 standing .. 1 patrol pace
     const float amp = sp * 0.30f;
     const float lift = 0.05f + 0.07f * sp;
 
     // ---- pelvis and legs ----
     const float bob = sp * 0.035f * std::fabs(std::sin(in.phase));
-    const float hipY = 0.965f - bob;
+    const float hipEnd = dd > 0.0f ? 0.135f : 0.245f;
+    const float hipY = 0.965f - bob - 0.465f * dA - (0.50f - hipEnd) * dB;
     const Mat4 pelvisF = gm::Translation(0, hipY, 0);
     B.Box(pelvisF, {0, 0.02f, 0}, {0.34f, 0.20f, 0.22f}, L.pants, kSegPelvis);
     B.Box(pelvisF, {0, 0.10f, 0}, {0.36f, 0.06f, 0.24f}, {0.15f, 0.11f, 0.08f}, kSegGear);  // belt
@@ -108,8 +113,14 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
         const Float3 hip{s * 0.10f, hipY - 0.04f, 0};
         const float ph = in.phase + (side < 0 ? 0.0f : gm::kPi);
         Float3 foot = FootPos(ph, s, amp, lift);
+        if (death > 0.0f) {  // feet stay planted while the knees buckle, then slide out and splay as the body drops
+            const float rest = side < 0 ? 0.72f : 0.48f;
+            const Float3 endFoot{s * (side < 0 ? 0.17f : 0.24f), 0.07f, -dd * rest};
+            foot = Lerp({s * 0.105f, 0.0f, 0.0f}, endFoot, dB);
+        }
         Float3 ankle = Add(foot, {0, 0.085f, -0.01f});
-        const Float3 knee = Ik2(hip, ankle, 0.43f, 0.43f, {0, 0.25f, 1.0f});
+        const Float3 pole = death > 0.0f ? Lerp({0, 0.25f, 1.0f}, {s * 0.5f, 1.0f, 0.0f}, dB) : Float3{0, 0.25f, 1.0f};
+        const Float3 knee = Ik2(hip, ankle, 0.43f, 0.43f, pole);
         B.Limb(hip, knee, 0.155f, 0.165f, {1, 0, 0}, L.pants, thigh);
         B.Limb(knee, ankle, 0.125f, 0.130f, {1, 0, 0}, L.pants, shin);
         if (!in.lod) {
@@ -121,7 +132,8 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     }
 
     // ---- torso ----
-    const float lean = 0.05f + 0.05f * sp + 0.07f * in.aim - 0.35f * in.flinch;
+    float lean = 0.05f + 0.05f * sp + 0.07f * in.aim - 0.35f * in.flinch;
+    if (death > 0.0f) lean = lean * (1.0f - dA) + dd * (0.30f * dA + 1.20f * dB);
     const Mat4 T = gm::Mul(gm::RotationX(lean), gm::Translation(0, hipY + 0.09f, 0));
     B.Box(T, {0, 0.24f, 0}, {0.40f, 0.48f, 0.24f}, L.shirt, kSegTorso);
     B.Box(T, {0, 0.26f, 0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);   // front plate
@@ -134,7 +146,7 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     }
 
     // ---- head ----
-    const Mat4 H = gm::Mul(gm::Translation(0, 0.60f, 0.015f), T);
+    const Mat4 H = gm::Mul(gm::Mul(gm::RotationX(dd * 0.35f * dB), gm::Mul(gm::RotationZ(0.35f * dB * dd), gm::Translation(0, 0.60f, 0.015f))), T);
     B.Box(T, {0, 0.505f, 0.0f}, {0.10f, 0.08f, 0.10f}, L.skin, kSegHead);  // neck
     if (L.helmet) {
         B.Box(H, {0, 0, 0}, {0.19f, 0.23f, 0.21f}, L.skin, kSegHead);
@@ -155,11 +167,36 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     const Float3 gp = Lerp(gunLow, gunHigh, a);
     const float pitch = 0.95f * (1.0f - a);
     const float yawG = -0.10f;
-    const Mat4 G = gm::Mul(gm::Mul(gm::RotationX(pitch), gm::RotationY(yawG)), gm::Mul(gm::Translation(gp.x, gp.y, gp.z), T));
+    Mat4 G = gm::Mul(gm::Mul(gm::RotationX(pitch), gm::RotationY(yawG)), gm::Mul(gm::Translation(gp.x, gp.y, gp.z), T));
+    // limp arms: grip lets go, the rifle drops and the hands end up on the ground
+    const float wd = Smooth((death - 0.12f) / 0.55f);
+    Float3 limpR{0.34f, 0.06f, 0.0f}, limpL{-0.40f, 0.06f, 0.0f};
+    if (death > 0.0f) {
+        const Float3 shR = gm::TransformPoint(T, {0.255f, 0.42f, 0});
+        const Float3 shL = gm::TransformPoint(T, {-0.255f, 0.42f, 0});
+        limpR = {shR.x + 0.30f, 0.06f, shR.z + dd * 0.30f};
+        limpL = {shL.x - 0.34f, 0.06f, shL.z + dd * 0.12f - 0.10f};
+        const Mat4 Gd = gm::Mul(gm::RotationY(0.9f + (dd < 0.0f ? 2.2f : 0.0f)), gm::Translation(limpR.x + 0.05f, 0.05f, limpR.z));
+        Mat4 Gm = G;
+        for (int i = 0; i < 16; ++i) Gm.m[i] = G.m[i] + (Gd.m[i] - G.m[i]) * wd;
+        // renormalise the rotation part after the blend
+        Float3 ax = gm::Normalize({Gm.m[0], Gm.m[1], Gm.m[2]});
+        Float3 az = gm::Normalize({Gm.m[8], Gm.m[9], Gm.m[10]});
+        Float3 ay = gm::Normalize(gm::Cross(az, ax));
+        az = gm::Normalize(gm::Cross(ax, ay));
+        Gm.m[0] = ax.x; Gm.m[1] = ax.y; Gm.m[2] = ax.z;
+        Gm.m[4] = ay.x; Gm.m[5] = ay.y; Gm.m[6] = ay.z;
+        Gm.m[8] = az.x; Gm.m[9] = az.y; Gm.m[10] = az.z;
+        G = Gm;
+    }
     rig.gun = G;
 
-    const Float3 rHand = gm::TransformPoint(G, {0.0f, -0.02f, 0.0f});
-    const Float3 lHand = gm::TransformPoint(G, {-0.01f, -0.035f, 0.25f});
+    Float3 rHand = gm::TransformPoint(G, {0.0f, -0.02f, 0.0f});
+    Float3 lHand = gm::TransformPoint(G, {-0.01f, -0.035f, 0.25f});
+    if (death > 0.0f) {
+        rHand = Lerp(rHand, limpR, wd);
+        lHand = Lerp(lHand, limpL, wd);
+    }
     for (int side = -1; side <= 1; side += 2) {
         const float s = static_cast<float>(side);
         const Float3 shoulder = gm::TransformPoint(T, {s * 0.255f, 0.42f, 0});

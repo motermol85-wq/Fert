@@ -555,8 +555,7 @@ Float3 BoxEnd(const BotBox& b, bool top) {
 }  // namespace
 
 Mat4 Game::BotPlace(const Bot& b) const {
-    const float ang = b.alive ? 0.0f : 1.45f * b.fall * b.fall * b.fallDir;
-    return gm::Mul(gm::Mul(gm::RotationX(ang), gm::RotationY(b.yaw)), gm::Translation(b.x, -0.07f * b.fall, b.z));
+    return gm::Mul(gm::RotationY(b.yaw), gm::Translation(b.x, 0.0f, b.z));  // the fall itself is part of the pose
 }
 
 // Cuts the parts in `mask` off a bot (pose as it is right now) and throws them away as gibs.
@@ -712,6 +711,8 @@ BotPoseIn Game::PoseOf(const Bot& b, bool lod) const {
     p.flinch = b.flinch;
     p.team = b.team;
     p.lod = lod;
+    p.death = b.alive ? 0.0f : b.fall;
+    p.deathDir = b.fallDir;
     return p;
 }
 
@@ -960,7 +961,7 @@ void Game::UpdateBots(float dt) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
         if (!b.alive) {
             b.deadT += dt;
-            b.fall = std::min(1.0f, b.fall + dt / 0.55f);
+            b.fall = std::min(1.0f, b.fall + dt / 0.85f);
             if (b.spurt > 0.0f && b.severed) {  // arterial spray from the stumps, in pulses like a heartbeat
                 b.spurt -= dt;
                 b.spurtPulse -= dt;

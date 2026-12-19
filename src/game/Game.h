@@ -229,6 +229,10 @@ public:
     void TestMoney(int m) { money_ = m; }
     void TestBuy(int statsIndex) { Buy(statsIndex); }
     size_t TestBloodDrops() const { return drops_.size(); }
+    void TestKill(size_t bot, float dir) {
+        Bot& b = bots_[bot];
+        b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = dir;
+    }
     size_t TestGibs() const { return gibs_.size(); }
     void TestSever(size_t bot, unsigned mask) {
         if (bot < bots_.size()) {

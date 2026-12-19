@@ -19,6 +19,8 @@ struct BotPoseIn {
     float flinch = 0;  // 0..1 right after being hit
     int team = 0;      // 0 terrorist look, 1 special forces look
     bool lod = false;  // far away: fewer boxes
+    float death = 0;     // 0 alive .. 1 lying on the ground: knees buckle, the body goes limp and drops
+    float deathDir = 1;  // +1 falls forward onto the chest, -1 onto the back
 };
 
 struct BotBox {
