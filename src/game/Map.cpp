@@ -458,6 +458,75 @@ Map BuildHarborYard() {
     paint(-12.2f, 15.2f, -12.0f, 21.0f, safety);
     paint(12.0f, 15.2f, 12.2f, 21.0f, safety);
 
+    // ================= v4 additions: overhead catwalk, fuel depot, crate yard, light poles, far skyline
+    m.v4Start = m.boxes.size();
+    {
+        // catwalk bridge over the middle lane: overhead cover, walk underneath
+        box(-9.4f, 3.0f, -8.8f, 3.6f, 2.9f, steel);
+        box(8.8f, 3.0f, 9.4f, 3.6f, 2.9f, steel);
+        box(-9.4f, 3.0f, 9.4f, 4.4f, 2.95f, steel, 2.70f);
+        deco(-9.4f, 2.95f, 3.0f, 9.4f, 3.05f, 3.06f, yellow);
+        deco(-9.4f, 2.95f, 4.34f, 9.4f, 3.05f, 4.4f, yellow);
+        deco(-9.4f, 3.05f, 3.0f, 9.4f, 3.12f, 3.04f, steel);
+        for (int i = 0; i < 9; ++i) {
+            const float x = -9.0f + 2.25f * static_cast<float>(i);
+            deco(x, 2.95f, 3.0f, x + 0.05f, 3.9f, 3.05f, steel);
+            deco(x, 2.95f, 4.35f, x + 0.05f, 3.9f, 4.4f, steel);
+        }
+        deco(-9.4f, 3.85f, 3.0f, 9.4f, 3.92f, 3.06f, steel);
+        deco(-9.4f, 3.85f, 4.34f, 9.4f, 3.92f, 4.4f, steel);
+        deco(-9.4f, 2.60f, 3.1f, 9.4f, 2.70f, 4.3f, Mul(steel, 0.6f));  // underside beams
+    }
+    {
+        // fuel depot in the north-east corner: two tanks, pipe rack, pump house
+        for (int k = 0; k < 2; ++k) {
+            const float x0 = 26.0f + 4.2f * static_cast<float>(k);
+            box(x0, 23.6f, x0 + 3.6f, 27.2f, 3.0f, k == 0 ? Float3{0.66f, 0.66f, 0.62f} : Float3{0.60f, 0.62f, 0.64f});
+            deco(x0 - 0.04f, 0.0f, 23.56f, x0 + 3.64f, 0.5f, 27.24f, Mul(steel, 0.8f));
+            deco(x0 - 0.04f, 1.4f, 23.56f, x0 + 3.64f, 1.55f, 27.24f, red);
+            deco(x0 + 0.2f, 3.0f, 24.0f, x0 + 3.4f, 3.12f, 26.8f, Mul(steel, 0.7f));
+            deco(x0 + 1.7f, 3.12f, 25.2f, x0 + 2.1f, 3.5f, 25.6f, steel);
+        }
+        deco(29.5f, 1.0f, 24.6f, 30.3f, 1.2f, 25.0f, steel);  // pipe between the tanks
+        box(37.0f, 22.8f, 39.2f, 25.6f, 2.4f, {0.46f, 0.48f, 0.44f});  // pump house
+        deco(36.9f, 2.4f, 22.7f, 39.3f, 2.55f, 25.7f, steel);
+        deco(36.96f, 0.0f, 24.0f, 37.0f, 2.0f, 24.9f, black);
+        box(25.5f, 28.0f, 34.0f, 28.5f, 1.0f, concrete, 0.0f, true);  // low containment wall
+        deco(25.4f, 1.0f, 27.95f, 34.1f, 1.08f, 28.55f, Mul(concrete, 0.85f));
+    }
+    {
+        // crate yard in the middle
+        box(3.4f, -6.6f, 6.0f, -4.4f, 1.3f, wood, 0.0f, true);
+        box(3.8f, -6.2f, 5.6f, -4.8f, 2.4f, Mul(wood, 0.9f), 1.3f, true);
+        box(6.6f, -5.2f, 8.2f, -3.8f, 1.0f, wood, 0.0f, true);
+        deco(3.3f, 1.3f, -6.7f, 6.1f, 1.38f, -4.3f, steel);
+        box(12.0f, 5.4f, 13.6f, 7.0f, 1.0f, Mul(blue, 0.9f), 0.0f, true);
+        box(14.2f, 6.0f, 15.4f, 7.2f, 1.7f, Mul(red, 0.95f), 0.0f, true);
+    }
+    {
+        // light poles with lamp heads (the sun is the only real light, these are decoration with collision)
+        const float poles[6][2] = {{-9.5f, -9.0f}, {9.5f, -9.0f}, {-25.0f, 1.0f}, {25.0f, 1.0f}, {-9.5f, 10.0f}, {9.5f, 10.0f}};
+        for (const auto& pl : poles) {
+            box(pl[0] - 0.12f, pl[1] - 0.12f, pl[0] + 0.12f, pl[1] + 0.12f, 5.2f, steel);
+            deco(pl[0] - 0.5f, 5.2f, pl[1] - 0.15f, pl[0] + 0.5f, 5.35f, pl[1] + 0.15f, black);
+            deco(pl[0] - 0.4f, 5.12f, pl[1] - 0.1f, pl[0] + 0.4f, 5.2f, pl[1] + 0.1f, {0.95f, 0.92f, 0.70f});
+            deco(pl[0] - 0.3f, 0.0f, pl[1] - 0.3f, pl[0] + 0.3f, 0.25f, pl[1] + 0.3f, concrete);
+        }
+    }
+    {
+        // far skyline behind the walls: water tower, chimney, cranes (no collision)
+        const Float3 far{0.52f, 0.55f, 0.60f};
+        deco(-20.0f, 0.0f, 44.0f, -19.0f, 14.0f, 45.0f, far);
+        deco(-21.0f, 12.0f, 43.0f, -18.0f, 15.0f, 46.0f, Mul(far, 0.9f));
+        deco(-18.8f, 0.0f, 44.0f, -18.4f, 12.0f, 44.4f, far);
+        deco(8.0f, 0.0f, 48.0f, 10.0f, 22.0f, 50.0f, Mul(far, 0.95f));
+        deco(7.8f, 22.0f, 47.8f, 10.2f, 22.6f, 50.2f, red);
+        deco(30.0f, 0.0f, 46.0f, 31.0f, 17.0f, 47.0f, far);
+        deco(20.0f, 17.0f, 46.0f, 40.0f, 17.8f, 47.0f, far);
+        deco(-42.0f, 0.0f, 10.0f, -41.4f, 16.0f, 11.0f, far);
+        deco(-60.0f, 0.0f, 20.0f, -58.0f, 9.0f, 30.0f, Mul(far, 1.05f));
+    }
+
     // ---------------- patrol routes
     m.patrols = {
         {{{-20, 0, -9}, {-6, 0, -12}, {-20, 0, -4}}},

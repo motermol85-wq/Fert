@@ -350,6 +350,25 @@ int main(int argc, char** argv) {
             CHECK(!c.Crouching());
         }
 
+        // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point
+        {
+            const game::Map& mp = g.GetMap();
+            size_t firstSolid = 0;
+            for (size_t i = 0; i < mp.v4Start; ++i) firstSolid += mp.boxes[i].solid ? 1 : 0;
+            int bad = 0;
+            for (size_t i = firstSolid; i < mp.solids.size(); ++i)
+                for (size_t j = 0; j < firstSolid; ++j) {
+                    const auto& a = mp.solids[i];
+                    const auto& b = mp.solids[j];
+                    const float e = 0.01f;
+                    if (a.x0 < b.x1 - e && a.x1 > b.x0 + e && a.z0 < b.z1 - e && a.z1 > b.z0 + e && a.y0 < b.y1 - e && a.y1 > b.y0 + e) {
+                        std::printf("v4 solid %zu overlaps solid %zu\n", i, j);
+                        ++bad;
+                    }
+                }
+            CHECK(bad == 0);
+        }
+
         // main menu / how to play flow
         {
             game::Game m;

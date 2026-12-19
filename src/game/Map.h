@@ -28,6 +28,7 @@ struct PatrolPath {
 };
 
 struct Map {
+    size_t v4Start = 0;  // first box added in the v4 pass (used by the overlap test)
     std::vector<MapBox> boxes;
     std::vector<Aabb> solids;  // filled by Finish()
     Float3 spawn{0, 0, -27};

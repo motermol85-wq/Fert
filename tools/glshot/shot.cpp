@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
         {"siteA", -26, 8, -0.5f, 0.0f},        {"siteB", 28, 6, 0.6f, 0.0f},
         {"ware", 0, 14, 0.0f, 0.0f},           {"wareIn", 0, 18, 0.2f, -0.05f},
         {"plat", 24, -4, 1.5708f, 0.0f},       {"north", 0, 4, 3.14159f, 0.0f},
+        {"fuel", 31, 15, 0.0f, 0.0f},          {"bridge", -2, -1, 0.1f, 0.15f},
     };
     {   // gore scenes: a bot shot dead with limbs torn off, then a few ticks of physics
         auto& bots = g.TestBots();
