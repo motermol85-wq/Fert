@@ -56,7 +56,7 @@ void Run(game::Game& g, game::InputState in, float seconds) {
     for (int i = 0; i < static_cast<int>(seconds / kTick); ++i) {
         game::InputState copy = in;
         g.Update(kTick, copy);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
         in.selectEdge = -1;
     }
 }
@@ -293,11 +293,99 @@ int main(int argc, char** argv) {
         game::Game g;
         g.TestBots().clear();
         game::InputState aim;
+        g.Cfg().toggleAim = false;
         aim.aimHeld = true;
         Run(g, aim, 0.6f);
         CHECK(g.AimT() > 0.95f);
         Run(g, {}, 0.6f);
         CHECK(g.AimT() < 0.05f);
+        // toggle mode: one tap aims, the next releases, and firing while aiming works
+        g.Cfg().toggleAim = true;
+        game::InputState tap;
+        tap.aimEdge = true;
+        Run(g, tap, 0.6f);
+        CHECK(g.AimT() > 0.95f);
+        {
+            const int ammo0 = g.Slot(g.CurrentSlot()).ammo;
+            game::InputState f;
+            f.fireEdge = true;
+            f.fireHeld = true;
+            Run(g, f, 0.2f);
+            CHECK(g.Slot(g.CurrentSlot()).ammo < ammo0);
+            CHECK(g.AimT() > 0.95f);
+        }
+        Run(g, tap, 0.6f);
+        CHECK(g.AimT() < 0.05f);
+
+        // crouch: eye drops, spread shrinks, movement slows; toggles back up
+        {
+            game::Game c;
+            c.TestBots().clear();
+            c.Cfg().toggleCrouch = true;
+            Run(c, {}, 0.5f);
+            const float eyeStand = c.EyeY();
+            const float spreadStand = c.SpreadNow();
+            game::InputState cr;
+            cr.crouchEdge = true;
+            Run(c, cr, 0.5f);
+            CHECK(c.Crouching());
+            CHECK(c.EyeY() < eyeStand - 0.35f);
+            CHECK(c.SpreadNow() <= spreadStand * 0.8f + 1e-4f);
+            game::InputState walk;
+            walk.moveZ = 1.0f;
+            Run(c, walk, 1.0f);
+            const float vCrouch = c.SpeedMs();
+            c.Cfg().toggleCrouch = true;
+            Run(c, cr, 0.5f);
+            CHECK(!c.Crouching());
+            Run(c, walk, 1.0f);
+            CHECK(c.SpeedMs() > vCrouch * 1.4f);
+            // hold mode
+            c.Cfg().toggleCrouch = false;
+            game::InputState hold;
+            hold.crouchHeld = true;
+            Run(c, hold, 0.4f);
+            CHECK(c.Crouching());
+            Run(c, {}, 0.4f);
+            CHECK(!c.Crouching());
+        }
+
+        // main menu / how to play flow
+        {
+            game::Game m;
+            m.OpenMainMenu();
+            CHECK(m.Screen() == 3 && m.Paused());
+            const auto pl = game::PauseMenuLayout(2400, 1080);
+            game::InputState t2;
+            t2.tap = true;
+            t2.tapX = pl.buttons[2].x + 5; t2.tapY = pl.buttons[2].y + 5;
+            Run(m, t2, 0.05f);
+            CHECK(m.Screen() == 4);
+            game::InputState back;
+            back.pauseEdge = true;
+            Run(m, back, 0.05f);
+            CHECK(m.Screen() == 3);
+            t2.tapX = pl.buttons[1].x + 5; t2.tapY = pl.buttons[1].y + 5;
+            Run(m, t2, 0.05f);
+            CHECK(m.Screen() == 2);
+            Run(m, back, 0.05f);
+            CHECK(m.Screen() == 3);
+            t2.tapX = pl.buttons[0].x + 5; t2.tapY = pl.buttons[0].y + 5;
+            Run(m, t2, 0.05f);
+            CHECK(m.Screen() == 0);
+            CHECK(game::PauseButtonCount(1) == 5 && game::PauseButtonCount(3) == 4);
+        }
+        // settings round trip with all rows
+        {
+            game::Settings s;
+            for (int i = 0; i < game::kSettingRows; ++i) game::AdjustSetting(s, i, 1);
+            s.screenBlood = 2; s.bodycam = 1; s.rt = 2; s.toggleCrouch = false; s.hudScale = 1.2f; s.brightness = 1.1f;
+            game::SaveSettings("/tmp/gt_settings.cfg", s);
+            game::Settings l;
+            game::LoadSettings("/tmp/gt_settings.cfg", l);
+            CHECK(l.screenBlood == 2 && l.bodycam == 1 && l.rt == 2 && !l.toggleCrouch);
+            CHECK(std::fabs(l.hudScale - 1.2f) < 0.01f && std::fabs(l.brightness - 1.1f) < 0.01f);
+        }
 
         const int hp0 = g.Health();
         g.TestHurt(30);

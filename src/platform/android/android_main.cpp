@@ -45,6 +45,8 @@ struct Pointer {
     float lx = 0, ly = 0;  // previous (look delta)
     int button = -1;       // game::Btn when role == Button
     bool dragLook = false; // a button finger that also turns the view (fire)
+    double downT = 0;      // when it went down
+    float travel = 0;      // how far it moved, pixels
 };
 
 struct App {
@@ -62,6 +64,8 @@ struct App {
 
     float screenW = 1, screenH = 1;  // physical screen in pixels (touch coordinate space)
     Pointer pointers[10];
+    double lastTapT = -10;       // last short tap on the look area (double tap = aim)
+    float lastTapX = 0, lastTapY = 0;
     float lookDx = 0, lookDy = 0;  // accumulated this frame, screen pixels
 
     double last = 0, accum = 0;
@@ -235,6 +239,7 @@ void PressButton(App& a, game::Btn b) {
         case Btn::Slot2: a.input.selectEdge = 2; break;
         case Btn::Buy: a.input.buyEdge = true; break;
         case Btn::Aim: a.input.aimEdge = true; break;
+        case Btn::Crouch: a.input.crouchEdge = true; break;
         case Btn::Pause: a.input.pauseEdge = true; break;
         default: break;
     }
@@ -250,6 +255,7 @@ void PointerDown(App& a, int id, float x, float y) {
     if (!slot) return;
     *slot = Pointer{};
     slot->id = id;
+    slot->downT = NowSeconds();
     slot->x = slot->ox = slot->lx = x;
     slot->y = slot->oy = slot->ly = y;
 
@@ -261,7 +267,7 @@ void PointerDown(App& a, int id, float x, float y) {
         return;
     }
 
-    const auto buttons = game::HudButtons(a.screenW, a.screenH);
+    const auto buttons = game::HudButtons(a.screenW, a.screenH, a.game.Cfg().hudScale);
     for (const auto& b : buttons) {
         if (b.id == game::Btn::Use && !a.game.NearbyPickup()) continue;
         if (game::HitButton(b, x, y, 1.15f)) {
@@ -273,6 +279,14 @@ void PointerDown(App& a, int id, float x, float y) {
         }
     }
     slot->role = x < a.screenW * 0.45f ? Role::Stick : Role::Look;
+    if (slot->role == Role::Look) {  // double tap on the right side = aim
+        const double now = slot->downT;
+        const float dx = x - a.lastTapX, dy = y - a.lastTapY;
+        if (now - a.lastTapT < 0.30 && dx * dx + dy * dy < 0.12f * a.screenH * 0.12f * a.screenH) {
+            a.input.aimEdge = true;
+            a.lastTapT = -10;
+        }
+    }
 }
 
 int32_t OnInput(android_app* app, AInputEvent* ev) {
@@ -303,6 +317,7 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
                 if (!p) continue;
                 p->x = AMotionEvent_getX(ev, i);
                 p->y = AMotionEvent_getY(ev, i);
+                p->travel += std::fabs(p->x - p->lx) + std::fabs(p->y - p->ly);
                 if (p->role == Role::Look || (p->role == Role::Button && p->dragLook)) {
                     a->lookDx += p->x - p->lx;
                     a->lookDy += p->y - p->ly;
@@ -318,6 +333,11 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
             if (masked == AMOTION_EVENT_ACTION_CANCEL) {
                 for (auto& p : a->pointers) p = Pointer{};
             } else if (Pointer* p = FindPointer(*a, AMotionEvent_getPointerId(ev, index))) {
+                if (p->role == Role::Look && p->travel < 0.03f * a->screenH && NowSeconds() - p->downT < 0.25) {
+                    a->lastTapT = NowSeconds();
+                    a->lastTapX = p->x;
+                    a->lastTapY = p->y;
+                }
                 *p = Pointer{};
             }
             break;
@@ -331,7 +351,7 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
 // Turns the current finger positions into move / hold state for the game.
 void GatherHeldInput(App& a) {
     a.input.moveX = a.input.moveZ = 0;
-    a.input.fireHeld = a.input.jumpHeld = a.input.aimHeld = false;
+    a.input.fireHeld = a.input.jumpHeld = a.input.aimHeld = a.input.crouchHeld = false;
     const float r = 0.17f * a.screenH;
     for (const auto& p : a.pointers) {
         if (p.id < 0) continue;
@@ -350,6 +370,7 @@ void GatherHeldInput(App& a) {
             if (p.button == static_cast<int>(game::Btn::Fire)) a.input.fireHeld = true;
             if (p.button == static_cast<int>(game::Btn::Jump)) a.input.jumpHeld = true;
             if (p.button == static_cast<int>(game::Btn::Aim)) a.input.aimHeld = true;
+            if (p.button == static_cast<int>(game::Btn::Crouch)) a.input.crouchHeld = true;
         }
     }
 }
@@ -436,6 +457,7 @@ void android_main(android_app* app) {
         a.settingsPath = std::string(app->activity->internalDataPath) + "/settings.cfg";
         game::LoadSettings(a.settingsPath.c_str(), a.game.Cfg());
     }
+    a.game.OpenMainMenu();
 
     core::Log("Tactical FPS (Android) starting; content: %zu weapons, %zu modes, %zu maps",
               content::Weapons().size(), content::Modes().size(), content::Maps().size());

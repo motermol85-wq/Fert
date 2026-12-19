@@ -53,7 +53,7 @@ const unsigned char* glGetString(GLenum); GLint glGetUniformLocation(GLuint, con
 void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*); void glStencilFunc(GLenum, GLint, GLuint);
 void glStencilMask(GLuint); void glStencilOp(GLenum, GLenum, GLenum); void glUniform1f(GLint, GLfloat);
 void glUniform2f(GLint, GLfloat, GLfloat); void glUniform3f(GLint, GLfloat, GLfloat, GLfloat);
-void glUniform3fv(GLint, GLsizei, const GLfloat*); void glUniform4fv(GLint, GLsizei, const GLfloat*);
+void glUniform1i(GLint, GLint); void glUniform3fv(GLint, GLsizei, const GLfloat*); void glUniform4fv(GLint, GLsizei, const GLfloat*);
 void glUniformMatrix3fv(GLint, GLsizei, GLboolean, const GLfloat*); void glUniformMatrix4fv(GLint, GLsizei, GLboolean, const GLfloat*);
 void glUseProgram(GLuint); void glVertexAttrib1f(GLuint, GLfloat);
 void glVertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*); void glViewport(GLint, GLint, GLsizei, GLsizei);

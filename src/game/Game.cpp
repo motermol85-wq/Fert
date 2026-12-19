@@ -123,6 +123,8 @@ void Game::Respawn() {
     adsT_ = scoped_ = 0;
     adsToggle_ = false;
     sprintT_ = sprintBlock_ = 0;
+    crouchT_ = 0;
+    crouchToggle_ = false;
     trauma_ = 0;
     bleed_ = bleedTick_ = heartT_ = heartPulse_ = 0;
     recoilShots_ = 0;
@@ -246,7 +248,7 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
 void Game::Look(float dyaw, float dpitch) {
     if (!alive_ || screen_ != 0) return;
     const float ratio = std::clamp(WorldVfov() / std::max(cfg_.fov, 1.0f), 0.15f, 1.0f);
-    const float k = cfg_.sens * ratio * (1.0f - 0.15f * adsT_);
+    const float k = cfg_.sens * ratio * (1.0f + (cfg_.adsSens - 1.0f) * adsT_);
     dyaw *= k;
     dpitch *= k;
     yawAcc_ += dyaw;
@@ -734,14 +736,16 @@ void Game::AddWound(Bot& b, Float3 world) {
 }
 
 void Game::AddSplats(int n) {
-    if (!cfg_.blood) return;
+    if (!cfg_.blood || cfg_.screenBlood == 0) return;
+    const float lifeScale = cfg_.screenBlood == 1 ? 0.38f : 1.0f;
+    if (cfg_.screenBlood == 1) n = (n + 1) / 2;
     for (int i = 0; i < n; ++i) {
         if (splats_.size() >= 22) splats_.erase(splats_.begin());
         ScreenSplat s;
         s.x = 0.08f + Rand() * 0.84f;
         s.y = 0.08f + Rand() * 0.6f;
         s.size = 0.03f + Rand() * 0.07f;
-        s.maxLife = s.life = 6.0f + Rand() * 5.0f;
+        s.maxLife = s.life = (6.0f + Rand() * 5.0f) * lifeScale;
         s.drip = 0.004f + Rand() * 0.010f;
         splats_.push_back(s);
     }
@@ -879,7 +883,7 @@ void Game::Fire() {
 
     float spread = st.spread + speedFrac_ * (st.pellets > 1 ? 0.6f : 2.4f) + (body_.onGround ? 0.0f : 3.5f) + bloom_;
     if (st.damage >= 80) spread += speedFrac_ * 5.0f;  // snipers are inaccurate on the move
-    spread *= adsCut;
+    spread *= adsCut * (1.0f - 0.35f * SmoothStep(crouchT_));
     for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
     const int si = StatsIndex(&st);
     Emit(si <= 5 ? Snd::Pistol : si <= 10 ? Snd::Smg : si <= 16 ? Snd::Rifle : si <= 19 ? Snd::Sniper : si <= 22 ? Snd::Shotgun : Snd::Lmg);
@@ -887,7 +891,7 @@ void Game::Fire() {
     // recoil: climbs while the trigger is held, with a drifting side pattern
     sinceShot_ = 0.0f;
     const float climb = 1.0f + std::min(recoilShots_, 10) * 0.06f;
-    const float kick = st.kick * climb * (1.0f - 0.35f * SmoothStep(adsT_));
+    const float kick = st.kick * climb * (1.0f - 0.35f * SmoothStep(adsT_)) * (1.0f - 0.38f * SmoothStep(crouchT_));
     ++recoilShots_;
     bloom_ = std::min(bloom_ + st.kick * 0.3f, 3.0f);
     punch_ = std::min(punch_ + kick * kDeg, 14.0f * kDeg);
@@ -938,7 +942,7 @@ void Game::DamagePlayer(int amount, float sourceAngle) {
 
 void Game::BotShoot(Bot& b, float dist) {
     Emit(Snd::BotShot, std::clamp(1.1f - dist / 38.0f, 0.15f, 1.0f));
-    const float chance = std::clamp(0.75f - dist * 0.022f, 0.12f, 0.65f);
+    const float chance = std::clamp(0.75f - dist * 0.022f, 0.12f, 0.65f) * (1.0f - 0.18f * SmoothStep(crouchT_));
     // a near miss still rattles the camera
     if (dist < 20.0f) trauma_ = std::min(1.0f, trauma_ + 0.03f);
     if (Rand() < chance) {
@@ -1116,19 +1120,32 @@ void Game::HandleMenuTap(float x, float y) {
 }
 
 void Game::HandlePauseTap(float x, float y) {
-    if (screen_ == 1) {
+    if (screen_ == 1 || screen_ == 3) {
         const PauseLayout m = PauseMenuLayout(screenW_, screenH_);
-        for (int i = 0; i < kPauseButtons; ++i) {
+        const int n = PauseButtonCount(screen_);
+        for (int i = 0; i < n; ++i) {
             if (!m.buttons[i].Hit(x, y)) continue;
-            if (i == 0) screen_ = 0;
-            else if (i == 1) screen_ = 2;
-            else if (i == 2) Reset();
-            else quit_ = true;
+            if (screen_ == 1) {
+                if (i == 0) screen_ = 0;
+                else if (i == 1) { menuBack_ = 1; screen_ = 2; }
+                else if (i == 2) { menuBack_ = 1; screen_ = 4; }
+                else if (i == 3) Reset();
+                else quit_ = true;
+            } else {
+                if (i == 0) { Reset(); screen_ = 0; }
+                else if (i == 1) { menuBack_ = 3; screen_ = 2; }
+                else if (i == 2) { menuBack_ = 3; screen_ = 4; }
+                else quit_ = true;
+            }
+            return;
         }
+    } else if (screen_ == 4) {
+        const SettingsLayout m = SettingsMenuLayout(screenW_, screenH_);
+        if (m.back.Hit(x, y)) screen_ = menuBack_;
     } else if (screen_ == 2) {
         const SettingsLayout m = SettingsMenuLayout(screenW_, screenH_);
         if (m.back.Hit(x, y)) {
-            screen_ = 1;
+            screen_ = menuBack_;
             return;
         }
         for (int i = 0; i < kSettingRows; ++i) {
@@ -1182,7 +1199,7 @@ void Game::TakePickup(int i) {
 // ------------------------------------------------------------------ camera
 
 void Game::UpdateCamera(float dt, float stepSpeed) {
-    const float shake = cfg_.shake * (cfg_.bodycam ? 1.0f : 0.7f);
+    const float shake = cfg_.shake * (cfg_.bodycam > 0 ? 1.0f : 0.7f);
     const float adsDamp = 1.0f - 0.7f * SmoothStep(adsT_);
     const float sp = std::min(stepSpeed / 6.0f, 1.2f);
     const bool limp = hp_ < 35 && alive_;
@@ -1194,7 +1211,7 @@ void Game::UpdateCamera(float dt, float stepSpeed) {
     if (limp) roll += 0.012f * std::sin(bobPhase_ * 0.5f);
 
     // breathing and the wander of a chest-mounted camera
-    const float breath = (cfg_.bodycam ? 1.6f : 0.8f) * shake * adsDamp;
+    const float breath = (cfg_.bodycam > 0 ? 1.0f + 0.3f * cfg_.bodycam : 0.8f) * shake * adsDamp;
     float yawOff = 0.0016f * breath * std::sin(time_ * 0.9f) + 0.0022f * breath * Noise(time_ * 1.1f, 1.0f);
     float pitchOff = 0.0022f * breath * std::sin(time_ * 1.7f) + 0.0016f * breath * Noise(time_ * 1.3f, 5.0f);
 
@@ -1227,16 +1244,22 @@ void Game::Update(float dt, InputState& in) {
     if (in.pauseEdge) {
         if (screen_ == 0) {
             screen_ = 1;
+            menuBack_ = 1;
             menuOpen_ = false;
         } else if (screen_ == 1) {
             screen_ = 0;
-        } else {
-            screen_ = 1;
+        } else if (screen_ == 2 || screen_ == 4) {
+            screen_ = menuBack_;
         }
     }
     if (screen_ != 0) {
+        menuT_ += dt;
+        if (screen_ == 3 || screen_ == 4 || (screen_ == 2 && menuBack_ == 3)) {
+            yaw_ = 0.5f + menuT_ * 0.10f;
+            pitch_ = -0.04f;
+        }
         if (in.tap) HandlePauseTap(in.tapX, in.tapY);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
         in.selectEdge = -1;
         return;
     }
@@ -1300,7 +1323,7 @@ void Game::Update(float dt, InputState& in) {
         scoped_ = 0;
         UpdateCamera(dt, 0.0f);
         if (deadT_ > 2.5f) Respawn();
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
         in.selectEdge = -1;
         return;
     }
@@ -1321,7 +1344,22 @@ void Game::Update(float dt, InputState& in) {
     const float inLen = std::sqrt(in.moveX * in.moveX + in.moveZ * in.moveZ);
     sprintBlock_ = std::max(0.0f, sprintBlock_ - dt);
     if (in.fireHeld || in.fireEdge || in.aimHeld || reloading_) sprintBlock_ = 0.35f;
-    const bool sprinting = body_.onGround && inLen > 0.93f && in.moveZ > 0.4f && sprintBlock_ <= 0.0f && adsT_ < 0.2f;
+    // crouch: toggle or hold; sprinting and jumping stand the player up
+    bool crouchWant = false;
+    if (cfg_.toggleCrouch) {
+        if (in.crouchEdge) crouchToggle_ = !crouchToggle_;
+        crouchWant = crouchToggle_;
+    } else {
+        crouchToggle_ = false;
+        crouchWant = in.crouchHeld;
+    }
+    if (in.jumpHeld) {
+        crouchWant = false;
+        crouchToggle_ = false;
+    }
+    crouchT_ = Approach(crouchT_, crouchWant ? 1.0f : 0.0f, dt / 0.16f);
+    const float crouchS = SmoothStep(crouchT_);
+    const bool sprinting = body_.onGround && inLen > 0.93f && in.moveZ > 0.4f && sprintBlock_ <= 0.0f && adsT_ < 0.2f && crouchT_ < 0.3f;
     sprintT_ += (((sprinting) ? 1.0f : 0.0f) - sprintT_) * std::min(1.0f, dt * 7.0f);
 
     bool aimWant = false;
@@ -1348,6 +1386,7 @@ void Game::Update(float dt, InputState& in) {
             if (sprinting) target = 6.3f * st.speed;
             else target = 4.4f * st.speed * std::min(1.0f, inLen / 0.93f);
             target *= 1.0f - 0.45f * SmoothStep(adsT_);
+            target *= 1.0f - 0.5f * crouchS;
             if (hp_ < 35) target *= 0.8f;
         }
         float dirX = 0.0f, dirZ = 0.0f;
@@ -1385,7 +1424,7 @@ void Game::Update(float dt, InputState& in) {
     {
         landDip_ = std::max(0.0f, landDip_ - dt * 0.35f);
         landDip_ *= std::max(0.0f, 1.0f - dt * 6.0f);
-        const float target = body_.y + kEyeHeight - landDip_;
+        const float target = body_.y + kEyeHeight - 0.50f * SmoothStep(crouchT_) - landDip_;
         if (body_.onGround && std::fabs(target - eyeY_) < 1.2f) eyeY_ += (target - eyeY_) * std::min(1.0f, dt * 16.0f);
         else eyeY_ = target;
     }
@@ -1410,7 +1449,7 @@ void Game::Update(float dt, InputState& in) {
     punchYaw_ -= punchYaw_ * std::min(1.0f, dt * 6.0f);
     bloom_ = std::max(0.0f, bloom_ - dt * 2.5f);
     spreadNow_ = (st.spread + speedFrac_ * (st.pellets > 1 ? 0.6f : 2.4f) + (body_.onGround ? 0.0f : 3.5f) + bloom_) *
-                 (1.0f - 0.55f * SmoothStep(adsT_));
+                 (1.0f - 0.55f * SmoothStep(adsT_)) * (1.0f - 0.35f * SmoothStep(crouchT_));
 
     // ---- wounds ----
     if (bleed_ > 0.0f) {
@@ -1464,7 +1503,7 @@ void Game::Update(float dt, InputState& in) {
         }
     }
 
-    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = false;
+    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
     in.selectEdge = -1;
 }
 

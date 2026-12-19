@@ -84,6 +84,11 @@ public:
     virtual void SetInteriors(const float (*regions)[4], int count) {
         (void)regions; (void)count;
     }
+    // Ray traced sun shadows: up to 12 nearby boxes (minX,minY,minZ,maxX,maxY,maxZ) tested per pixel in the shader.
+    virtual void SetOccluders(const float (*boxes)[6], int count) {
+        (void)boxes; (void)count;
+    }
+    virtual void SetBrightness(float b) { (void)b; }
     // Changes the camera in the middle of a frame (e.g. a separate projection for the weapon model).
     virtual void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {
         (void)view; (void)proj; (void)eye;

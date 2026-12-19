@@ -130,11 +130,47 @@ void Game::DrawSky(render::IRenderer& r, float W, float H) {
     }
 }
 
+// Ray traced shadows: the nearest solids are handed to the pixel shader, which traces the sun ray against them.
+// Those solids are skipped by the projected (stencil) shadows so nothing is darkened twice.
+void Game::SelectOccluders(render::IRenderer& r) {
+    rtChosen_.assign(map_.solids.size(), 0);
+    const int maxN = cfg_.rt == 0 || !cfg_.shadows ? 0 : (cfg_.rt == 1 ? 6 : 12);
+    if (maxN == 0) {
+        r.SetOccluders(nullptr, 0);
+        return;
+    }
+    const Float3 e = Eye();
+    struct Cand { float d; size_t i; };
+    std::vector<Cand> cand;
+    for (size_t i = 0; i < map_.solids.size(); ++i) {
+        const Aabb& a = map_.solids[i];
+        if (a.y1 - a.y0 < 0.3f || a.y0 >= 3.9f) continue;
+        const float cx = std::clamp(e.x, a.x0, a.x1), cz = std::clamp(e.z, a.z0, a.z1);
+        const float dx = cx - e.x, dz = cz - e.z;
+        const float d = dx * dx + dz * dz;
+        if (d < 26.0f * 26.0f) cand.push_back({d, i});
+    }
+    std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
+    float boxes[12][6];
+    int n = 0;
+    for (const Cand& c : cand) {
+        if (n >= maxN) break;
+        const Aabb& a = map_.solids[c.i];
+        boxes[n][0] = a.x0; boxes[n][1] = a.y0; boxes[n][2] = a.z0;
+        boxes[n][3] = a.x1; boxes[n][4] = a.y1; boxes[n][5] = a.z1;
+        rtChosen_[c.i] = 1;
+        ++n;
+    }
+    r.SetOccluders(boxes, n);
+}
+
 void Game::DrawShadows(render::IRenderer& r) {
     if (!cfg_.shadows) return;
     const Float3 e = Eye();
     int drawn = 0;
-    for (const Aabb& a : map_.solids) {
+    for (size_t si = 0; si < map_.solids.size(); ++si) {
+        const Aabb& a = map_.solids[si];
+        if (si < rtChosen_.size() && rtChosen_[si]) continue;
         if (a.y1 - a.y0 < 0.3f || a.y0 >= 3.9f) continue;
         const Float3 c{(a.x0 + a.x1) * 0.5f, (a.y0 + a.y1) * 0.5f, (a.z0 + a.z1) * 0.5f};
         const float rad = 0.5f * std::max({a.x1 - a.x0, a.z1 - a.z0, a.y1 - a.y0}) + 2.5f;
@@ -366,7 +402,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float bobDamp = 1.0f - 0.8f * ads;
     const float bobX = std::sin(bobPhase_) * 0.013f * speedFrac_ * bobDamp * shake * (1.0f + 0.6f * spr);
     const float bobY = (0.5f - 0.5f * std::cos(2.0f * bobPhase_)) * 0.014f * speedFrac_ * bobDamp * shake * (1.0f + 0.6f * spr);
-    const float breathe = std::sin(time_ * 1.3f) * 0.0035f * (1.0f - 0.7f * ads) * (cfg_.bodycam ? 1.5f : 1.0f);
+    const float breathe = std::sin(time_ * 1.3f) * 0.0035f * (1.0f - 0.7f * ads) * (1.0f + 0.25f * cfg_.bodycam);
 
     const float progress = reloading_ && st.reload > 0.0f ? 1.0f - reloadT_ / st.reload : 0.0f;
     const float reloadDip = reloading_ ? std::sin(gm::kPi * std::clamp(progress, 0.0f, 1.0f)) : 0.0f;
@@ -445,6 +481,8 @@ void Game::Render(render::IRenderer& r, float W, float H) {
     for (int i = 0; i < nreg; ++i)
         for (int k = 0; k < 4; ++k) regs[i][k] = map_.interiors[static_cast<size_t>(i)][static_cast<size_t>(k)];
     r.SetInteriors(regs, nreg);
+    r.SetBrightness(cfg_.brightness);
+    SelectOccluders(r);
 
     const Float3 eye = CamEye();
     const Float3 dir = ViewDir();
@@ -511,7 +549,10 @@ void Game::Render(render::IRenderer& r, float W, float H) {
     if (alive_) {
         r.ClearDepth();  // the weapon never clips into walls
         r.SetCamera(view, gm::ProjectionV(56.0f, aspect, 0.02f, 10.0f), eye);
-        DrawViewmodel(r);
+        if (screen_ < 3) {
+            r.SetOccluders(nullptr, 0);
+            DrawViewmodel(r);
+        }
     }
     DrawHud(r, *this, W, H);
     r.EndFrame();

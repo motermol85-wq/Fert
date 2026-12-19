@@ -28,6 +28,8 @@ struct InputState {
     int selectEdge = -1;                              // weapon slot pressed, or -1
     bool buyEdge = false;                             // BUY button pressed
     bool aimEdge = false;                             // AIM pressed (toggle mode)
+    bool crouchEdge = false;                          // CROUCH pressed (toggle mode)
+    bool crouchHeld = false;                          // CROUCH held (hold mode)
     bool pauseEdge = false;                           // pause button / back key
     bool tap = false;                                 // a finger went down while a menu is open
     float tapX = 0, tapY = 0;                         // screen pixels
@@ -152,7 +154,13 @@ public:
     const Settings& Cfg() const { return cfg_; }
     bool SettingsDirty() const { return cfgDirty_; }
     void ClearSettingsDirty() { cfgDirty_ = false; }
-    int Screen() const { return screen_; }           // 0 playing, 1 pause menu, 2 settings
+    int Screen() const { return screen_; }           // 0 playing, 1 pause, 2 settings, 3 main menu, 4 how to play
+    void OpenMainMenu() { screen_ = 3; menuBack_ = 3; }
+    bool Crouching() const { return crouchT_ > 0.5f; }
+    float EyeY() const { return eyeY_; }
+    float SpreadNow() const { return spreadNow_; }
+    float SpeedMs() const { return speedMs_; }
+    float CrouchT() const { return crouchT_; }
     bool Paused() const { return screen_ != 0; }
     bool QuitRequested() const { return quit_; }
     void SetFps(float f) { fps_ = f; }
@@ -300,6 +308,7 @@ private:
     void DrawSky(render::IRenderer& r, float W, float H);
     void DrawWorld(render::IRenderer& r);
     void DrawShadows(render::IRenderer& r);
+    void SelectOccluders(render::IRenderer& r);
     void DrawBots(render::IRenderer& r);
     void DrawBlood(render::IRenderer& r);
     void DrawViewmodel(render::IRenderer& r);
@@ -329,6 +338,11 @@ private:
     float bobPhase_ = 0;
     int lastStepIdx_ = 0;
     float sprintT_ = 0, sprintBlock_ = 0;
+    float crouchT_ = 0;
+    std::vector<uint8_t> rtChosen_;
+    bool crouchToggle_ = false;
+    int menuBack_ = 1;
+    float menuT_ = 0;
     bool wasGround_ = true;
 
     // aiming and camera

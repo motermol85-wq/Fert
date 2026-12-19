@@ -8,7 +8,7 @@ namespace game {
 
 class Game;
 
-enum class Btn { Fire, Jump, Reload, Use, Slot0, Slot1, Slot2, Buy, Aim, Pause, Count };
+enum class Btn { Fire, Jump, Reload, Use, Slot0, Slot1, Slot2, Buy, Aim, Pause, Crouch, Count };
 constexpr int kBtnCount = static_cast<int>(Btn::Count);
 
 struct HudButton {
@@ -18,7 +18,7 @@ struct HudButton {
 };
 
 // Layout in screen pixels (touch coordinates). u = screen height.
-std::array<HudButton, kBtnCount> HudButtons(float screenW, float screenH);
+std::array<HudButton, kBtnCount> HudButtons(float screenW, float screenH, float scale = 1.0f);
 bool HitButton(const HudButton& b, float x, float y, float slop = 1.0f);
 
 // Buy menu (opened with the BUY button).
@@ -37,14 +37,15 @@ int BuyMenuItem(int tab, int cell);
 const char* BuyMenuTabName(int tab);
 
 // Pause menu (RESUME, SETTINGS, RESTART, QUIT) and settings screen (rows of  - value +).
-constexpr int kPauseButtons = 4;
+constexpr int kPauseButtons = 5;
 struct PauseLayout {
     MenuRect panel, buttons[kPauseButtons];
 };
 PauseLayout PauseMenuLayout(float screenW, float screenH);
-const char* PauseButtonName(int i);
+const char* PauseButtonName(int i, int screen);  // screen 1 = pause, 3 = main menu
+int PauseButtonCount(int screen);
 
-constexpr int kSettingRowsUi = 10;
+constexpr int kSettingRowsUi = 16;
 struct SettingsLayout {
     MenuRect panel, back, minus[kSettingRowsUi], plus[kSettingRowsUi], row[kSettingRowsUi];
 };

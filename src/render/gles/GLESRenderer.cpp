@@ -2,6 +2,7 @@
 
 #include <android/native_window.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -47,6 +48,10 @@ uniform float uGrid;
 uniform float uUnlit;
 uniform float uAlpha;
 uniform vec4 uShade[2];   // roofed regions: minX, minZ, maxX, maxZ
+uniform vec3 uBMin[12];   // ray traced occluders
+uniform vec3 uBMax[12];
+uniform int uBoxN;
+uniform float uExposure;
 out vec4 oColor;
 
 float hash(vec2 p) {
@@ -84,6 +89,26 @@ void main() {
         vec4 r = uShade[i];
         float inside = step(r.x, vWorld.x) * step(vWorld.x, r.z) * step(r.y, vWorld.z) * step(vWorld.z, r.w) * step(vWorld.y, 3.95);
         sunMask *= 1.0 - 0.85 * inside;
+    }
+
+    // ray traced sun shadow: one ray from the surface toward the sun against nearby boxes (slab test),
+    // the width of the overlap gives a soft edge
+    float rtShadow = 1.0;
+    if (uBoxN > 0 && diff > 0.0 && sunMask > 0.2) {
+        vec3 ro = vWorld + n * 0.03;
+        vec3 inv = 1.0 / (L + vec3(1e-5));
+        for (int i = 0; i < 12; ++i) {
+            if (i >= uBoxN) break;
+            vec3 t0 = (uBMin[i] - ro) * inv;
+            vec3 t1 = (uBMax[i] - ro) * inv;
+            vec3 tn = min(t0, t1), tf = max(t0, t1);
+            float tNear = max(max(tn.x, tn.y), max(tn.z, 0.0));
+            float tFar = min(min(tf.x, tf.y), tf.z);
+            float cover = smoothstep(0.0, 0.30, tFar - tNear);
+            rtShadow = min(rtShadow, 1.0 - 0.92 * cover);
+        }
+        sunMask *= rtShadow;
+        ao *= 1.0;
     }
 
     vec3 skyC = vec3(0.22, 0.28, 0.38);
@@ -148,7 +173,7 @@ void main() {
     col = mix(col, fogC, fog);
 
     // filmic tone curve (ACES fit) and a little grading: cool shadows, warm highlights, mild saturation
-    col *= 1.0;
+    col *= uExposure;
     col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     col *= mix(vec3(0.97, 1.0, 1.04), vec3(1.08, 1.01, 0.90), smoothstep(0.15, 0.75, lum));
@@ -263,6 +288,10 @@ bool GLESRenderer::BuildResources() {
     uUnlit_ = glGetUniformLocation(prog3d_, "uUnlit");
     uAlpha_ = glGetUniformLocation(prog3d_, "uAlpha");
     uShade_ = glGetUniformLocation(prog3d_, "uShade");
+    uBMin_ = glGetUniformLocation(prog3d_, "uBMin");
+    uBMax_ = glGetUniformLocation(prog3d_, "uBMax");
+    uBoxN_ = glGetUniformLocation(prog3d_, "uBoxN");
+    uExposure_ = glGetUniformLocation(prog3d_, "uExposure");
     uScreen_ = glGetUniformLocation(prog2d_, "uScreen");
 
     // Unit cube: 24 vertices (position + normal), 36 indices.
@@ -454,6 +483,10 @@ void GLESRenderer::Use3dProgram() {
     glUniformMatrix4fv(uVP_, 1, GL_FALSE, viewProj_.m);
     glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
     glUniform4fv(uShade_, 2, shade_);
+    glUniform3fv(uBMin_, 12, occMin_);
+    glUniform3fv(uBMax_, 12, occMax_);
+    glUniform1i(uBoxN_, occN_);
+    glUniform1f(uExposure_, exposure_);
 }
 
 void GLESRenderer::Enter3d() {
@@ -490,6 +523,21 @@ void GLESRenderer::EnterBlend(Blend mode) {
     glUniform1f(uGrid_, 0.0f);
     mode_ = 3;
     blend_ = mode;
+}
+
+void GLESRenderer::SetOccluders(const float (*boxes)[6], int count) {
+    occN_ = boxes ? std::clamp(count, 0, 12) : 0;
+    for (int i = 0; i < occN_; ++i)
+        for (int k = 0; k < 3; ++k) {
+            occMin_[i * 3 + k] = boxes[i][k];
+            occMax_[i * 3 + k] = boxes[i][3 + k];
+        }
+    mode_ = (mode_ == 2) ? 2 : 0;
+}
+
+void GLESRenderer::SetBrightness(float b) {
+    exposure_ = b;
+    mode_ = (mode_ == 2) ? 2 : 0;
 }
 
 void GLESRenderer::SetInteriors(const float (*regions)[4], int count) {
