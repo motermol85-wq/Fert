@@ -125,6 +125,90 @@ void Game::DrawPuffs(render::IRenderer& r) {
     }
 }
 
+// The gun of a dead bot clatters to the floor next to the body and can be picked up.
+void Game::DropWeapon(Bot& b) {
+    if (b.dropped) return;
+    b.dropped = true;
+    const WeaponStats* sp = FindWeaponStats((b.team & 1) ? "eagle_4" : "kodiak_7");
+    if (!sp) return;
+    const WeaponStats& st = *sp;
+    Pickup p;
+    const float fx = std::sin(b.yaw), fz = std::cos(b.yaw);
+    const float side = (b.id & 1) ? 0.45f : -0.45f;
+    p.pos = {b.x + fx * 0.35f * b.fallDir + fz * side, 0.0f, b.z + fz * 0.35f * b.fallDir - fx * side};
+    p.pos.y = FloorBelow(map_.solids, {p.pos.x, 1.0f, p.pos.z}) + 0.10f;
+    p.w = {&st, std::max(1, st.mag / 2 + static_cast<int>(Rand() * static_cast<float>(st.mag / 2))), st.mag};
+    p.home = p.w;
+    p.dropped = true;
+    p.life = 45.0f;
+    p.yaw = b.yaw + (Rand() - 0.5f) * 2.0f;
+    Emit(Snd::Casing, 0.5f);
+    for (Pickup& q : pickups_)
+        if (q.dropped && !q.present) {
+            q = p;
+            return;
+        }
+    pickups_.push_back(p);
+}
+
+// Ray against the boxes of a body lying on the ground (their real, posed shape, not the standing hit boxes).
+bool Game::CorpseRay(const Bot& b, Float3 o, Float3 d, float maxT, float& tOut, int& part) const {
+    BotRig rig;
+    BuildBot(PoseOf(b, false), rig);
+    const float c = std::cos(b.yaw), s = std::sin(b.yaw);
+    const float ox = o.x - b.x, oz = o.z - b.z;
+    const Float3 lo{ox * c - oz * s, o.y, ox * s + oz * c};
+    const Float3 ld{d.x * c - d.z * s, d.y, d.x * s + d.z * c};
+    bool hit = false;
+    for (const BotBox& bx : rig.boxes) {
+        if (bx.wound) continue;
+        const unsigned cutBit = static_cast<unsigned>(b.severed);
+        if (cutBit) {
+            int seg = bx.seg, bit = 0;
+            switch (seg) {
+                case kSegHead: bit = kCutHead; break;
+                case kSegArmUL: case kSegArmFL: bit = kCutArmL; break;
+                case kSegArmUR: case kSegArmFR: bit = kCutArmR; break;
+                case kSegThighL: case kSegShinL: bit = kCutLegL; break;
+                case kSegThighR: case kSegShinR: bit = kCutLegR; break;
+                default: break;
+            }
+            if (bit && (cutBit & static_cast<unsigned>(bit))) continue;
+        }
+        float tmin = 0.0f, tmax = maxT;
+        const Float3 rel{bx.center.x - lo.x, bx.center.y - lo.y, bx.center.z - lo.z};
+        bool ok = true;
+        for (int k = 0; k < 3 && ok; ++k) {
+            const float e = gm::Dot(bx.ax[k], rel), f = gm::Dot(bx.ax[k], ld);
+            const float h = (k == 0 ? bx.half.x : k == 1 ? bx.half.y : bx.half.z);
+            if (std::fabs(f) < 1e-6f) {
+                if (-e > h || -e < -h) ok = false;
+            } else {
+                float t1 = (e - h) / f, t2 = (e + h) / f;
+                if (t1 > t2) std::swap(t1, t2);
+                tmin = std::max(tmin, t1);
+                tmax = std::min(tmax, t2);
+                if (tmin > tmax) ok = false;
+            }
+        }
+        if (ok && tmin < tOut + (hit ? 0.0f : 1e9f) && tmin <= maxT) {
+            if (!hit || tmin < tOut) {
+                tOut = tmin;
+                hit = true;
+                switch (bx.seg) {
+                    case kSegHead: part = 3; break;
+                    case kSegArmUL: case kSegArmFL: part = 4; break;
+                    case kSegArmUR: case kSegArmFR: part = 5; break;
+                    case kSegThighL: case kSegShinL: part = 0; break;
+                    case kSegThighR: case kSegShinR: part = 1; break;
+                    default: part = 2; break;
+                }
+            }
+        }
+    }
+    return hit;
+}
+
 // Soft dark-red mist: sprays of blood read as a fluid cloud instead of a handful of cubes.
 void Game::BloodPuffs(Float3 p, Float3 dir, int count, float scale) {
     if (!cfg_.blood) return;

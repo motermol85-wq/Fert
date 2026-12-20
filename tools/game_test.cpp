@@ -450,6 +450,31 @@ int main(int argc, char** argv) {
             CHECK(hb.TestGibs() == 0);
         }
 
+        {
+            // a dead bot drops its gun, which can be picked up; its body can be shot at and finished off
+            game::Game d;
+            game::Bot& db = OneBot(d, 0.0f, -17.0f);
+            db.path = -1;
+            Teleport(d, 0.0f, -27.0f, 0.0f);
+            const size_t before = d.Pickups().size();
+            d.TestKill(0, 1);
+            Run(d, {}, 2.0f);
+            CHECK(d.Pickups().size() == before + 1);
+            const game::Pickup dp = d.Pickups().back();
+            CHECK(dp.dropped && dp.present && dp.w.st != nullptr);
+            d.TestBots()[0].writheT = 4.0f;  // still twitching
+            const int money = d.Money();
+            d.TestCast({d.Bots()[0].x, 2.5f, d.Bots()[0].z}, {0.0f, -1.0f, 0.0f}, 30);  // from above, into the lying body
+            CHECK(d.Bots()[0].writheT == 0.0f);
+            CHECK(d.Money() == money + 100);
+            Teleport(d, dp.pos.x, dp.pos.z - 0.8f, 0.0f);
+            Run(d, {}, 0.1f);
+            game::InputState use;
+            use.useEdge = true;
+            Run(d, use, 0.05f);
+            CHECK(!d.Pickups().back().present || d.Pickups().back().w.st != dp.w.st);
+        }
+
         // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point
         {
             const game::Map& mp = g.GetMap();

@@ -814,6 +814,18 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
     for (size_t i = 0; i < bots_.size(); ++i) {
         const Bot& b = bots_[i];
         // a body that has only just gone down can still be torn apart by the rest of a shotgun blast
+        if (!b.alive && b.fall >= 0.3f && b.deadT < 8.3f) {  // a body on the floor can be shot, stabbed and finished off
+            float tc = bestT;
+            int pc = -1;
+            if (CorpseRay(b, o, d, bestT, tc, pc) && tc < bestT) {
+                bestT = tc;
+                kind = kBot;
+                botIdx = static_cast<int>(i);
+                partIdx = pc;
+                mult = kParts[pc].mult;
+            }
+            continue;
+        }
         if (!b.alive && !(b.deadT < 0.05f && b.fall < 0.01f)) continue;
         const float c = std::cos(b.yaw), s = std::sin(b.yaw);
         const float ox = o.x - b.x, oz = o.z - b.z;
@@ -841,10 +853,19 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             SpawnMist(hitP, d, 10);
             Emit(Snd::Splat, 0.5f);
             AddWound(b, hitP);
-            if (damage >= 6 && Rand() < 0.5f) {
+            if (b.writheT > 0.0f && b.fall >= 0.3f) {  // still twitching: this finishes it off
+                b.writheT = 0.0f;
+                money_ += 100;
+                Emit(Snd::Kill);
+                char fb[48];
+                std::snprintf(fb, sizeof(fb), "BOT %d FINISHED OFF +$100", b.id + 1);
+                PushFeed(fb);
+            }
+            if (damage >= 6) {
                 static const unsigned kBitOfPart[7] = {kCutLegL, kCutLegR, 0u, kCutHead, kCutArmL, kCutArmR, kCutHead};
                 const unsigned bit = kBitOfPart[partIdx];
-                if (bit) Sever(b, bit, d, 4.0f);
+                const bool headHit = bit == kCutHead && !(b.severed & kCutHead);
+                if (bit && (headHit || Rand() < 0.5f)) Sever(b, bit, d, 4.0f);
             }
             return;
         }
@@ -1086,6 +1107,7 @@ void Game::UpdateBots(float dt) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
         if (!b.alive) {
             b.deadT += dt;
+            if (b.deadT > 0.35f) DropWeapon(b);
             b.fall = std::min(1.0f, b.fall + dt / 0.85f);
             b.crouchT = 0.0f;
             if (b.writheT > 0.0f && b.fall > 0.5f) {  // twitching, moaning on the ground
@@ -1126,6 +1148,7 @@ void Game::UpdateBots(float dt) {
             }
             if (b.deadT > 8.5f) {
                 b.alive = true;
+                b.dropped = false;
                 b.hp = 100;
                 b.x = b.homeX;
                 b.z = b.homeZ;
@@ -1451,8 +1474,9 @@ void Game::TakePickup(int i) {
     } else {
         slots_[slot] = p.w;
         p.present = false;
-        p.respawn = 10.0f;
+        p.respawn = p.dropped ? 1e9f : 10.0f;
     }
+    if (p.dropped && p.present) p.life = 45.0f;  // the weapon we swapped out lies there now
     char buf[48];
     std::snprintf(buf, sizeof(buf), "PICKED UP %s", WeaponName(*taken));
     PushFeed(buf);
@@ -1555,11 +1579,16 @@ void Game::Update(float dt, InputState& in) {
         }
     }
     heartPulse_ = std::max(0.0f, heartPulse_ - dt * 2.5f);
-    for (Pickup& p : pickups_)
+    for (Pickup& p : pickups_) {
+        if (p.dropped) {
+            if (p.present && (p.life -= dt) <= 0.0f) p.present = false;
+            continue;
+        }
         if (!p.present && (p.respawn -= dt) <= 0.0f) {
             p.present = true;
             p.w = p.home;
         }
+    }
 
     UpdateBots(dt);
     UpdateBlood(dt);

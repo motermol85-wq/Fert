@@ -191,7 +191,8 @@ void Game::DrawWorld(render::IRenderer& r) {
         if (!InView(p.pos, 0.6f)) continue;
         const float bob = 0.03f * std::sin(time_ * 2.0f + static_cast<float>(i));
         const MeshInfo* mi = static_cast<size_t>(StatsIndex(p.w.st)) < meshes_.size() ? &meshes_[static_cast<size_t>(StatsIndex(p.w.st))] : nullptr;
-        const Mat4 world = gm::Mul(gm::Scaling(1, 1, 1), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z));
+        const Mat4 world = p.dropped ? gm::Mul(gm::RotationY(p.yaw), gm::Translation(p.pos.x, p.pos.y, p.pos.z))
+                                     : gm::Mul(gm::Scaling(1, 1, 1), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z));
         if (mi && mi->handle >= 0) {
             r.DrawMesh(mi->handle, world, mi->colors);
         } else {
@@ -287,7 +288,7 @@ void Game::DrawBots(render::IRenderer& r) {
         // rifle in the hands
         const int gi = botGunMesh_[b.team & 1];
         const Mat4 gunWorld = gm::Mul(rig.gun, place);
-        if (!(b.severed & kCutArmR) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
+        if (!(b.severed & kCutArmR) && !(!b.alive && b.dropped) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(gi)];
             r.DrawMesh(mi.handle, gunWorld, mi.colors);
             if (b.alive && b.flash > 0.0f) {

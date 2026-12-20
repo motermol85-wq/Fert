@@ -51,6 +51,9 @@ struct Pickup {
     WeaponInstance home;
     bool present = true;
     float respawn = 0.0f;
+    bool dropped = false;  // a weapon that fell from a dead bot: no respawn, it vanishes after a while
+    float life = 0.0f;
+    float yaw = 0.0f;
 };
 
 struct Supply {  // medkit or grenade crate lying on the map
@@ -91,6 +94,7 @@ struct Bot {
     float x = 0, z = 0, yaw = 0;
     int hp = 100;
     bool alive = true;
+    bool dropped = false;   // its weapon already fell on the floor
     float deadT = 0, shootCd = 0, aim = 0, alert = 0, flash = 0, hitFlash = 0;
     int path = 0, wp = 0, dir = 1;  // path < 0: stands still
     float homeX = 0, homeZ = 0;
@@ -347,6 +351,8 @@ private:
     // blood and wounds
     void SpawnBlood(Float3 p, Float3 dir, int count, float speed, float spread);
     void SpawnMist(Float3 p, Float3 dir, int count);
+    void DropWeapon(Bot& b);
+    bool CorpseRay(const Bot& b, Float3 o, Float3 d, float maxT, float& t, int& part) const;
     void BloodPuffs(Float3 p, Float3 dir, int count, float scale);
     void SpawnChunks(Float3 p, Float3 dir, int count, bool brain = false);
     Mat4 BotPlace(const Bot& b) const;
