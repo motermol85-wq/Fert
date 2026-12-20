@@ -403,6 +403,7 @@ private:
     void EjectCasing();
     void FinishBleedOut(Bot& b);
     float VoiceGain(const Bot& b) const;
+    Snd PickCry(int mode);  // 0 pain/clutch, 1 death, 2 moan: scream, plea (help / no no / stop please) or yelp
     bool BotStep(Bot& b, float ang, float dist);
     void DrawViewmodel(render::IRenderer& r);
 

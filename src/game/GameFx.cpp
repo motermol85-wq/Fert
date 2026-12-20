@@ -306,7 +306,7 @@ void Game::KillByBlast(Bot& b, Float3 dir, float power) {
     if (cut) Sever(b, cut, dir, 4.0f + 6.0f * power, (cut & kCutHead) && Rand() < 0.5f);
     SpawnBlood({b.x, 1.0f, b.z}, dir, 30, 5.0f, 1.8f);
     AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.5f, true);
-    if (Rand() < 0.7f) Emit(Snd::Scream, VoiceGain(b));
+    if (Rand() < 0.8f) Emit(PickCry(1), VoiceGain(b));
     char buf[48];
     std::snprintf(buf, sizeof(buf), "BOT %d BLOWN UP +$300", b.id);
     PushFeed(buf);

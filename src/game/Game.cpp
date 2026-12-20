@@ -901,7 +901,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             b.writhePhase = Rand() * 6.0f;
             b.moanT = 0.25f;
             b.bled = false;
-            if (!head && Rand() < 0.7f) Emit(Snd::Scream, VoiceGain(b));
+            if (!head && Rand() < 0.8f) Emit(PickCry(1), VoiceGain(b));
             b.x += d.x * 0.12f;
             b.z += d.z * 0.12f;
             ++kills_;
@@ -942,7 +942,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             // not dead: the wound hurts. Throat shots bleed out, limbs and body make the bot clutch the spot.
             if (partIdx == kNeckPart) StartClutch(b, partIdx, true);
             else if (partIdx != 3 && Rand() < 0.8f) StartClutch(b, partIdx, false);
-            else Emit(Snd::Yelp, VoiceGain(b) * 0.8f);
+            else Emit(PickCry(0), VoiceGain(b) * 0.9f);
         }
     }
 }
@@ -1028,6 +1028,17 @@ float Game::FloorBelow2(Float3 p) const {
     return g;
 }
 
+Snd Game::PickCry(int mode) {
+    const float r = Rand();
+    const Snd screams[3] = {Snd::Scream, Snd::Scream2, Snd::CryNo};
+    const Snd pleas[6] = {Snd::Help, Snd::Help2, Snd::NoNo, Snd::NoNo2, Snd::StopPlease, Snd::StopPlease2};
+    auto plea = [&]() { return pleas[static_cast<int>(Rand() * 5.99f)]; };
+    auto scream = [&]() { return screams[static_cast<int>(Rand() * 2.99f)]; };
+    if (mode == 1) return r < 0.55f ? scream() : plea();       // dying: screams and begging
+    if (mode == 2) return r < 0.5f ? plea() : Snd::Groan;      // lying wounded
+    return r < 0.3f ? scream() : (r < 0.75f ? plea() : Snd::Yelp);  // hit
+}
+
 float Game::VoiceGain(const Bot& b) const {
     const float dx = b.x - body_.x, dz = b.z - body_.z;
     return std::clamp(1.15f - std::sqrt(dx * dx + dz * dz) / 32.0f, 0.12f, 1.0f);
@@ -1053,7 +1064,7 @@ void Game::StartClutch(Bot& b, int part, bool neck) {
         b.spurtPulse = 0.0f;
         b.moanT = 0.0f;
         b.crouchWant = 0.0f;
-        Emit(Snd::Scream, VoiceGain(b) * 0.7f);
+        Emit(Rand() < 0.7f ? PickCry(1) : Snd::CryNo, VoiceGain(b) * 0.8f);
         return;
     }
     b.state = kBotClutch;
@@ -1061,7 +1072,7 @@ void Game::StartClutch(Bot& b, int part, bool neck) {
     b.grab = (part == 4 || part == 5) ? 2 : (part == 0 || part == 1) ? 3 : 4;
     b.crouchWant = (b.grab == 3) ? 0.7f : 0.0f;
     b.limp = b.grab == 3 ? 6.0f : 0.0f;
-    Emit(Rand() < 0.6f ? Snd::Scream : Snd::Yelp, VoiceGain(b));
+    Emit(PickCry(0), VoiceGain(b));
 }
 
 // A bot that was shot through the throat finally collapses.
@@ -1117,7 +1128,7 @@ void Game::UpdateBots(float dt) {
                 if (b.moanT <= 0.0f) {
                     b.moanT = (b.bled ? 1.5f : 1.7f) + Rand() * 0.8f;
                     if (b.severed & kCutHead) Emit(Snd::Splat, 0.5f);  // no head, no voice: only wet convulsions
-                    else Emit(b.bled ? Snd::Gurgle : (Rand() < 0.3f ? Snd::Scream : Snd::Groan), VoiceGain(b) * 0.85f);
+                    else Emit(b.bled ? Snd::Gurgle : PickCry(2), VoiceGain(b) * 0.85f);
                 }
                 if (b.bled) {
                     b.bleedT -= dt;
@@ -1267,7 +1278,7 @@ void Game::UpdateBots(float dt) {
                 }
             }
             if (!moved) b.stateT = 0.0f;
-            if (Rand() < dt * 0.5f) Emit(Snd::Yelp, VoiceGain(b) * 0.7f);
+            if (Rand() < dt * 0.5f) Emit(PickCry(0), VoiceGain(b) * 0.75f);
             if (b.stateT <= 0.0f || dist > 28.0f) {
                 b.state = kBotHide;
                 b.stateT = 3.0f + Rand() * 3.0f;
