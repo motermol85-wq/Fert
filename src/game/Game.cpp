@@ -81,6 +81,12 @@ void Game::Reset() {
     screen_ = 0;
     Respawn();
 
+    InitSupplies();
+    puffs_.clear();
+    casings_.clear();
+    blastFlash_ = 0;
+    fly_ = false;
+
     // one pickup per weapon on the armory tables
     pickups_.clear();
     for (size_t i = 0; i < map_.pickupSpots.size() && i < kWeaponStatsCount; ++i) {
@@ -103,6 +109,7 @@ void Game::Reset() {
         b.z = b.homeZ = map_.patrols[pi].points[0].z;
         b.yaw = Rand() * 6.28f;
         b.phase = Rand() * 6.28f;
+        b.brave = Rand();
         bots_.push_back(b);
     }
 }
@@ -403,7 +410,7 @@ void Game::SpawnMist(Float3 p, Float3 dir, int count) {
 }
 
 // flesh and bone fragments thrown out of a wound
-void Game::SpawnChunks(Float3 p, Float3 dir, int count) {
+void Game::SpawnChunks(Float3 p, Float3 dir, int count, bool brain) {
     if (!cfg_.blood) return;
     for (int i = 0; i < count; ++i) {
         if (drops_.size() >= 380) drops_.erase(drops_.begin());
@@ -416,6 +423,7 @@ void Game::SpawnChunks(Float3 p, Float3 dir, int count) {
         d.chunk = true;
         const float k = Rand();
         d.col = k < 0.55f ? Float3{0.50f, 0.07f, 0.07f} : (k < 0.8f ? Float3{0.66f, 0.26f, 0.22f} : Float3{0.80f, 0.76f, 0.64f});
+        if (brain && k < 0.35f) d.col = {0.74f, 0.46f, 0.46f};  // brain matter
         drops_.push_back(d);
     }
 }
@@ -561,7 +569,7 @@ Mat4 Game::BotPlace(const Bot& b) const {
 }
 
 // Cuts the parts in `mask` off a bot (pose as it is right now) and throws them away as gibs.
-void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force) {
+void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
     if (!cfg_.blood) return;
     mask &= ~b.severed;
     if (!mask) return;
@@ -589,6 +597,19 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force) {
         b.stump[bi] = cut;
         b.severed |= bit;
 
+        if (burst && bit == kCutHead) {  // the head is destroyed: no head flies off, a cloud of gore does
+            const Float3 hp = gm::TransformPoint(place, cl);
+            SpawnBlood(hp, dir, 46, 6.5f, 2.0f);
+            SpawnBlood(hp, {0, 1, 0}, 30, 5.0f, 1.8f);
+            SpawnBlood(hp, {-dir.x, 0.3f, -dir.z}, 20, 3.0f, 1.2f);
+            SpawnChunks(hp, dir, 30, true);
+            SpawnMist(hp, dir, 60);
+            SpawnMist(hp, {0, 1, 0}, 30);
+            for (int k = 0; k < 3; ++k) AddBloodDecal({hp.x + dir.x * (1.0f + k), 0.0f, hp.z + dir.z * (1.0f + k)}, 1, 1.0f, 0.25f, true);
+            b.spurt = 7.0f;
+            b.spurtPulse = 0.0f;
+            continue;
+        }
         Gib g;
         const Float3 cw = gm::TransformPoint(place, cl);
         const Mat4 toLocal = gm::Mul(place, gm::Translation(-cw.x, -cw.y, -cw.z));
@@ -885,7 +906,8 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
                     if (over >= 70.0f && Rand() < 0.5f) cut |= kCutHead;
                     break;
             }
-            if (cut) Sever(b, cut, d, 3.0f + std::min(over, 80.0f) * 0.05f);
+            const bool burst = (cut & kCutHead) && partIdx == 3 && (damage >= 55 || Rand() < 0.55f);
+            if (cut) Sever(b, cut, d, 3.0f + std::min(over, 80.0f) * 0.05f, burst);
             char buf[48];
             std::snprintf(buf, sizeof(buf), head ? "HEADSHOT! BOT %d +$300" : "BOT %d ELIMINATED +$300", b.id);
             PushFeed(buf);
@@ -915,16 +937,21 @@ void Game::Fire() {
     // recoil: climbs while the trigger is held, with a drifting side pattern
     sinceShot_ = 0.0f;
     const float climb = 1.0f + std::min(recoilShots_, 10) * 0.06f;
-    const float kick = st.kick * climb * (1.0f - 0.35f * SmoothStep(adsT_)) * (1.0f - 0.38f * SmoothStep(crouchT_));
+    const float kick = st.kick * 1.2f * climb * (1.0f - 0.35f * SmoothStep(adsT_)) * (1.0f - 0.38f * SmoothStep(crouchT_));
     ++recoilShots_;
     bloom_ = std::min(bloom_ + st.kick * 0.3f, 3.0f);
     punch_ = std::min(punch_ + kick * kDeg, 14.0f * kDeg);
     const float pattern = std::sin(static_cast<float>(recoilShots_) * 1.3f);
     punchYaw_ += (pattern * 0.45f + (Rand() - 0.5f) * 0.55f) * kick * 0.6f * kDeg;
-    trauma_ = std::min(1.0f, trauma_ + 0.05f + st.kick * 0.012f);
+    trauma_ = std::min(1.0f, trauma_ + 0.09f + st.kick * 0.02f);
     kickAnim_ = 1.0f;
-    kickZ_ = std::min(1.0f, kickZ_ + 0.6f);
-    flash_ = 0.05f;
+    kickZ_ = std::min(1.0f, kickZ_ + 0.85f);
+    jitX_ += (Rand() - 0.5f) * 0.05f * (1.0f - 0.5f * SmoothStep(adsT_));
+    jitY_ += (0.3f + Rand() * 0.7f) * 0.035f * (1.0f - 0.5f * SmoothStep(adsT_));
+    swayRoll_ += (Rand() - 0.5f) * 0.10f;
+    flash_ = 0.06f;
+    muzzleSmoke_ = true;
+    EjectCasing();
 }
 
 void Game::Melee() {
@@ -935,7 +962,7 @@ void Game::Melee() {
 }
 
 void Game::DamagePlayer(int amount, float sourceAngle) {
-    if (!alive_) return;
+    if (!alive_ || fly_) return;
     if (armor_ > 0) {  // vest takes half of the damage
         const int absorbed = std::min(armor_, amount / 2);
         armor_ -= absorbed;
@@ -962,6 +989,16 @@ void Game::DamagePlayer(int amount, float sourceAngle) {
         bleed_ = 0;
         PushFeed("YOU WERE ELIMINATED");
     }
+}
+
+float Game::FloorBelow2(Float3 p) const {
+    float g = 0.0f;
+    for (const Aabb& b : map_.solids) {
+        if (b.y1 > p.y + 0.15f) continue;
+        if (p.x < b.x0 || p.x > b.x1 || p.z < b.z0 || p.z > b.z1) continue;
+        g = std::max(g, b.y1);
+    }
+    return g;
 }
 
 float Game::VoiceGain(const Bot& b) const {
@@ -1127,7 +1164,7 @@ void Game::UpdateBots(float dt) {
         };
 
         bool sees = false;
-        if (alive_ && dist < 35.0f && (b.alert > 0.0f || std::fabs(diff) < 1.4f))
+        if (alive_ && !fly_ && dist < 35.0f && (b.alert > 0.0f || std::fabs(diff) < 1.4f))
             sees = LineOfSight(map_.solids, {b.x, 1.55f, b.z}, {pe.x, pe.y - 0.1f, pe.z});
 
         bool busy = false;
@@ -1479,7 +1516,7 @@ void Game::Update(float dt, InputState& in) {
             pitch_ = -0.04f;
         }
         if (in.tap) HandlePauseTap(in.tapX, in.tapY);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
         in.selectEdge = -1;
         return;
     }
@@ -1518,6 +1555,35 @@ void Game::Update(float dt, InputState& in) {
 
     UpdateBots(dt);
     UpdateBlood(dt);
+    UpdateGrenades(dt);
+    UpdatePuffs(dt);
+    UpdateSupplies(dt);
+    blastFlash_ = std::max(0.0f, blastFlash_ - dt * 1.4f);
+    jitX_ *= std::max(0.0f, 1.0f - dt * 14.0f);
+    jitY_ *= std::max(0.0f, 1.0f - dt * 14.0f);
+    for (size_t i = 0; i < casings_.size();) {  // brass tumbles, bounces on the floor and clinks
+        Casing& k = casings_[i];
+        k.life -= dt;
+        k.v.y -= 16.0f * dt;
+        k.p = {k.p.x + k.v.x * dt, k.p.y + k.v.y * dt, k.p.z + k.v.z * dt};
+        k.rot = {k.rot.x + k.w.x * dt, k.rot.y + k.w.y * dt, k.rot.z + k.w.z * dt};
+        const float fl = FloorBelow2(k.p) + 0.01f;
+        if (k.p.y < fl) {
+            k.p.y = fl;
+            if (!k.clinked && k.v.y < -1.0f) {
+                k.clinked = true;
+                Emit(Snd::Casing, 0.35f);
+            }
+            k.v = {k.v.x * 0.45f, std::fabs(k.v.y) * 0.3f, k.v.z * 0.45f};
+            k.w = {k.w.x * 0.4f, k.w.y * 0.4f, k.w.z * 0.4f};
+        }
+        if (k.life <= 0.0f) {
+            casings_[i] = casings_.back();
+            casings_.pop_back();
+            continue;
+        }
+        ++i;
+    }
 
     // look speed (for the weapon sway): smoothed rate of the yaw / pitch the player applied
     {
@@ -1543,7 +1609,7 @@ void Game::Update(float dt, InputState& in) {
         scoped_ = 0;
         UpdateCamera(dt, 0.0f);
         if (deadT_ > 2.5f) Respawn();
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
         in.selectEdge = -1;
         return;
     }
@@ -1577,6 +1643,13 @@ void Game::Update(float dt, InputState& in) {
         crouchWant = false;
         crouchToggle_ = false;
     }
+    if (in.flyEdge) {
+        fly_ = !fly_;
+        body_.vy = 0.0f;
+        velX_ = velZ_ = 0.0f;
+        PushFeed(fly_ ? "FLY MODE ON - BOTS IGNORE YOU" : "FLY MODE OFF");
+    }
+    if (in.grenadeEdge) ThrowGrenade();
     crouchT_ = Approach(crouchT_, crouchWant ? 1.0f : 0.0f, dt / 0.16f);
     const float crouchS = SmoothStep(crouchT_);
     const bool sprinting = body_.onGround && inLen > 0.93f && in.moveZ > 0.4f && sprintBlock_ <= 0.0f && adsT_ < 0.2f && crouchT_ < 0.3f;
@@ -1600,7 +1673,19 @@ void Game::Update(float dt, InputState& in) {
     }
 
     // ---- movement with inertia ----
-    {
+    if (fly_) {  // test mode: free flight through everything
+        const Float3 vd = ViewDir();
+        const Float3 rt = gm::Normalize(gm::Cross({0, 1, 0}, vd));
+        const float mx = in.moveX, mz = in.moveZ;
+        const float sp = (inLen > 0.93f ? 20.0f : 9.0f);
+        body_.x += (vd.x * mz + rt.x * mx) * sp * dt;
+        body_.y += (vd.y * mz) * sp * dt + ((in.jumpHeld ? 7.0f : 0.0f) - ((in.crouchHeld || crouchT_ > 0.5f) ? 7.0f : 0.0f)) * dt;
+        body_.z += (vd.z * mz + rt.z * mx) * sp * dt;
+        body_.y = std::clamp(body_.y, -6.0f, 60.0f);
+        body_.vy = 0.0f;
+        body_.onGround = false;
+        velX_ = velZ_ = 0.0f;
+    } else {
         float target = 0.0f;
         if (inLen > 0.05f) {
             if (sprinting) target = 6.3f * st.speed;
@@ -1723,7 +1808,7 @@ void Game::Update(float dt, InputState& in) {
         }
     }
 
-    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
+    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
     in.selectEdge = -1;
 }
 

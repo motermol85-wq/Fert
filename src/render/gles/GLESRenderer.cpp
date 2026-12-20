@@ -1,5 +1,6 @@
 #include "render/gles/GLESRenderer.h"
 
+#include <cstdio>
 #include <android/native_window.h>
 
 #include <algorithm>
@@ -17,6 +18,73 @@ namespace render {
 namespace {
 
 // Colours are sRGB; lighting is done in linear space and converted back at the end.
+const char* kVSfx = R"(#version 300 es
+uniform mat4 uVP;
+uniform vec3 uC;
+uniform vec3 uR;
+uniform vec3 uU;
+uniform float uS;
+out vec2 vUv;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)) * 2.0 - 1.0;
+    vUv = c;
+    vec3 p = uC + (uR * c.x + uU * c.y) * uS;
+    gl_Position = uVP * vec4(p, 1.0);
+}
+)";
+
+const char* kFSfx = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform vec4 uCol;
+uniform float uSeed;
+uniform int uKind;
+out vec4 oColor;
+float h(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + uSeed * 0.0137);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
+}
+void main() {
+    float r = length(vUv);
+    if (r >= 1.0) discard;
+    float a;
+    vec3 col = uCol.rgb;
+    if (uKind == 2) {  // sky cloud: flattened, fractal edge, bright top and grey underside
+        vec2 q = vec2(vUv.x, vUv.y * 2.2);
+        float env = 1.0 - dot(q, q);
+        if (env <= 0.0) discard;
+        vec2 p = vUv * vec2(2.2, 1.6) + uSeed;
+        float n = noise(p) * 0.55;
+        n += noise(p * 2.07 + 3.1) * 0.275;
+        n += noise(p * 4.28 + 7.3) * 0.1375;
+        n += noise(p * 8.86 + 1.7) * 0.07;
+        float d = n * 1.35 + env * 0.75 - 0.62;
+        a = smoothstep(0.0, 0.42, d) * uCol.a;
+        float light = clamp(0.52 + vUv.y * 0.55 + (n - 0.45) * 0.9 + d * 0.35, 0.0, 1.0);
+        col = mix(uCol.rgb * vec3(0.50, 0.55, 0.66), uCol.rgb * vec3(1.0, 0.99, 0.96), light);
+    } else if (uKind == 3) {  // sun / sky glow
+        a = pow(1.0 - r, 2.2) * uCol.a;
+    } else if (uKind == 0) {  // smoke: ragged edge, darker towards the rim
+        float n = noise(vUv * 2.6 + uSeed) * 0.6 + noise(vUv * 5.3 - uSeed) * 0.4;
+        float edge = 1.0 - smoothstep(0.35 + 0.25 * n, 1.0, r + (n - 0.5) * 0.35);
+        a = edge * uCol.a;
+        col *= 0.82 + 0.28 * n;
+    } else {  // fire: hot yellow-white core fading to the colour at the rim
+        float n = noise(vUv * 3.5 + uSeed);
+        float core = 1.0 - smoothstep(0.0, 0.85, r + (n - 0.5) * 0.3);
+        a = core * core * uCol.a;
+        col = mix(col, vec3(1.0, 0.95, 0.7), core * core);
+    }
+    oColor = vec4(col, a);
+}
+)";
+
 const char* kVS3d = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNrm;
@@ -245,6 +313,7 @@ GLuint GLESRenderer::Compile(GLenum type, const char* src) {
         char log[1024] = {};
         glGetShaderInfoLog(s, sizeof(log) - 1, nullptr, log);
         core::Log("GLES shader compile failed: %s", log);
+        std::fprintf(stderr, "GLES shader compile failed: %s\n", log);
         glDeleteShader(s);
         return 0;
     }
@@ -276,6 +345,8 @@ GLuint GLESRenderer::Link(const char* vs, const char* fs) {
 bool GLESRenderer::BuildResources() {
     prog3d_ = Link(kVS3d, kFS3d);
     prog2d_ = Link(kVS2d, kFS2d);
+    progFx_ = Link(kVSfx, kFSfx);
+    glGenVertexArrays(1, &vaoFx_);
     if (!prog3d_ || !prog2d_) return false;
 
     uWorld_ = glGetUniformLocation(prog3d_, "uWorld");
@@ -287,6 +358,14 @@ bool GLESRenderer::BuildResources() {
     uUnlit_ = glGetUniformLocation(prog3d_, "uUnlit");
     uAlpha_ = glGetUniformLocation(prog3d_, "uAlpha");
     uShade_ = glGetUniformLocation(prog3d_, "uShade");
+    fxVP_ = glGetUniformLocation(progFx_, "uVP");
+    fxC_ = glGetUniformLocation(progFx_, "uC");
+    fxR_ = glGetUniformLocation(progFx_, "uR");
+    fxU_ = glGetUniformLocation(progFx_, "uU");
+    fxS_ = glGetUniformLocation(progFx_, "uS");
+    fxCol_ = glGetUniformLocation(progFx_, "uCol");
+    fxSeed_ = glGetUniformLocation(progFx_, "uSeed");
+    fxKind_ = glGetUniformLocation(progFx_, "uKind");
     uBMin_ = glGetUniformLocation(prog3d_, "uBMin");
     uBMax_ = glGetUniformLocation(prog3d_, "uBMax");
     uBoxN_ = glGetUniformLocation(prog3d_, "uBoxN");
@@ -444,6 +523,8 @@ void GLESRenderer::SetCamera(const Mat4& view, const Mat4& proj, const Float3& e
     Mat4 p = proj;
     for (int r = 0; r < 4; ++r) p.m[r * 4 + 2] = 2.0f * proj.m[r * 4 + 2] - proj.m[r * 4 + 3];
     viewProj_ = Mul(view, p);
+    camRight_ = {view.m[0], view.m[4], view.m[8]};
+    camUp_ = {view.m[1], view.m[5], view.m[9]};
     eye_ = eye;
     mode_ = 0;  // uniforms are re-uploaded on the next 3D draw
 }
@@ -549,6 +630,36 @@ void GLESRenderer::SetInteriors(const float (*regions)[4], int count) {
         }
     }
     mode_ = (mode_ == 2) ? 2 : 0;  // re-upload on the next 3D draw
+}
+
+void GLESRenderer::DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) {
+    if (!ready_ || !inFrame_ || !progFx_) return;
+    FlushRects();
+    if (mode_ != 4) {
+        glUseProgram(progFx_);
+        glUniformMatrix4fv(fxVP_, 1, GL_FALSE, viewProj_.m);
+        glUniform3f(fxR_, camRight_.x, camRight_.y, camRight_.z);
+        glUniform3f(fxU_, camUp_.x, camUp_.y, camUp_.z);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_STENCIL_TEST);
+        glEnable(GL_BLEND);
+        glBindVertexArray(vaoFx_);
+        mode_ = 4;
+        fxBlend_ = -1;
+    }
+    if (fxBlend_ != static_cast<int>(mode)) {
+        glBlendFunc(GL_SRC_ALPHA, mode == Blend::Add ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+        fxBlend_ = static_cast<int>(mode);
+    }
+    glUniform3f(fxC_, center.x, center.y, center.z);
+    glUniform1f(fxS_, size);
+    glUniform4f(fxCol_, rgba[0], rgba[1], rgba[2], rgba[3]);
+    glUniform1f(fxSeed_, seed);
+    glUniform1i(fxKind_, kind);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void GLESRenderer::DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {

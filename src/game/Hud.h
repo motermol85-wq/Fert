@@ -8,7 +8,7 @@ namespace game {
 
 class Game;
 
-enum class Btn { Fire, Jump, Reload, Use, Slot0, Slot1, Slot2, Buy, Aim, Pause, Crouch, Count };
+enum class Btn { Fire, Jump, Reload, Use, Slot0, Slot1, Slot2, Buy, Aim, Pause, Crouch, Grenade, Fly, Count };
 constexpr int kBtnCount = static_cast<int>(Btn::Count);
 
 struct HudButton {

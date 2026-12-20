@@ -240,6 +240,8 @@ void PressButton(App& a, game::Btn b) {
         case Btn::Buy: a.input.buyEdge = true; break;
         case Btn::Aim: a.input.aimEdge = true; break;
         case Btn::Crouch: a.input.crouchEdge = true; break;
+        case Btn::Grenade: a.input.grenadeEdge = true; break;
+        case Btn::Fly: a.input.flyEdge = true; break;
         case Btn::Pause: a.input.pauseEdge = true; break;
         default: break;
     }

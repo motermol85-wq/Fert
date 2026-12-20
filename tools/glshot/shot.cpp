@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
         {"ware", 0, 14, 0.0f, 0.0f},           {"wareIn", 0, 18, 0.2f, -0.05f},
         {"plat", 24, -4, 1.5708f, 0.0f},       {"north", 0, 4, 3.14159f, 0.0f},
         {"fuel", 31, 15, 0.0f, 0.0f},          {"bridge", -2, -1, 0.1f, 0.15f},
+        {"sky", 0, -26, 0.3f, 0.45f},          {"sky2", 0, -26, 3.2f, 0.25f},   {"pole", -9.5f, -3, 3.1416f, 0.12f},   {"pole2", 20, 5, 1.5708f, 0.1f},
     };
     {   // gore scenes: a bot shot dead with limbs torn off, then a few ticks of physics
         auto& bots = g.TestBots();
@@ -45,7 +46,10 @@ int main(int argc, char** argv) {
         struct Gore { const char* name; unsigned mask; float t; float kill; };
         const Gore gore[] = {{"gore0", 1u, 0.25f, 0}, {"gore1", 1u | 4u, 0.9f, 0}, {"gore2", 1u | 2u | 16u, 2.5f, 0},
                              {"die0", 0, 0.15f, 1}, {"die1", 0, 0.35f, 1}, {"die2", 0, 0.60f, 1}, {"die3", 0, 1.3f, 1},
-                             {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1}};
+                             {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
+                             {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
+                             {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
+                             {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -61,7 +65,12 @@ int main(int argc, char** argv) {
             game::Body& body = gg.TestBody();
             body.x = 0.5f; body.y = 0; body.z = -22.3f;
             gg.TestSetView(-0.10f, -0.50f);
-            if (gr.kill != 0) gg.TestKill(0, gr.kill);
+            if (gr.kill == 100) { gg.TestBots().clear(); gg.TestExplode({1.5f, 0.2f, -17.0f}); }
+            else if (gr.kill == 101) { gg.TestCast({0.0f, 1.50f, -22.3f}, {0.0f, 0.0f, 1.0f}, 28); }
+            else if (gr.kill == 102) { gg.TestSetView(0.0f, 0.0f); for (int i = 0; i < 90; ++i) { game::InputState c0; gg.Update(1.0f / 64.0f, c0); } game::InputState fi; fi.fireEdge = true; gg.Update(1.0f / 64.0f, fi); }
+            else if (gr.kill == 103) { body.x = -10.0f; body.z = -21.0f; gg.TestSetView(0.0f, -0.25f); }
+            else if (gr.kill == 104) { gg.TestBurst(0); }
+            else if (gr.kill != 0) gg.TestKill(0, gr.kill);
             if (gr.mask) gg.TestSever(0, gr.mask);
             for (int i = 0; i < static_cast<int>(gr.t * 64); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
             gg.TestSnapEye();

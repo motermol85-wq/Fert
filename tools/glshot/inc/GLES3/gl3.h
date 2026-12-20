@@ -13,6 +13,7 @@ typedef unsigned char GLboolean; typedef char GLchar; typedef ptrdiff_t GLsizeip
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_RGBA 0x1908
 #define GL_TRIANGLES 0x0004
+#define GL_TRIANGLE_STRIP 0x0005
 #define GL_VERTEX_SHADER 0x8B31
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_COMPILE_STATUS 0x8B81
@@ -53,7 +54,7 @@ const unsigned char* glGetString(GLenum); GLint glGetUniformLocation(GLuint, con
 void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*); void glStencilFunc(GLenum, GLint, GLuint);
 void glStencilMask(GLuint); void glStencilOp(GLenum, GLenum, GLenum); void glUniform1f(GLint, GLfloat);
 void glUniform2f(GLint, GLfloat, GLfloat); void glUniform3f(GLint, GLfloat, GLfloat, GLfloat);
-void glUniform1i(GLint, GLint); void glUniform3fv(GLint, GLsizei, const GLfloat*); void glUniform4fv(GLint, GLsizei, const GLfloat*);
+void glUniform4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat); void glUniform1i(GLint, GLint); void glUniform3fv(GLint, GLsizei, const GLfloat*); void glUniform4fv(GLint, GLsizei, const GLfloat*);
 void glUniformMatrix3fv(GLint, GLsizei, GLboolean, const GLfloat*); void glUniformMatrix4fv(GLint, GLsizei, GLboolean, const GLfloat*);
 void glUseProgram(GLuint); void glVertexAttrib1f(GLuint, GLfloat);
 void glVertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*); void glViewport(GLint, GLint, GLsizei, GLsizei);

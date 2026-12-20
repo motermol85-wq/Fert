@@ -89,6 +89,10 @@ public:
         (void)boxes; (void)count;
     }
     virtual void SetBrightness(float b) { (void)b; }
+    // Soft round camera-facing sprite (smoke, fire, muzzle flash). kind 0: billowing smoke, 1: hot fire / flash core.
+    virtual void DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) {
+        (void)center; (void)size; (void)rgba; (void)seed; (void)kind; (void)mode;
+    }
     // Changes the camera in the middle of a frame (e.g. a separate projection for the weapon model).
     virtual void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {
         (void)view; (void)proj; (void)eye;

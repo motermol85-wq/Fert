@@ -18,6 +18,7 @@ add_library(gamedata STATIC
     src/game/Audio.cpp
     src/game/BotModel.cpp
     src/game/Game.cpp
+    src/game/GameFx.cpp
     src/game/GameRender.cpp
     src/game/Hud.cpp
     src/game/Map.cpp

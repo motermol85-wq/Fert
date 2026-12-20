@@ -30,6 +30,7 @@ public:
     int CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) override;
     void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid = false) override;
     void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) override;
+    void DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) override;
     void SetOccluders(const float (*boxes)[6], int count) override;
     void SetBrightness(float b) override;
     void SetInteriors(const float (*regions)[4], int count) override;
@@ -63,6 +64,10 @@ private:
     float occMin_[12 * 3] = {}, occMax_[12 * 3] = {};
     int occN_ = 0;
     float exposure_ = 1.0f;
+    GLuint progFx_ = 0, vaoFx_ = 0;
+    GLint fxVP_ = -1, fxC_ = -1, fxR_ = -1, fxU_ = -1, fxS_ = -1, fxCol_ = -1, fxSeed_ = -1, fxKind_ = -1;
+    Float3 camRight_{1, 0, 0}, camUp_{0, 1, 0};
+    int fxBlend_ = -1;
     GLint uBMin_ = -1, uBMax_ = -1, uBoxN_ = -1, uExposure_ = -1;
     float shade_[8] = {1, 1, -1, -1, 1, 1, -1, -1};  // two interior regions; empty by default
 

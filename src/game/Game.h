@@ -29,6 +29,8 @@ struct InputState {
     bool buyEdge = false;                             // BUY button pressed
     bool aimEdge = false;                             // AIM pressed (toggle mode)
     bool crouchEdge = false;                          // CROUCH pressed (toggle mode)
+    bool grenadeEdge = false;                         // THROW pressed
+    bool flyEdge = false;                             // FLY (test mode) pressed
     bool crouchHeld = false;                          // CROUCH held (hold mode)
     bool pauseEdge = false;                           // pause button / back key
     bool tap = false;                                 // a finger went down while a menu is open
@@ -49,6 +51,33 @@ struct Pickup {
     WeaponInstance home;
     bool present = true;
     float respawn = 0.0f;
+};
+
+struct Supply {  // medkit or grenade crate lying on the map
+    Float3 pos{};
+    int kind = 0;  // 0 medkit, 1 grenade
+    bool present = true;
+    float respawn = 0.0f;
+};
+
+struct Grenade {  // thrown, bouncing, fuse burning
+    Float3 p{}, v{};
+    float fuse = 2.2f, spin = 0;
+};
+
+// Soft sprite particle: smoke, fire, sparks, muzzle smoke.
+struct Puff {
+    Float3 p{}, v{};
+    float life = 1, maxLife = 1, s0 = 0.5f, s1 = 1.0f, alpha = 1, seed = 0, drag = 0, buoy = 0, grav = 0;
+    float col[3]{1, 1, 1};
+    int kind = 0;
+    bool add = false;
+};
+
+struct Casing {  // ejected brass
+    Float3 p{}, v{}, rot{}, w{};
+    float life = 0;
+    bool clinked = false;
 };
 
 struct Wound {
@@ -170,6 +199,16 @@ public:
     int Screen() const { return screen_; }           // 0 playing, 1 pause, 2 settings, 3 main menu, 4 how to play
     void OpenMainMenu() { screen_ = 3; menuBack_ = 3; }
     bool Crouching() const { return crouchT_ > 0.5f; }
+    int GrenadeCount() const { return grenadeCount_; }
+    float BlastFlash() const { return blastFlash_; }
+    bool Flying() const { return fly_; }
+    const std::vector<Supply>& Supplies() const { return supplies_; }
+    size_t PuffCount() const { return puffs_.size(); }
+    void TestExplode(Float3 p) { Explode(p); }
+    void TestThrow() { ThrowGrenade(); }
+    std::vector<Supply>& TestSupplies() { return supplies_; }
+    std::vector<Grenade>& TestGrenades() { return thrown_; }
+    void TestSetHp(int hp) { hp_ = hp; }
     float EyeY() const { return eyeY_; }
     float SpreadNow() const { return spreadNow_; }
     float SpeedMs() const { return speedMs_; }
@@ -247,6 +286,8 @@ public:
         b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = dir;
     }
     size_t TestGibs() const { return gibs_.size(); }
+    void TestBurst(size_t bot) { Sever(bots_[bot], kCutHead, {0, 0, 1}, 4.0f, true); }
+    void TestCast(Float3 o, Float3 d, int damage) { CastBullet(o, d, damage, 90.0f, true); }
     void TestSever(size_t bot, unsigned mask) {
         if (bot < bots_.size()) {
             bots_[bot].alive = false;
@@ -306,9 +347,9 @@ private:
     // blood and wounds
     void SpawnBlood(Float3 p, Float3 dir, int count, float speed, float spread);
     void SpawnMist(Float3 p, Float3 dir, int count);
-    void SpawnChunks(Float3 p, Float3 dir, int count);
+    void SpawnChunks(Float3 p, Float3 dir, int count, bool brain = false);
     Mat4 BotPlace(const Bot& b) const;
-    void Sever(Bot& b, unsigned mask, Float3 dir, float force);
+    void Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst = false);
     void UpdateGibs(float dt);
     void DrawGibs(render::IRenderer& r);
     void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
@@ -329,6 +370,20 @@ private:
     void DrawBots(render::IRenderer& r);
     void DrawBlood(render::IRenderer& r);
     void StartClutch(Bot& b, int part, bool neck);
+    void ThrowGrenade();
+    void UpdateGrenades(float dt);
+    void Explode(Float3 pos);
+    void KillByBlast(Bot& b, Float3 dir, float power);
+    void AddPuff(Float3 p, Float3 v, float life, float s0, float s1, float alpha, Float3 col, int kind, bool add, float drag, float buoy, float grav);
+    void UpdatePuffs(float dt);
+    void DrawPuffs(render::IRenderer& r);
+    void DrawSupplies(render::IRenderer& r);
+    void DrawGrenades(render::IRenderer& r);
+    void DrawCasings(render::IRenderer& r);
+    void UpdateSupplies(float dt);
+    void InitSupplies();
+    float FloorBelow2(Float3 p) const;
+    void EjectCasing();
     void FinishBleedOut(Bot& b);
     float VoiceGain(const Bot& b) const;
     bool BotStep(Bot& b, float ang, float dist);
@@ -360,6 +415,16 @@ private:
     int lastStepIdx_ = 0;
     float sprintT_ = 0, sprintBlock_ = 0;
     float crouchT_ = 0;
+    int grenadeCount_ = 3;
+    float throwCd_ = 0;
+    bool fly_ = false;
+    std::vector<Supply> supplies_;
+    std::vector<Grenade> thrown_;
+    std::vector<Puff> puffs_;
+    std::vector<Casing> casings_;
+    Float3 muzzleWorld_{};
+    bool muzzleSmoke_ = false;
+    float jitX_ = 0, jitY_ = 0, blastFlash_ = 0;
     std::vector<uint8_t> rtChosen_;
     bool crouchToggle_ = false;
     int menuBack_ = 1;

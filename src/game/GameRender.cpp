@@ -72,60 +72,33 @@ void Game::DrawSky(render::IRenderer& r, float W, float H) {
     }
 
     const Float3 f = ViewDir();
-    const Float3 right = gm::Normalize(gm::Cross({0, 1, 0}, f));
-    const Float3 up = gm::Cross(f, right);
-
-    // soft clouds drifting slowly across the sky: a few puffs, lit on top and shaded underneath
+    // clouds: soft shader billboards on a far dome (several layers, slow drift), thin haze near the horizon
     {
-        const float th = std::tan(vfov * 0.5f);
-        const float aspect = W / H;
-        struct Cloud { float az, el, size; };
-        static const Cloud kClouds[] = {{0.3f, 0.45f, 1.0f}, {1.5f, 0.35f, 1.3f}, {2.6f, 0.55f, 0.9f}, {3.5f, 0.30f, 1.2f}, {4.5f, 0.50f, 1.0f}, {5.5f, 0.38f, 1.4f}};
-        static const float kPuff[5][3] = {{0.0f, 0.0f, 1.0f}, {-0.9f, 0.12f, 0.7f}, {0.9f, 0.10f, 0.75f}, {-0.35f, -0.20f, 0.6f}, {0.45f, -0.18f, 0.65f}};
+        struct Cloud { float az, el, size, tone; };
+        static const Cloud kClouds[] = {
+            {0.2f, 0.30f, 1.00f, 1.00f}, {0.7f, 0.55f, 0.80f, 0.95f}, {1.2f, 0.22f, 1.25f, 0.92f}, {1.7f, 0.42f, 0.90f, 1.00f},
+            {2.2f, 0.28f, 1.10f, 0.88f}, {2.7f, 0.62f, 0.85f, 0.96f}, {3.2f, 0.20f, 1.30f, 0.90f}, {3.7f, 0.46f, 1.00f, 1.00f},
+            {4.2f, 0.33f, 1.15f, 0.86f}, {4.7f, 0.58f, 0.80f, 0.97f}, {5.2f, 0.24f, 1.30f, 0.90f}, {5.8f, 0.40f, 0.95f, 1.00f},
+            {0.5f, 0.12f, 1.60f, 0.84f}, {2.0f, 0.10f, 1.70f, 0.82f}, {3.4f, 0.11f, 1.60f, 0.84f}, {5.0f, 0.12f, 1.70f, 0.82f},
+            {1.0f, 0.85f, 0.90f, 0.92f}, {4.0f, 0.90f, 0.95f, 0.94f}};
+        const float dist = 240.0f;
+        const Float3 eye_ = CamEye();
+        int idx = 0;
         for (const Cloud& c : kClouds) {
-            const float az = c.az + time_ * 0.006f;
+            const float az = c.az + time_ * 0.004f * (1.0f + 0.3f * static_cast<float>(idx % 3));
             const Float3 dir{std::sin(az) * std::cos(c.el), std::sin(c.el), std::cos(az) * std::cos(c.el)};
-            const float d = gm::Dot(dir, f);
-            if (d < 0.15f) continue;
-            const float px = W * 0.5f + (gm::Dot(dir, right) / d) / (th * aspect) * W * 0.5f;
-            const float py = H * 0.5f - (gm::Dot(dir, up) / d) / th * H * 0.5f;
-            const float unit = 0.085f * H * c.size / std::max(0.5f, d);
-            for (int layer = 0; layer < 2; ++layer) {
-                for (const auto& pf : kPuff) {
-                    const float rad = unit * pf[2];
-                    const float cx = px + pf[0] * unit * 1.6f, cy = py - pf[1] * unit - (layer ? rad * 0.18f : -rad * 0.10f);
-                    const float rr = layer ? rad * 0.82f : rad;
-                    constexpr int kRows = 5;
-                    for (int i = 0; i < kRows; ++i) {
-                        const float y0 = -1.0f + 2.0f * static_cast<float>(i) / kRows, y1 = -1.0f + 2.0f * static_cast<float>(i + 1) / kRows;
-                        const float ym = 0.5f * (y0 + y1);
-                        const float half = std::sqrt(std::max(0.0f, 1.0f - ym * ym)) * rr * 1.5f;
-                        if (layer == 0) rect(cx - half, cy + y0 * rr * 0.75f, half * 2.0f, (y1 - y0) * rr * 0.75f + 0.5f, 0.62f, 0.69f, 0.82f, 0.55f);
-                        else rect(cx - half, cy + y0 * rr * 0.75f, half * 2.0f, (y1 - y0) * rr * 0.75f + 0.5f, 1.0f, 0.99f, 0.96f, 0.70f);
-                    }
-                }
-            }
+            if (gm::Dot(dir, f) < 0.2f) { ++idx; continue; }
+            const float col[4] = {c.tone, c.tone, c.tone * 1.01f, c.el < 0.15f ? 0.55f : 0.92f};
+            r.DrawSprite({eye_.x + dir.x * dist, eye_.y + dir.y * dist, eye_.z + dir.z * dist}, 85.0f * c.size, col, static_cast<float>(idx) * 3.7f, 2,
+                         render::Blend::Alpha);
+            ++idx;
         }
-    }
-
-    // sun glow, only when the sun is in front of the camera
-    const float df = gm::Dot(kSun, f);
-    if (df > 0.08f) {
-        const float th = std::tan(vfov * 0.5f);
-        const float aspect = W / H;
-        const float px = W * 0.5f + (gm::Dot(kSun, right) / df) / (th * aspect) * W * 0.5f;
-        const float py = H * 0.5f - (gm::Dot(kSun, up) / df) / th * H * 0.5f;
-        const float radii[5] = {0.70f, 0.42f, 0.24f, 0.11f, 0.045f};
-        const float alphas[5] = {0.05f, 0.07f, 0.10f, 0.22f, 0.95f};
-        for (int k = 0; k < 5; ++k) {
-            const float rad = radii[k] * H;
-            constexpr int kRows = 10;
-            for (int i = 0; i < kRows; ++i) {
-                const float y0 = -1.0f + 2.0f * static_cast<float>(i) / kRows, y1 = -1.0f + 2.0f * static_cast<float>(i + 1) / kRows;
-                const float ym = 0.5f * (y0 + y1);
-                const float half = std::sqrt(std::max(0.0f, 1.0f - ym * ym)) * rad;
-                rect(px - half, py + y0 * rad, half * 2.0f, (y1 - y0) * rad + 0.5f, 1.0f, 0.93f, 0.78f, alphas[k]);
-            }
+        // sun glow
+        if (gm::Dot(kSun, f) > 0.0f) {
+            const Float3 sp{eye_.x + kSun.x * dist, eye_.y + kSun.y * dist, eye_.z + kSun.z * dist};
+            const float g1[4] = {1.0f, 0.88f, 0.62f, 0.55f}, g2[4] = {1.0f, 0.97f, 0.88f, 1.0f};
+            r.DrawSprite(sp, 190.0f, g1, 0.0f, 3, render::Blend::Add);
+            r.DrawSprite(sp, 22.0f, g2, 0.0f, 3, render::Blend::Add);
         }
     }
 }
@@ -304,7 +277,11 @@ void Game::DrawBots(render::IRenderer& r) {
             r.DrawMesh(mi.handle, gunWorld, mi.colors);
             if (b.alive && b.flash > 0.0f) {
                 const Float3 tip = gm::TransformPoint(gunWorld, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.05f});
-                r.DrawBox(gm::Mul(gm::Scaling(0.2f, 0.2f, 0.3f), gm::Translation(tip.x, tip.y, tip.z)), {1.0f, 0.85f, 0.35f});
+                const float k = std::clamp(b.flash / 0.06f, 0.0f, 1.0f);
+                const float core[4] = {1.0f, 0.78f, 0.35f, 0.95f * k};
+                const float halo[4] = {1.0f, 0.55f, 0.15f, 0.45f * k};
+                r.DrawSprite(tip, 0.9f, halo, b.id * 3.0f + b.flash * 50.0f, 1, Blend::Add);
+                r.DrawSprite(tip, 0.38f, core, b.id * 1.7f, 1, Blend::Add);
             }
         }
     }
@@ -419,8 +396,10 @@ void Game::DrawViewmodel(render::IRenderer& r) {
         rollTilt += std::sin(gm::kPi * t) * 0.6f;
         fwd += std::sin(gm::kPi * t) * 0.18f;
     }
+    pitchTilt -= jitY_ * 1.6f;
+    yawTilt += jitX_ * 1.6f;
     const Mat4 local = gm::Mul(gm::Mul(gm::Mul(gm::RotationZ(rollTilt), gm::RotationX(pitchTilt)), gm::RotationY(yawTilt)),
-                               gm::Translation(off.x + bobX + swayX_, off.y + bobY + down + swayY_ + breathe, off.z + fwd));
+                               gm::Translation(off.x + bobX + swayX_ + jitX_, off.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f, off.z + fwd));
     const Float3 viewDir = ViewDir();
     const Float3 rightV = gm::Normalize(gm::Cross({0, 1, 0}, viewDir));
     const Float3 upV = gm::Cross(viewDir, rightV);
@@ -465,9 +444,20 @@ void Game::DrawViewmodel(render::IRenderer& r) {
 
     if (flash_ > 0.0f && !st.melee) {
         const Float3 tip = gm::TransformPoint(world, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.04f});
-        const float s = 0.05f + 0.05f * Rand();
-        r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(s, s, s * 1.6f), gm::RotationZ(Rand() * 3.0f)), gm::Translation(tip.x, tip.y, tip.z)),
-                  {1.0f, 0.82f, 0.35f});
+        muzzleWorld_ = tip;
+        const float k = std::clamp(flash_ / 0.06f, 0.0f, 1.0f);
+        const float s = (0.10f + 0.08f * Rand()) * (0.6f + 0.4f * k);
+        const float core[4] = {1.0f, 0.78f, 0.35f, 0.95f * k};
+        const float halo[4] = {1.0f, 0.55f, 0.15f, 0.40f * k};
+        r.DrawSprite(tip, s * 3.2f, halo, Rand() * 9.0f, 1, Blend::Add);
+        r.DrawSprite(tip, s, core, Rand() * 9.0f, 1, Blend::Add);
+        // flame jet along the barrel with a couple of side petals
+        const Float3 jet = gm::TransformPoint(world, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.04f + 0.09f * (0.7f + Rand() * 0.6f)});
+        r.DrawSprite(jet, s * 0.75f, core, Rand() * 9.0f, 1, Blend::Add);
+        const float spike = 0.12f + 0.10f * Rand();
+        r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(0.012f, 0.012f, spike), gm::RotationZ(Rand() * 3.0f)),
+                          gm::Mul(gm::Translation(mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.04f + spike * 0.5f), world)),
+                  {1.0f, 0.92f, 0.6f});
     }
 }
 
@@ -501,6 +491,10 @@ void Game::Render(render::IRenderer& r, float W, float H) {
     DrawShadows(r);
     DrawGibs(r);
     DrawBlood(r);
+    DrawSupplies(r);
+    DrawGrenades(r);
+    DrawCasings(r);
+    DrawPuffs(r);
     if (cfg_.shadows) {
         const Float3 sunDir = gm::Normalize({-kSun.x, -kSun.y, -kSun.z});
         int n = 0;

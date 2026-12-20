@@ -56,7 +56,7 @@ void Run(game::Game& g, game::InputState in, float seconds) {
     for (int i = 0; i < static_cast<int>(seconds / kTick); ++i) {
         game::InputState copy = in;
         g.Update(kTick, copy);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
         in.selectEdge = -1;
     }
 }
@@ -348,6 +348,106 @@ int main(int argc, char** argv) {
             CHECK(c.Crouching());
             Run(c, {}, 0.4f);
             CHECK(!c.Crouching());
+        }
+
+        // ---- v5: pain, throat shots, grenades, medkits, fly mode ----
+        {
+            // throat shot: not instant, the bot clutches its neck, bleeds and finally drops
+            game::Game n;
+            game::Bot& nb = OneBot(n, 0.0f, -17.0f);
+            nb.path = -1;
+            Teleport(n, 0.0f, -27.0f, 0.0f);
+            n.TestCast({0.0f, 1.50f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
+            CHECK(n.Bots()[0].alive);
+            CHECK(n.Bots()[0].state == game::kBotNeck);
+            CHECK(n.Bots()[0].grab == 1);
+            Run(n, {}, 2.0f);
+            CHECK(n.Bots()[0].alive && n.Bots()[0].grabAmt > 0.9f);
+            Run(n, {}, 3.5f);
+            CHECK(!n.Bots()[0].alive && n.Bots()[0].bled);
+            CHECK(n.Kills() == 1);
+            Run(n, {}, 1.5f);
+            CHECK(n.Bots()[0].writheT > 0.0f || n.Bots()[0].deadT > 2.0f);
+
+            // leg hit: clutches the thigh and no longer just stands there
+            game::Game l;
+            game::Bot& lb = OneBot(l, 0.0f, -17.0f);
+            lb.path = -1;
+            Teleport(l, 0.0f, -27.0f, 0.0f);
+            for (int tries = 0; tries < 20 && l.Bots()[0].state != game::kBotClutch; ++tries) {
+                lb.hp = 100;
+                lb.state = game::kBotNormal;
+                l.TestCast({0.12f, 0.4f, -27.0f}, {0.0f, 0.0f, 1.0f}, 20);  // 80% chance to clutch
+            }
+            CHECK(l.Bots()[0].alive && l.Bots()[0].state == game::kBotClutch && l.Bots()[0].grab == 3);
+        }
+        {
+            // grenade: kills a nearby bot, hurts the player, leaves smoke
+            game::Game e;
+            game::Bot& eb = OneBot(e, 0.0f, -17.0f);
+            eb.path = -1;
+            Teleport(e, 0.0f, -27.0f, 0.0f);
+            e.TestExplode({0.6f, 0.3f, -17.0f});
+            CHECK(!e.Bots()[0].alive && e.Kills() == 1);
+            CHECK(e.PuffCount() > 40);
+            CHECK(e.Health() == 100);
+            e.TestExplode({0.0f, 0.3f, -25.0f});
+            CHECK(e.Health() < 100);
+
+            game::Game t;
+            t.TestBots().clear();
+            Teleport(t, 0.0f, -27.0f, 0.0f);
+            CHECK(t.GrenadeCount() == 3);
+            game::InputState th;
+            th.grenadeEdge = true;
+            Run(t, th, 0.05f);
+            CHECK(t.GrenadeCount() == 2 && t.TestGrenades().size() == 1);
+            Run(t, {}, 3.0f);
+            CHECK(t.TestGrenades().empty());
+            CHECK(t.PuffCount() > 10);
+        }
+        {
+            // medkits and grenade crates: reachable, heal / refill
+            game::Game m;
+            m.TestBots().clear();
+            int meds = 0, gren = 0;
+            for (const auto& su : m.Supplies()) {
+                (su.kind == 0 ? meds : gren)++;
+                CHECK(!game::Blocked(m.GetMap().solids, su.pos.x, su.pos.y, su.pos.z));
+            }
+            CHECK(meds == 3 && gren == 3);
+            m.TestSetHp(30);
+            const auto sp = m.Supplies()[0].pos;
+            Teleport(m, sp.x, sp.z, 0.0f);
+            Run(m, {}, 0.2f);
+            CHECK(m.Health() == 90 && !m.Supplies()[0].present);
+        }
+        {
+            // fly mode: pass through a wall, bots ignore the player
+            game::Game fl;
+            fl.TestBots().clear();
+            Teleport(fl, 0.0f, -27.0f, 0.0f);
+            game::InputState fi;
+            fi.flyEdge = true;
+            Run(fl, fi, 0.05f);
+            CHECK(fl.Flying());
+            game::InputState mv;
+            mv.moveZ = 1.0f;
+            fl.TestSetView(0.0f, 0.0f);
+            const float z0 = fl.TestBody().z;
+            Run(fl, mv, 1.0f);
+            CHECK(fl.TestBody().z > z0 + 6.0f);
+            Run(fl, fi, 0.05f);
+            CHECK(!fl.Flying());
+        }
+        {
+            // head destroyed: no head flies off, blood and bone chunks instead
+            game::Game hb;
+            game::Bot& bb = OneBot(hb, 0.0f, -17.0f);
+            bb.path = -1;
+            hb.TestBurst(0);
+            CHECK((hb.TestBots()[0].severed & game::kCutHead) != 0);
+            CHECK(hb.TestGibs() == 0);
         }
 
         // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point

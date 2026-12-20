@@ -139,6 +139,8 @@ std::array<HudButton, kBtnCount> HudButtons(float W, float H, float scale) {
     b[7] = {Btn::Buy, W - 0.09f * u, H - 0.72f * u, 0.06f * u, 0.06f * u, true};
     b[8] = {Btn::Aim, W - 0.455f * u, H - 0.30f * u, 0.085f * u * k, 0.085f * u * k, true};
     b[9] = {Btn::Pause, W - 0.76f * u, 0.09f * u, 0.045f * u, 0.045f * u, true};
+    b[11] = {Btn::Grenade, W - 0.255f * u, H - 0.77f * u, 0.058f * u * k, 0.058f * u * k, true};
+    b[12] = {Btn::Fly, W - 0.86f * u, 0.09f * u, 0.045f * u, 0.045f * u, true};
     b[10] = {Btn::Crouch, W - 0.255f * u, H - 0.55f * u, 0.07f * u * k, 0.07f * u * k, true};
     const float hw = 0.10f * u, hh = 0.05f * u, gap = 0.02f * u;
     for (int i = 0; i < 3; ++i)
@@ -231,6 +233,9 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
 
     const Settings& cfg = g.Cfg();
     const bool playing = g.Alive() && !g.AnyMenuOpen();
+
+    // ---- grenade blast: white-out that fades slowly ----
+    if (g.BlastFlash() > 0.02f) ui.Rect(0, 0, W, H, 1.0f, 0.96f, 0.88f, std::min(0.9f, g.BlastFlash() * 0.9f));
 
     // ---- scope (snipers) ----
     if (g.ScopeT() > 0.02f) {
@@ -404,6 +409,15 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         const HudButton& crouch = buttons[10];
         ui.Disc(crouch.cx, crouch.cy, crouch.hw, 0.55f, 0.85f, 0.55f, (in.crouchHeld || g.Crouching()) ? 0.55f : 0.24f);
         Text(ui, "CROUCH", crouch.cx, crouch.cy - 0.007f * u, 0.0026f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& gren = buttons[11];
+        ui.Disc(gren.cx, gren.cy, gren.hw, 0.35f, 0.45f, 0.22f, g.GrenadeCount() > 0 ? 0.5f : 0.18f);
+        Text(ui, "GRENADE", gren.cx, gren.cy - 0.020f * u, 0.0020f * u, 1, 1, 1, 1, 1.0f);
+        char gb[8];
+        std::snprintf(gb, sizeof(gb), "x%d", g.GrenadeCount());
+        Text(ui, gb, gren.cx, gren.cy + 0.002f * u, 0.0042f * u, 1, 1, 1, 0.8f, 1.0f);
+        const HudButton& fly = buttons[12];
+        ui.Disc(fly.cx, fly.cy, fly.hw, 0.3f, 0.6f, 0.95f, g.Flying() ? 0.65f : 0.28f);
+        Text(ui, g.Flying() ? "FLY ON" : "FLY", fly.cx, fly.cy - 0.008f * u, 0.0024f * u, 1, 1, 1, 1, 1.0f);
         const HudButton& pause = buttons[9];
         ui.Disc(pause.cx, pause.cy, pause.hw, 1, 1, 1, 0.22f);
         ui.Rect(pause.cx - 0.016f * u, pause.cy - 0.018f * u, 0.011f * u, 0.036f * u, 1, 1, 1, 0.95f);
