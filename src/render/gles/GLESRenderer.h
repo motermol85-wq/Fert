@@ -31,6 +31,8 @@ public:
     void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid = false) override;
     void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) override;
     void DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) override;
+    bool DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) override;
+    bool fxSurf_ = false;
     void SetOccluders(const float (*boxes)[6], int count) override;
     void SetBrightness(float b) override;
     void SetInteriors(const float (*regions)[4], int count) override;

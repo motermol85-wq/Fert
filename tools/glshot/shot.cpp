@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -73,6 +73,18 @@ int main(int argc, char** argv) {
             else if (gr.kill == 106) { body.x = 0.0f; body.z = -22.2f; gg.TestSetView(3.14159f, 0.0f); body.x = 0.3f; body.z = -22.0f; gg.TestSetView(-0.1f, 0.10f); }
             else if (gr.kill == 107) { body.x = 0.0f; body.z = -22.2f; gg.TestSetView(0.0f, 0.12f); gg.TestCast({0.0f, 1.70f, -22.2f}, {0.0f, 0.0f, 1.0f}, 50); }
             else if (gr.kill == 108) { body.x = 0.4f; body.z = -23.0f; gg.TestSetView(0.0f, -0.42f); gg.TestKill(0, 1.0f); }
+            else if (gr.kill == 109) {
+                body.x = 0.0f; body.z = -26.0f;
+                gg.TestBots().clear();
+                for (int i = 0; i < 9; ++i) {
+                    const float yaw = 3.14159f + (i % 3 - 1) * 0.12f, pit = -0.02f - (i / 3) * 0.10f;
+                    const float cp = std::cos(pit);
+                    gg.TestBloodRay({0.0f, 1.5f, -26.0f}, {std::sin(yaw) * cp, std::sin(pit), std::cos(yaw) * cp}, 0.28f, false);
+                }
+                for (int i = 0; i < 7; ++i) gg.TestBloodRay({0.0f, 1.5f, -26.0f}, {0.12f * (i - 3), -0.55f, -0.5f}, 0.2f + 0.05f * (i % 3), false);
+                gg.TestBloodRay({0.0f, 1.5f, -26.0f}, {0.0f, -0.6f, -0.5f}, 0.7f, true);
+                gg.TestSetView(3.14159f, -0.75f); for (const auto& dd : gg.TestDecals()) if (dd.axis == 1) std::fprintf(stderr, "floor decal %.2f %.3f %.2f sx %.2f\n", dd.pos.x, dd.pos.y, dd.pos.z, dd.sx);
+            }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);
             if (gr.mask) gg.TestSever(0, gr.mask);

@@ -314,10 +314,32 @@ void Game::DrawBlood(render::IRenderer& r) {
         int t = 0;
         for (int i = 0; i < 3; ++i) s[i] = i == d.axis ? 0.006f : (t++ == 0 ? d.sx : d.sz);
         float c[3] = {d.pos.x, d.pos.y, d.pos.z};
-        c[d.axis] += d.sign * 0.009f;
+        c[d.axis] += d.sign * (d.axis == 1 ? 0.02f : 0.012f);
         const float age = std::min(1.0f, ((d.grow > 0.0f || d.sx > 0.3f ? 70.0f : 45.0f) - d.life) / 30.0f);  // blood darkens as it dries
         const Float3 col{0.40f - 0.24f * age, 0.020f + 0.008f * age, 0.020f + 0.003f * age};
         const float alpha = 0.92f * std::min(1.0f, d.life / 4.0f);
+        {   // round splat with satellite drops, drips down walls, glossy pools (the renderer draws it procedurally)
+            const float seed = std::fmod(std::fabs(d.pos.x * 12.9898f + d.pos.z * 78.233f + d.pos.y * 37.7f), 97.0f);
+            const float fresh = 1.0f - age;
+            const float rgba[4] = {0.50f - 0.30f * age, 0.018f + 0.006f * age, 0.016f + 0.004f * age, alpha};
+            (void)fresh;
+            Float3 u, v;
+            int kind;
+            if (d.axis == 1) {
+                const float ca = std::cos(seed), sa = std::sin(seed);
+                const bool pool = std::max(d.sx, d.sz) >= 0.24f;
+                const float k = pool ? 0.75f : 1.25f;
+                u = {ca * d.sx * k, 0.0f, sa * d.sx * k};
+                v = {-sa * d.sz * k, 0.0f, ca * d.sz * k};
+                kind = pool ? 6 : 4;
+            } else {
+                const float k = 1.25f;
+                u = d.axis == 0 ? Float3{0.0f, 0.0f, d.sx * k} : Float3{d.sx * k, 0.0f, 0.0f};
+                v = {0.0f, d.sz * k * 2.0f, 0.0f};
+                kind = 5;
+            }
+            if (r.DrawSurfaceSprite({c[0], c[1], c[2]}, u, v, rgba, seed, kind)) continue;
+        }
         // an irregular blob: two rectangles turned against each other around the surface normal
         const float ang = std::fmod(std::fabs(d.pos.x * 12.9898f + d.pos.z * 78.233f + d.pos.y * 37.7f), 3.14159f);
         auto rot = [&](float a) {
@@ -331,15 +353,6 @@ void Game::DrawBlood(render::IRenderer& r) {
                                    gm::Translation(c[0], c[1], c[2])),
                            col, alpha * 0.9f, Blend::Alpha);
         }
-    }
-    // pools get a wet highlight
-    for (const BloodDecal& d : bloodDecals_) {
-        if (d.life <= 0.0f || d.axis != 1 || d.sx < 0.24f) continue;
-        const float dx = d.pos.x - eye.x, dz = d.pos.z - eye.z;
-        if (dx * dx + dz * dz > 18.0f * 18.0f || !InView(d.pos, 1.0f)) continue;
-        const float alpha = 0.30f * std::min(1.0f, d.life / 4.0f);
-        r.DrawBoxBlend(gm::Mul(gm::Scaling(d.sx * 0.42f, 0.006f, d.sz * 0.30f), gm::Translation(d.pos.x - d.sx * 0.12f, 0.0105f, d.pos.z + d.sz * 0.10f)),
-                       {0.62f, 0.09f, 0.07f}, alpha, Blend::Alpha);
     }
     // flying drops, streaked along their velocity; chunks are small lumps
     for (const BloodDrop& d : drops_) {

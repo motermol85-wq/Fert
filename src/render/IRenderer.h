@@ -93,6 +93,12 @@ public:
     virtual void DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) {
         (void)center; (void)size; (void)rgba; (void)seed; (void)kind; (void)mode;
     }
+    // A quad lying on a surface (blood splatter): centre, two half-extent vectors, colour/alpha, seed, kind (4 floor splat, 5 wall splat with drips, 6 pool).
+    // Returns false when the renderer cannot draw it, so the caller can fall back to boxes.
+    virtual bool DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) {
+        (void)center; (void)u; (void)v; (void)rgba; (void)seed; (void)kind;
+        return false;
+    }
     // Changes the camera in the middle of a frame (e.g. a separate projection for the weapon model).
     virtual void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {
         (void)view; (void)proj; (void)eye;

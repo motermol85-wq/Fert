@@ -68,6 +68,44 @@ void main() {
         a = smoothstep(0.0, 0.42, d) * uCol.a;
         float light = clamp(0.52 + vUv.y * 0.55 + (n - 0.45) * 0.9 + d * 0.35, 0.0, 1.0);
         col = mix(uCol.rgb * vec3(0.50, 0.55, 0.66), uCol.rgb * vec3(1.0, 0.99, 0.96), light);
+    } else if (uKind >= 4) {  // blood on a surface: irregular blob, satellite drops, drips running down a wall, wet pools
+        vec2 q = vUv;
+        vec2 qb = (uKind == 5) ? vec2(q.x, (q.y - 0.38) * 2.0) : q;  // wall quads are twice as tall: the blob sits at the top, drips run below it
+        float ang = atan(qb.y, qb.x);
+        float rr = length(qb);
+        float rad = 0.5 + 0.22 * noise(vec2(ang * 2.2 + uSeed, uSeed * 0.7)) + 0.12 * noise(vec2(ang * 7.0, uSeed + 5.0));
+        float blob = smoothstep(rad * 0.64, rad * 0.64 - 0.05, rr);
+        float m = blob;
+        if (uKind == 6) {
+            float prad = 0.62 + 0.28 * noise(vec2(ang * 1.7 + uSeed, 2.0)) + 0.1 * noise(vec2(ang * 6.0, uSeed));
+            m = smoothstep(prad, prad - 0.05, rr);
+            blob = m;
+        } else {
+            for (int i = 0; i < 9; ++i) {
+                float fi = float(i);
+                float aa = h(vec2(fi, uSeed)) * 6.2832;
+                float dd = 0.42 + 0.52 * h(vec2(fi * 1.7, uSeed + 3.0));
+                float rd = 0.018 + 0.06 * h(vec2(fi * 3.1, uSeed + 7.0));
+                m = max(m, smoothstep(rd, rd * 0.55, length(qb - vec2(cos(aa), sin(aa)) * dd)));
+            }
+        }
+        if (uKind == 5) {
+            for (int k = 0; k < 4; ++k) {
+                float fk = float(k);
+                float x0 = (h(vec2(fk, uSeed + 11.0)) - 0.5) * 0.55;
+                float len = 0.12 + 0.72 * h(vec2(fk * 2.3, uSeed + 13.0));
+                float w = 0.017 + 0.02 * h(vec2(fk, uSeed + 17.0));
+                float dy = 0.38 - q.y;
+                float inside = step(0.0, dy) * smoothstep(len, len - 0.05, dy);
+                float line = smoothstep(w, w * 0.45, abs(q.x - x0 - 0.012 * sin(q.y * 11.0))) * inside;
+                float bulb = smoothstep(w * 1.9, w * 1.1, length(vec2(q.x - x0, (q.y - (0.38 - len)) * 0.6)));
+                m = max(m, max(line, bulb));
+            }
+        }
+        a = m * uCol.a;
+        float shade = 0.82 + 0.34 * noise(q * 4.0 + uSeed);
+        col = uCol.rgb * shade;
+        col += vec3(0.30, 0.13, 0.10) * smoothstep(0.16, 0.0, length(q - vec2(-0.10, 0.11))) * blob * (uKind == 6 ? 1.0 : 0.5);
     } else if (uKind == 3) {  // sun / sky glow
         a = pow(1.0 - r, 2.2) * uCol.a;
     } else if (uKind == 0) {  // smoke: ragged edge, darker towards the rim
@@ -635,7 +673,8 @@ void GLESRenderer::SetInteriors(const float (*regions)[4], int count) {
 void GLESRenderer::DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) {
     if (!ready_ || !inFrame_ || !progFx_) return;
     FlushRects();
-    if (mode_ != 4) {
+    if (mode_ != 4 || fxSurf_) {
+        fxSurf_ = false;
         glUseProgram(progFx_);
         glUniformMatrix4fv(fxVP_, 1, GL_FALSE, viewProj_.m);
         glUniform3f(fxR_, camRight_.x, camRight_.y, camRight_.z);
@@ -660,6 +699,38 @@ void GLESRenderer::DrawSprite(const Float3& center, float size, const float* rgb
     glUniform1f(fxSeed_, seed);
     glUniform1i(fxKind_, kind);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+bool GLESRenderer::DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) {
+    if (!ready_ || !inFrame_ || !progFx_) return false;
+    FlushRects();
+    if (mode_ != 4) {
+        glUseProgram(progFx_);
+        glUniformMatrix4fv(fxVP_, 1, GL_FALSE, viewProj_.m);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_STENCIL_TEST);
+        glEnable(GL_BLEND);
+        glBindVertexArray(vaoFx_);
+        mode_ = 4;
+        fxBlend_ = -1;
+    }
+    fxSurf_ = true;  // the next camera-facing sprite has to restore the camera axes
+    if (fxBlend_ != static_cast<int>(Blend::Alpha)) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        fxBlend_ = static_cast<int>(Blend::Alpha);
+    }
+    glUniform3f(fxR_, u.x, u.y, u.z);
+    glUniform3f(fxU_, v.x, v.y, v.z);
+    glUniform3f(fxC_, center.x, center.y, center.z);
+    glUniform1f(fxS_, 1.0f);
+    glUniform4f(fxCol_, rgba[0], rgba[1], rgba[2], rgba[3]);
+    glUniform1f(fxSeed_, seed);
+    glUniform1i(fxKind_, kind);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return true;
 }
 
 void GLESRenderer::DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {

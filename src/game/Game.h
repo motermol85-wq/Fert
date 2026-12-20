@@ -290,6 +290,16 @@ public:
         b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = dir;
     }
     size_t TestGibs() const { return gibs_.size(); }
+    void TestBloodRay(Float3 o, Float3 d, float size, bool pool) {
+        float bt = 60.0f;
+        RayHit h, best;
+        bool any = false;
+        for (const Aabb& b : map_.solids)
+            if (RayAabb(o, d, b, bt, h) && h.t < bt) { bt = h.t; best = h; any = true; }
+        if (d.y < -1e-5f && o.y > 0.0f && -o.y / d.y < bt) { bt = -o.y / d.y; best.axis = 1; best.sign = 1.0f; any = true; }
+        if (any) AddBloodDecal({o.x + d.x * bt, o.y + d.y * bt, o.z + d.z * bt}, best.axis, best.sign, size, pool);
+    }
+    const std::vector<BloodDecal>& TestDecals() const { return bloodDecals_; }
     void TestBurst(size_t bot) { Sever(bots_[bot], kCutHead, {0, 0, 1}, 4.0f, true); }
     void TestCast(Float3 o, Float3 d, int damage) { CastBullet(o, d, damage, 90.0f, true); }
     void TestSever(size_t bot, unsigned mask) {
