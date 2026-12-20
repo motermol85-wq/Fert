@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}};
+                             {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -69,6 +69,9 @@ int main(int argc, char** argv) {
             else if (gr.kill == 101) { gg.TestCast({0.0f, 1.50f, -22.3f}, {0.0f, 0.0f, 1.0f}, 28); }
             else if (gr.kill == 102) { gg.TestSetView(0.0f, 0.0f); for (int i = 0; i < 90; ++i) { game::InputState c0; gg.Update(1.0f / 64.0f, c0); } game::InputState fi; fi.fireEdge = true; gg.Update(1.0f / 64.0f, fi); }
             else if (gr.kill == 103) { body.x = -10.0f; body.z = -21.0f; gg.TestSetView(0.0f, -0.25f); }
+            else if (gr.kill == 105) { body.z = -21.4f; body.y = 0; gg.TestSetView(0.0f, -0.12f); gg.TestCast({0.0f, 1.70f, -21.4f}, {0.0f, 0.0f, 1.0f}, 50); }
+            else if (gr.kill == 106) { body.x = 0.0f; body.z = -22.2f; gg.TestSetView(3.14159f, 0.0f); body.x = 0.3f; body.z = -22.0f; gg.TestSetView(-0.1f, 0.10f); }
+            else if (gr.kill == 107) { body.x = 0.0f; body.z = -22.2f; gg.TestSetView(0.0f, 0.12f); gg.TestCast({0.0f, 1.70f, -22.2f}, {0.0f, 0.0f, 1.0f}, 50); }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);
             if (gr.mask) gg.TestSever(0, gr.mask);

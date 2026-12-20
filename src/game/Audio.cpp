@@ -49,6 +49,93 @@ std::vector<float> Click(float hz, float ms, float amp) {
     return o;
 }
 
+// Gunshot: a sharp crack, a pitch-dropping body, a rumbling tail and slap-back echoes off the surroundings, softly clipped for punch.
+std::vector<float> Gun(float seconds, float bodyHz, float bodyAmt, float crackAmt, float tailTau, float tailAmt, float echoAmt, float bright) {
+    const int n = static_cast<int>(seconds * Mixer::kRate);
+    std::vector<float> o(static_cast<size_t>(n));
+    Rng rng;
+    float a = 0.0f, lpB = 0.0f, lpT = 0.0f, ph = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / Mixer::kRate;
+        const float x = rng.Next();
+        a += (x - a) * (0.15f + 0.35f * bright);
+        const float hp = x - a;                                    // high-passed noise = the crack
+        lpB += (x - lpB) * 0.16f;
+        lpT += (x - lpT) * 0.045f;
+        const float attack = std::min(1.0f, t / 0.0007f);
+        const float crack = hp * std::exp(-t / (0.0025f + 0.0025f * bright)) * crackAmt * attack;
+        const float blast = lpB * std::exp(-t / 0.028f) * 1.5f * attack;
+        ph += 2.0f * kPi * bodyHz * (1.0f + 1.7f * std::exp(-t / 0.035f)) / Mixer::kRate;
+        const float boom = std::sin(ph) * std::exp(-t / 0.10f) * bodyAmt * attack;
+        const float tail = lpT * std::exp(-t / tailTau) * tailAmt * 2.0f;
+        o[static_cast<size_t>(i)] = crack + blast + boom + tail;
+    }
+    // echoes: softened copies of the shot arriving a little later
+    std::vector<float> soft(o.size());
+    float lp = 0.0f;
+    for (size_t i = 0; i < o.size(); ++i) {
+        lp += (o[i] - lp) * 0.10f;
+        soft[i] = lp;
+    }
+    const float taps[4] = {0.038f, 0.083f, 0.141f, 0.230f};
+    for (int k = 0; k < 4; ++k) {
+        const size_t d = static_cast<size_t>(taps[k] * Mixer::kRate);
+        const float g = echoAmt * std::pow(0.55f, static_cast<float>(k));
+        for (size_t i = d; i < o.size(); ++i) o[i] += soft[i - d] * g;
+    }
+    for (float& v : o) v = std::tanh(v * 1.5f);
+    return o;
+}
+
+// Metal part knocking: inharmonic partials that ring and die away fast, with a tiny noise tick at the start.
+std::vector<float> Metal(float ms, float f0, float amp) {
+    const int n = static_cast<int>(ms * 0.001f * Mixer::kRate);
+    std::vector<float> o(static_cast<size_t>(n));
+    Rng rng;
+    static const float mul[5] = {1.0f, 2.41f, 3.98f, 5.62f, 8.3f};
+    static const float am[5] = {1.0f, 0.70f, 0.45f, 0.28f, 0.15f};
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / Mixer::kRate;
+        float v = 0.0f;
+        for (int k = 0; k < 5; ++k) v += am[k] * std::sin(2.0f * kPi * f0 * mul[k] * t) * std::exp(-t / (ms * 0.001f * (0.30f - 0.04f * static_cast<float>(k))));
+        v += 0.8f * rng.Next() * std::exp(-t / 0.0012f);
+        o[static_cast<size_t>(i)] = amp * v * 0.35f;
+    }
+    return o;
+}
+
+// Dull knock of metal / plastic seating: low body plus a short noise puff.
+std::vector<float> Thunk(float hz, float ms, float amp) {
+    const int n = static_cast<int>(ms * 0.001f * Mixer::kRate);
+    std::vector<float> o(static_cast<size_t>(n));
+    Rng rng;
+    float lp = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / Mixer::kRate;
+        lp += (rng.Next() - lp) * 0.2f;
+        o[static_cast<size_t>(i)] = amp * (0.9f * std::sin(2.0f * kPi * hz * (1.0f + 0.5f * std::exp(-t / 0.01f)) * t) + 0.7f * lp) * std::exp(-t / (ms * 0.001f * 0.3f));
+    }
+    return o;
+}
+
+// Sliding / scraping friction: band noise with a ratcheting amplitude.
+std::vector<float> Scrape(float seconds, float amp, float tone, float ratchetHz) {
+    const int n = static_cast<int>(seconds * Mixer::kRate);
+    std::vector<float> o(static_cast<size_t>(n));
+    Rng rng;
+    float lp = 0.0f, lp2 = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / Mixer::kRate, u = static_cast<float>(i) / static_cast<float>(n);
+        lp += (rng.Next() - lp) * tone;
+        lp2 += (lp - lp2) * tone;
+        const float band = lp - lp2;
+        const float env = std::sin(kPi * u);
+        const float rat = ratchetHz > 0.0f ? 0.55f + 0.45f * std::fabs(std::sin(2.0f * kPi * ratchetHz * t)) : 1.0f;
+        o[static_cast<size_t>(i)] = amp * band * 4.0f * env * rat;
+    }
+    return o;
+}
+
 // Human-ish voice: a glottal sawtooth with vibrato run through two formant filters plus breath noise.
 std::vector<float> SynthVoice(float seconds, float f0a, float f0b, float vibHz, float vibDepth, float f1, float f2, float breath,
                          float attack, float release, float rasp) {
@@ -120,13 +207,13 @@ std::vector<int16_t> Finish(std::vector<float> v, float peak) {
 Mixer::Mixer() {
     auto set = [&](Snd id, std::vector<float> v, float peak) { bank_[static_cast<int>(id)] = Finish(std::move(v), peak); };
 
-    set(Snd::Pistol, Shot(0.22f, 0.028f, 0.40f, 0.55f, 110.0f, 0.15f, 0.08f), 0.80f);
-    set(Snd::Smg, Shot(0.16f, 0.022f, 0.48f, 0.40f, 130.0f, 0.10f, 0.05f), 0.70f);
-    set(Snd::Rifle, Shot(0.32f, 0.045f, 0.28f, 0.85f, 90.0f, 0.30f, 0.12f), 0.90f);
-    set(Snd::Sniper, Shot(0.80f, 0.10f, 0.16f, 1.10f, 70.0f, 0.55f, 0.28f), 1.00f);
-    set(Snd::Shotgun, Shot(0.50f, 0.07f, 0.22f, 1.00f, 80.0f, 0.45f, 0.18f), 0.95f);
-    set(Snd::Lmg, Shot(0.24f, 0.035f, 0.32f, 0.75f, 95.0f, 0.22f, 0.09f), 0.85f);
-    set(Snd::BotShot, Shot(0.22f, 0.030f, 0.30f, 0.45f, 105.0f, 0.12f, 0.07f), 0.55f);
+    set(Snd::Pistol, Gun(0.55f, 150.0f, 0.55f, 1.3f, 0.10f, 0.22f, 0.22f, 0.8f), 0.85f);
+    set(Snd::Smg, Gun(0.45f, 135.0f, 0.45f, 1.2f, 0.08f, 0.18f, 0.20f, 0.9f), 0.75f);
+    set(Snd::Rifle, Gun(0.9f, 95.0f, 0.95f, 1.4f, 0.20f, 0.35f, 0.30f, 0.6f), 0.95f);
+    set(Snd::Sniper, Gun(1.8f, 70.0f, 1.20f, 1.6f, 0.45f, 0.50f, 0.42f, 0.5f), 1.00f);
+    set(Snd::Shotgun, Gun(1.1f, 80.0f, 1.20f, 1.3f, 0.26f, 0.45f, 0.32f, 0.4f), 0.98f);
+    set(Snd::Lmg, Gun(0.7f, 100.0f, 0.85f, 1.3f, 0.16f, 0.30f, 0.26f, 0.6f), 0.88f);
+    set(Snd::BotShot, Gun(0.9f, 105.0f, 0.60f, 0.9f, 0.20f, 0.45f, 0.38f, 0.2f), 0.60f);
 
     {  // knife swish: band of noise that swells and fades
         const int n = static_cast<int>(0.20f * kRate);
@@ -144,19 +231,45 @@ Mixer::Mixer() {
         set(Snd::Knife, v, 0.45f);
     }
 
-    set(Snd::Hit, Click(1800.0f, 35.0f, 1.0f), 0.55f);
     {
-        std::vector<float> v;
-        Append(v, Click(1300.0f, 40.0f, 1.0f), 0.0f);
-        Append(v, Click(900.0f, 70.0f, 1.0f), 0.07f);
-        set(Snd::Kill, v, 0.65f);
+        std::vector<float> v = Thunk(210.0f, 70.0f, 0.8f);
+        Append(v, Metal(40.0f, 2600.0f, 0.5f), 0.0f);
+        set(Snd::Hit, v, 0.55f);
     }
     {
+        std::vector<float> v = Thunk(150.0f, 120.0f, 1.0f);
+        Append(v, Metal(70.0f, 1900.0f, 0.5f), 0.0f);
+        Append(v, Thunk(90.0f, 160.0f, 0.7f), 0.09f);
+        set(Snd::Kill, v, 0.65f);
+    }
+    {  // rifle / SMG reload: mag release, mag out, mag in, seat, charging handle, bolt release
         std::vector<float> v;
-        Append(v, Click(2400.0f, 18.0f, 1.0f), 0.0f);
-        Append(v, Click(1500.0f, 30.0f, 1.0f), 0.55f);
-        Append(v, Click(2800.0f, 22.0f, 1.0f), 1.30f);
-        set(Snd::Reload, v, 0.55f);
+        Append(v, Metal(60.0f, 2900.0f, 0.9f), 0.10f);
+        Append(v, Scrape(0.22f, 0.5f, 0.30f, 0.0f), 0.17f);
+        Append(v, Thunk(130.0f, 90.0f, 0.5f), 0.50f);
+        Append(v, Scrape(0.18f, 0.45f, 0.35f, 0.0f), 0.78f);
+        Append(v, Thunk(170.0f, 110.0f, 1.0f), 1.02f);
+        Append(v, Metal(90.0f, 1700.0f, 1.0f), 1.02f);
+        Append(v, Metal(40.0f, 2500.0f, 0.4f), 1.32f);
+        Append(v, Scrape(0.16f, 0.55f, 0.28f, 38.0f), 1.55f);
+        Append(v, Metal(70.0f, 2100.0f, 0.8f), 1.70f);
+        Append(v, Scrape(0.10f, 0.4f, 0.32f, 0.0f), 1.82f);
+        Append(v, Thunk(110.0f, 120.0f, 0.9f), 1.93f);
+        Append(v, Metal(120.0f, 1300.0f, 1.1f), 1.93f);
+        set(Snd::Reload, v, 0.60f);
+    }
+    {  // pistol: mag drop, mag in, slide
+        std::vector<float> v;
+        Append(v, Metal(50.0f, 3100.0f, 0.8f), 0.08f);
+        Append(v, Scrape(0.14f, 0.45f, 0.32f, 0.0f), 0.14f);
+        Append(v, Thunk(150.0f, 70.0f, 0.5f), 0.40f);
+        Append(v, Scrape(0.12f, 0.45f, 0.36f, 0.0f), 0.62f);
+        Append(v, Thunk(190.0f, 90.0f, 1.0f), 0.82f);
+        Append(v, Metal(80.0f, 2000.0f, 0.9f), 0.82f);
+        Append(v, Scrape(0.14f, 0.5f, 0.28f, 34.0f), 1.08f);
+        Append(v, Metal(60.0f, 2300.0f, 0.9f), 1.22f);
+        Append(v, Metal(100.0f, 1500.0f, 1.0f), 1.30f);
+        set(Snd::ReloadPistol, v, 0.58f);
     }
     {
         std::vector<float> v;
@@ -194,17 +307,17 @@ Mixer::Mixer() {
         set(Snd::Gurgle, v, 0.55f);
     }
     set(Snd::Boom, Boom(2.6f), 1.0f);
-    {
+    {  // brass bouncing on concrete
         std::vector<float> v;
-        Append(v, Click(5200.0f, 14.0f, 1.0f), 0.0f);
-        Append(v, Click(3900.0f, 10.0f, 0.55f), 0.07f);
-        Append(v, Click(4600.0f, 8.0f, 0.3f), 0.13f);
+        Append(v, Metal(90.0f, 4300.0f, 1.0f), 0.0f);
+        Append(v, Metal(70.0f, 3700.0f, 0.55f), 0.075f);
+        Append(v, Metal(50.0f, 4800.0f, 0.30f), 0.135f);
         set(Snd::Casing, v, 0.30f);
     }
-    {
+    {  // grenade pin pulled
         std::vector<float> v;
-        Append(v, Click(2600.0f, 12.0f, 1.0f), 0.0f);
-        Append(v, Click(1300.0f, 60.0f, 0.6f), 0.05f);
+        Append(v, Metal(35.0f, 3300.0f, 1.0f), 0.0f);
+        Append(v, Metal(140.0f, 2100.0f, 0.7f), 0.045f);
         set(Snd::Pin, v, 0.5f);
     }
 }

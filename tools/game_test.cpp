@@ -601,7 +601,7 @@ int main(int argc, char** argv) {
         game::Game g;
         g.TestBots()[0].path = -1;
         g.TestSever(0, game::kCutHead | game::kCutArmR);
-        CHECK(g.TestGibs() == 2);
+        CHECK(g.TestGibs() == 1);  // the arm flies off, the head is destroyed instead
         CHECK((g.TestBots()[0].severed & game::kCutHead) != 0);
         CHECK(g.TestBloodDrops() > 40);
         Run(g, {}, 6.0f);

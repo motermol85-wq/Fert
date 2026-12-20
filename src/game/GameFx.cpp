@@ -125,6 +125,17 @@ void Game::DrawPuffs(render::IRenderer& r) {
     }
 }
 
+// Soft dark-red mist: sprays of blood read as a fluid cloud instead of a handful of cubes.
+void Game::BloodPuffs(Float3 p, Float3 dir, int count, float scale) {
+    if (!cfg_.blood) return;
+    for (int i = 0; i < count; ++i) {
+        const float sp = (1.5f + Rand() * 3.5f) * scale;
+        const float g = 0.80f + 0.4f * Rand();
+        AddPuff(p, {dir.x * sp + (Rand() - 0.5f) * 1.6f, dir.y * sp + (Rand() - 0.3f) * 1.4f + 0.3f, dir.z * sp + (Rand() - 0.5f) * 1.6f},
+                0.35f + Rand() * 0.45f, 0.08f * scale, (0.22f + 0.2f * Rand()) * scale, 0.55f, {0.34f * g, 0.012f, 0.012f}, 0, false, 3.2f, -0.2f, 3.0f);
+    }
+}
+
 // ------------------------------------------------------------------ grenades
 
 void Game::ThrowGrenade() {

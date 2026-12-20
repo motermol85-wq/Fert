@@ -26,10 +26,10 @@ const Part kParts[] = {
     {{-0.20f, 0.00f, -0.12f, -0.02f, 0.88f, 0.14f}, 0.75f},  // left leg
     {{0.02f, 0.00f, -0.12f, 0.20f, 0.88f, 0.14f}, 0.75f},    // right leg
     {{-0.24f, 0.88f, -0.15f, 0.24f, 1.44f, 0.15f}, 1.00f},   // torso
-    {{-0.13f, 1.56f, -0.13f, 0.13f, 1.78f, 0.13f}, 4.00f},   // head
+    {{-0.13f, 1.58f, -0.13f, 0.13f, 1.81f, 0.13f}, 4.00f},   // head
     {{-0.36f, 0.92f, -0.10f, -0.24f, 1.45f, 0.10f}, 0.75f},  // left arm
     {{0.24f, 0.92f, -0.10f, 0.36f, 1.45f, 0.10f}, 0.75f},    // right arm
-    {{-0.085f, 1.44f, -0.085f, 0.085f, 1.56f, 0.10f}, 1.60f},  // neck
+    {{-0.075f, 1.44f, -0.075f, 0.075f, 1.58f, 0.09f}, 1.60f},  // neck
 };
 constexpr int kNeckPart = 6;
 
@@ -346,7 +346,7 @@ void Game::StartReload() {
     reloading_ = true;
     reloadT_ = w.st->reload;
     adsToggle_ = false;
-    Emit(Snd::Reload);
+    Emit(w.st->slot == 1 ? Snd::ReloadPistol : Snd::Reload);
 }
 
 void Game::FinishReload() {
@@ -593,8 +593,10 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
         }
         if (n == 0 || !root) continue;
         const Float3 cl{sum.x / static_cast<float>(n), sum.y / static_cast<float>(n), sum.z / static_cast<float>(n)};
-        const Float3 cut = BoxEnd(*root, bit != kCutHead);
+        Float3 cut = BoxEnd(*root, bit != kCutHead);
+        if (bit == kCutHead) cut = gm::TransformPoint(rig.neck, {0.0f, 0.575f, 0.0f});  // the neck stays on the body
         b.stump[bi] = cut;
+        if (bit == kCutHead) burst = true;  // heads never fly off whole: they are destroyed
         b.severed |= bit;
 
         if (burst && bit == kCutHead) {  // the head is destroyed: no head flies off, a cloud of gore does
@@ -605,6 +607,9 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
             SpawnChunks(hp, dir, 30, true);
             SpawnMist(hp, dir, 60);
             SpawnMist(hp, {0, 1, 0}, 30);
+            BloodPuffs(hp, dir, 14, 1.0f);
+            BloodPuffs(hp, {0, 1, 0}, 8, 0.9f);
+            BloodPuffs(hp, {-dir.x, 0.2f, -dir.z}, 6, 0.8f);
             for (int k = 0; k < 3; ++k) AddBloodDecal({hp.x + dir.x * (1.0f + k), 0.0f, hp.z + dir.z * (1.0f + k)}, 1, 1.0f, 0.25f, true);
             b.spurt = 7.0f;
             b.spurtPulse = 0.0f;
@@ -860,6 +865,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         SpawnBlood(hitP, {-d.x, -d.y, -d.z}, n / 3, 1.8f, 0.8f);
         SpawnMist(hitP, d, 8 + (head ? 8 : 0));
         SpawnMist(hitP, {-d.x, -d.y, -d.z}, 5);
+        BloodPuffs(hitP, d, 3 + (head ? 3 : 0), 0.55f);
         if (b.hp <= 0) {
             b.alive = false;
             b.deadT = 0;
@@ -870,7 +876,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             b.state = kBotNormal;
             b.grab = 0;
             b.grabAmt = 0;
-            b.writheT = head ? 0.0f : 2.5f + Rand() * 3.5f;  // a body hit often keeps twitching and moaning on the ground
+            b.writheT = head ? 3.2f + Rand() * 2.4f : 2.5f + Rand() * 3.5f;  // every kill ends in convulsions on the ground
             b.writhePhase = Rand() * 6.0f;
             b.moanT = 0.25f;
             b.bled = false;
@@ -891,7 +897,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             switch (partIdx) {
                 case 3:
                 case kNeckPart:
-                    if (Rand() < std::min(0.95f, 0.35f + 0.5f * std::min(over / 60.0f, 1.0f) + heavy)) cut = kCutHead;
+                    if (partIdx == 3 || Rand() < 0.35f + 0.3f * std::min(over / 60.0f, 1.0f) + heavy) cut = kCutHead;  // a killing headshot destroys the head
                     break;
                 case 4:
                 case 5:
@@ -906,7 +912,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
                     if (over >= 70.0f && Rand() < 0.5f) cut |= kCutHead;
                     break;
             }
-            const bool burst = (cut & kCutHead) && partIdx == 3 && (damage >= 55 || Rand() < 0.55f);
+            const bool burst = (cut & kCutHead) != 0;
             if (cut) Sever(b, cut, d, 3.0f + std::min(over, 80.0f) * 0.05f, burst);
             char buf[48];
             std::snprintf(buf, sizeof(buf), head ? "HEADSHOT! BOT %d +$300" : "BOT %d ELIMINATED +$300", b.id);
@@ -1088,7 +1094,8 @@ void Game::UpdateBots(float dt) {
                 b.moanT -= dt;
                 if (b.moanT <= 0.0f) {
                     b.moanT = (b.bled ? 1.5f : 1.7f) + Rand() * 0.8f;
-                    Emit(b.bled ? Snd::Gurgle : (Rand() < 0.3f ? Snd::Scream : Snd::Groan), VoiceGain(b) * 0.85f);
+                    if (b.severed & kCutHead) Emit(Snd::Splat, 0.5f);  // no head, no voice: only wet convulsions
+                    else Emit(b.bled ? Snd::Gurgle : (Rand() < 0.3f ? Snd::Scream : Snd::Groan), VoiceGain(b) * 0.85f);
                 }
                 if (b.bled) {
                     b.bleedT -= dt;
@@ -1113,6 +1120,7 @@ void Game::UpdateBots(float dt) {
                         const Float3 p1 = gm::TransformPoint(place, {b.stump[i].x, b.stump[i].y + (bit == kCutHead ? 0.3f : -0.3f), b.stump[i].z});
                         const Float3 dirv = gm::Normalize(gm::Sub(p1, p0));
                         SpawnBlood(p0, dirv, 7, power, 0.45f);
+                        BloodPuffs(p0, dirv, 3, 0.5f + 0.25f * power);
                     }
                 }
             }

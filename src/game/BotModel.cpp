@@ -142,10 +142,10 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     if (in.grab == 4) lean += 0.40f * in.grabAmt;
     if (in.grab == 1) lean += 0.18f * in.grabAmt;
     const Mat4 T = gm::Mul(gm::RotationX(lean), gm::Translation(0, hipY + 0.09f, 0));
-    B.Box(T, {0, 0.24f, 0}, {0.40f, 0.48f, 0.24f}, L.shirt, kSegTorso);
+    B.Box(T, {0, 0.22f, 0}, {0.40f, 0.44f, 0.24f}, L.shirt, kSegTorso);
     B.Box(T, {0, 0.26f, 0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);   // front plate
     B.Box(T, {0, 0.26f, -0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);  // back plate
-    B.Box(T, {0, 0.44f, 0}, {0.46f, 0.06f, 0.26f}, L.vest, kSegTorso);         // shoulder yoke
+    B.Box(T, {0, 0.405f, 0}, {0.46f, 0.06f, 0.26f}, L.vest, kSegTorso);        // shoulder yoke
     if (!in.lod) {
         for (int k = -1; k <= 1; ++k)
             B.Box(T, {0.10f * static_cast<float>(k), 0.06f, 0.18f}, {0.08f, 0.11f, 0.05f}, L.gear, kSegTorso);  // mag pouches
@@ -153,8 +153,9 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     }
 
     // ---- head ----
-    const Mat4 H = gm::Mul(gm::Mul(gm::RotationX(dd * 0.35f * dB), gm::Mul(gm::RotationZ(0.35f * dB * dd), gm::Translation(0, 0.60f, 0.015f))), T);
-    B.Box(T, {0, 0.505f, 0.0f}, {0.10f, 0.08f, 0.10f}, L.skin, kSegHead);  // neck
+    const Mat4 H = gm::Mul(gm::Mul(gm::RotationX(dd * 0.35f * dB), gm::Mul(gm::RotationZ(0.35f * dB * dd), gm::Translation(0, 0.64f, 0.015f))), T);
+    B.Box(T, {0, 0.50f, 0.0f}, {0.125f, 0.15f, 0.125f}, L.skin, kSegTorso);  // neck: stays on the body when the head goes
+    B.Box(T, {0, 0.445f, 0.0f}, {0.21f, 0.03f, 0.17f}, L.accent, kSegTorso);   // collar
     if (L.helmet) {
         B.Box(H, {0, 0, 0}, {0.19f, 0.23f, 0.21f}, L.skin, kSegHead);
         B.Box(H, {0, 0.095f, 0}, {0.24f, 0.12f, 0.27f}, L.headgear, kSegHead);        // helmet shell
@@ -164,7 +165,6 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     } else {
         B.Box(H, {0, 0, 0}, {0.19f, 0.23f, 0.21f}, L.headgear, kSegHead);             // balaclava
         B.Box(H, {0, 0.035f, 0.107f}, {0.15f, 0.045f, 0.015f}, L.skin, kSegHead);     // eye slit
-        B.Box(H, {0, -0.13f, 0.01f}, {0.24f, 0.07f, 0.24f}, L.accent, kSegHead);      // scarf around the neck
     }
 
     // ---- weapon and arms ----
@@ -197,6 +197,7 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
         G = Gm;
     }
     rig.gun = G;
+    rig.neck = T;
 
     Float3 rHand = gm::TransformPoint(G, {0.0f, -0.02f, 0.0f});
     Float3 lHand = gm::TransformPoint(G, {-0.01f, -0.035f, 0.25f});

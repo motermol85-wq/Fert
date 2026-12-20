@@ -8,7 +8,7 @@
 namespace game {
 
 enum class Snd : uint8_t {
-    Pistol, Smg, Rifle, Sniper, Shotgun, Lmg, Knife, BotShot, Hit, Kill, Reload, Pickup, Empty, Hurt, Step, Buy, Splat, Heart, Land, Draw, Scream, Groan, Gurgle, Yelp, Boom, Casing, Pin, Count
+    Pistol, Smg, Rifle, Sniper, Shotgun, Lmg, Knife, BotShot, Hit, Kill, Reload, Pickup, Empty, Hurt, Step, Buy, Splat, Heart, Land, Draw, Scream, Groan, Gurgle, Yelp, Boom, Casing, Pin, ReloadPistol, Count
 };
 constexpr int kSndCount = static_cast<int>(Snd::Count);
 

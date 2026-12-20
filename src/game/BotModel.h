@@ -42,6 +42,7 @@ struct BotBox {
 struct BotRig {
     std::vector<BotBox> boxes;
     Mat4 gun;  // weapon origin (the right hand on the grip), bot-local
+    Mat4 neck; // torso frame: its +Y is up the spine, neck top is at (0, 0.575, 0) in it
 };
 
 void BuildBot(const BotPoseIn& in, BotRig& out);

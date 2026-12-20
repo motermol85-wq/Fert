@@ -347,6 +347,7 @@ private:
     // blood and wounds
     void SpawnBlood(Float3 p, Float3 dir, int count, float speed, float spread);
     void SpawnMist(Float3 p, Float3 dir, int count);
+    void BloodPuffs(Float3 p, Float3 dir, int count, float scale);
     void SpawnChunks(Float3 p, Float3 dir, int count, bool brain = false);
     Mat4 BotPlace(const Bot& b) const;
     void Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst = false);

@@ -234,8 +234,23 @@ void Game::DrawBots(render::IRenderer& r) {
         if (b.severed) {  // torn flesh and a bone end where each part was
             for (unsigned bit = 1, i = 0; bit <= kCutLegR; bit <<= 1, ++i) {
                 if (!(b.severed & bit)) continue;
-                const float cap = bit == kCutHead ? 0.13f : (bit == kCutArmL || bit == kCutArmR) ? 0.10f : 0.15f;
-                const float dir = bit == kCutHead ? 1.0f : -1.0f;
+                if (bit == kCutHead) {  // the head is gone: torn neck, bone, brain and flesh hanging off what is left of the skull
+                    struct Piece { float x, y, z, w, h, d; int c; };
+                    static const Piece kRemnant[] = {
+                        {0.00f, 0.578f, 0.00f, 0.13f, 0.03f, 0.13f, 0}, {0.00f, 0.600f, -0.02f, 0.045f, 0.06f, 0.045f, 2},
+                        {-0.070f, 0.610f, 0.00f, 0.035f, 0.07f, 0.09f, 1}, {0.070f, 0.625f, -0.02f, 0.035f, 0.10f, 0.08f, 2},
+                        {0.000f, 0.625f, -0.075f, 0.10f, 0.09f, 0.04f, 1}, {-0.040f, 0.650f, -0.06f, 0.04f, 0.06f, 0.03f, 2},
+                        {0.030f, 0.600f, 0.075f, 0.08f, 0.04f, 0.03f, 0}, {0.000f, 0.598f, 0.00f, 0.10f, 0.03f, 0.10f, 3},
+                        {-0.050f, 0.635f, 0.05f, 0.03f, 0.06f, 0.03f, 2}, {0.060f, 0.590f, 0.05f, 0.03f, 0.03f, 0.03f, 3},
+                        {-0.065f, 0.535f, 0.05f, 0.03f, 0.11f, 0.02f, 0}, {0.070f, 0.545f, -0.05f, 0.025f, 0.10f, 0.03f, 1},
+                        {0.000f, 0.455f, 0.00f, 0.23f, 0.025f, 0.19f, 4}, {-0.080f, 0.52f, 0.0f, 0.022f, 0.14f, 0.12f, 4}};
+                    static const Float3 kCol[5] = {{0.38f, 0.025f, 0.025f}, {0.58f, 0.10f, 0.09f}, {0.84f, 0.80f, 0.68f}, {0.80f, 0.50f, 0.50f}, {0.30f, 0.02f, 0.02f}};
+                    for (const Piece& pc : kRemnant)
+                        r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(pc.w, pc.h, pc.d), gm::Translation(pc.x, pc.y, pc.z)), gm::Mul(rig.neck, place)), kCol[pc.c]);
+                    continue;
+                }
+                const float cap = (bit == kCutArmL || bit == kCutArmR) ? 0.10f : 0.15f;
+                const float dir = -1.0f;
                 const Float3 s = b.stump[i];
                 r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(cap, 0.05f, cap), gm::Translation(s.x, s.y, s.z)), place), {0.40f, 0.03f, 0.03f});
                 r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(cap * 0.4f, 0.06f, cap * 0.4f), gm::Translation(s.x, s.y + dir * 0.012f, s.z)), place),

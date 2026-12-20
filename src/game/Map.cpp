@@ -73,13 +73,13 @@ Map BuildHarborYard() {
         deco(cx - 0.25f, 0.95f, cz - 0.25f, cx + 0.25f, 0.98f, cz + 0.25f, black);
     };
     auto pole = [&](float cx, float cz) {
-        const Float3 zinc{0.66f, 0.68f, 0.70f}, zincDark{0.52f, 0.54f, 0.57f};
+        const Float3 zinc{0.055f, 0.057f, 0.062f}, zincDark{0.035f, 0.036f, 0.040f};
         box(cx - 0.1f, cz - 0.1f, cx + 0.1f, cz + 0.1f, 5.2f, zinc);                                        // galvanised steel mast
         deco(cx - 0.16f, 0.25f, cz - 0.16f, cx + 0.16f, 1.1f, cz + 0.16f, zincDark);                         // thicker base section
         deco(cx - 0.24f, 0.0f, cz - 0.24f, cx + 0.24f, 0.25f, cz + 0.24f, {0.58f, 0.58f, 0.57f});            // concrete footing
         deco(cx - 0.20f, 0.25f, cz - 0.20f, cx + 0.20f, 0.30f, cz + 0.20f, zincDark);                        // base plate
         deco(cx - 0.45f, 5.1f, cz - 0.07f, cx + 0.12f, 5.2f, cz + 0.07f, zinc);                              // arm
-        deco(cx - 0.55f, 4.98f, cz - 0.17f, cx - 0.02f, 5.10f, cz + 0.17f, {0.74f, 0.75f, 0.77f});           // lamp housing
+        deco(cx - 0.55f, 4.98f, cz - 0.17f, cx - 0.02f, 5.10f, cz + 0.17f, {0.10f, 0.105f, 0.115f});           // lamp housing
         deco(cx - 0.50f, 4.93f, cz - 0.13f, cx - 0.07f, 4.98f, cz + 0.13f, {1.0f, 0.93f, 0.72f});            // lamp glass
     };
     auto pallet = [&](float cx, float cz, int stack) {
@@ -511,14 +511,14 @@ Map BuildHarborYard() {
     {
         // light poles with lamp heads (the sun is the only real light, these are decoration with collision)
         const float poles[6][2] = {{-9.5f, -9.0f}, {9.5f, -9.0f}, {-25.0f, 1.0f}, {25.0f, 1.0f}, {-9.5f, 10.0f}, {9.5f, 10.0f}};
-        const Float3 zinc{0.66f, 0.68f, 0.70f}, zincDark{0.52f, 0.54f, 0.57f};
+        const Float3 zinc{0.055f, 0.057f, 0.062f}, zincDark{0.035f, 0.036f, 0.040f};
         for (const auto& pl : poles) {
             const float x = pl[0], z = pl[1];
             box(x - 0.12f, z - 0.12f, x + 0.12f, z + 0.12f, 5.2f, zinc);
             deco(x - 0.18f, 0.3f, z - 0.18f, x + 0.18f, 1.2f, z + 0.18f, zincDark);
             deco(x - 0.28f, 0.0f, z - 0.28f, x + 0.28f, 0.3f, z + 0.28f, concrete);
             deco(x - 0.55f, 5.1f, z - 0.08f, x + 0.14f, 5.2f, z + 0.08f, zinc);
-            deco(x - 0.65f, 4.98f, z - 0.19f, x - 0.02f, 5.10f, z + 0.19f, {0.74f, 0.75f, 0.77f});
+            deco(x - 0.65f, 4.98f, z - 0.19f, x - 0.02f, 5.10f, z + 0.19f, {0.10f, 0.105f, 0.115f});
             deco(x - 0.60f, 4.93f, z - 0.15f, x - 0.07f, 4.98f, z + 0.15f, {1.0f, 0.93f, 0.72f});
         }
     }
