@@ -448,6 +448,132 @@ void Game::AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool) 
     }
 }
 
+void Game::AddSmear(Float3 p, float yaw, float len, float width) {
+    if (!cfg_.blood) return;
+    constexpr size_t kMax = 130;
+    BloodDecal d;
+    d.pos = {p.x, 0.0f, p.z};
+    d.axis = 1;
+    d.sign = 1;
+    d.sx = len;
+    d.sz = width;
+    d.life = 60.0f;
+    d.smear = true;
+    d.yaw = yaw;
+    if (bloodDecals_.size() < kMax) {
+        bloodDecals_.push_back(d);
+    } else {
+        bloodDecals_[bloodDecalHead_] = d;
+        bloodDecalHead_ = (bloodDecalHead_ + 1) % kMax;
+    }
+}
+
+// A bot that dies next to a wall slides down it and ends up sitting, leaving a bloody streak.
+void Game::TrySlump(Bot& b) {
+    b.slump = false;
+    if (Rand() < 0.15f) return;
+    const Float3 o{b.x, 0.9f, b.z};
+    float bestT = 1.15f;
+    RayHit best;
+    bool any = false;
+    for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * 0.7853982f;
+        const Float3 d{std::sin(a), 0.0f, std::cos(a)};
+        RayHit h;
+        for (const Aabb& box : map_.solids) {
+            if (box.y1 - box.y0 < 1.2f || box.y0 > 0.5f) continue;  // a real wall, not a crate
+            if (RayAabb(o, d, box, bestT, h) && h.axis != 1 && h.t < bestT) {
+                bestT = h.t;
+                best = h;
+                any = true;
+            }
+        }
+    }
+    if (!any) return;
+    const float nx = best.axis == 0 ? best.sign : 0.0f, nz = best.axis == 2 ? best.sign : 0.0f;
+    // wall position along its normal: the hit point, found from the ray again
+    float wx = b.x, wz = b.z;
+    if (best.axis == 0) wx = b.x - nx * 0.0f;
+    // re-cast along the normal to get the exact wall plane
+    const Float3 dn{-nx, 0.0f, -nz};
+    RayHit hh;
+    bool ok = false;
+    for (const Aabb& box : map_.solids) {
+        if (box.y1 - box.y0 < 1.2f || box.y0 > 0.5f) continue;
+        if (RayAabb(o, dn, box, 2.0f, hh) && hh.axis == best.axis) { ok = true; break; }
+    }
+    if (!ok) return;
+    wx = b.x + dn.x * hh.t;
+    wz = b.z + dn.z * hh.t;
+    const float tx = wx + nx * 0.40f, tz = wz + nz * 0.40f;
+    if (Blocked(map_.solids, tx, 0.5f, tz) || Blocked(map_.solids, tx + nx * 0.5f, 0.5f, tz + nz * 0.5f)) return;
+    b.slump = true;
+    b.slumpX = tx;
+    b.slumpZ = tz;
+    b.slumpYaw = std::atan2(nx, nz);
+    b.fallDir = -1.0f;
+    // the streak where the back slid down the wall
+    AddBloodDecal({wx, 0.95f, wz}, best.axis, best.sign, 0.22f, false);
+    AddBloodDecal({wx, 0.55f, wz}, best.axis, best.sign, 0.16f, false);
+    AddSmear({(wx + tx) * 0.5f, 0.0f, (wz + tz) * 0.5f}, std::atan2(nx, nz), 0.45f, 0.22f);
+}
+
+int Game::FindCorpse() const {
+    int best = -1;
+    float bd = 1.9f * 1.9f;
+    for (size_t i = 0; i < bots_.size(); ++i) {
+        const Bot& b = bots_[i];
+        if (b.alive || b.fall < 0.6f) continue;
+        const float dx = b.x - body_.x, dz = b.z - body_.z;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < bd) { bd = d2; best = static_cast<int>(i); }
+    }
+    return best;
+}
+
+// Hold DRAG next to a body to pull it after you; it leaves a smear of blood on the floor.
+void Game::UpdateDrag(float dt, const InputState& in) {
+    nearCorpse_ = FindCorpse();
+    if (!in.dragHeld || (dragging_ < 0 && nearCorpse_ < 0)) {
+        dragging_ = -1;
+        return;
+    }
+    if (dragging_ < 0) dragging_ = nearCorpse_;
+    Bot& b = bots_[static_cast<size_t>(dragging_)];
+    if (b.alive) { dragging_ = -1; return; }
+    b.deadT = std::min(b.deadT, 6.0f);  // it does not vanish while you are dragging it
+    b.slump = false;
+    b.sit = std::max(0.0f, b.sit - dt * 2.5f);
+    float dx = body_.x - b.x, dz = body_.z - b.z;
+    const float dist = std::sqrt(dx * dx + dz * dz);
+    if (dist < 0.05f) return;
+    dx /= dist;
+    dz /= dist;
+    // the head leads: turn the body so it points toward the player
+    float want = std::atan2(dx, dz);
+    if (b.fallDir < 0.0f) want += gm::kPi;
+    float da = want - b.yaw;
+    while (da > gm::kPi) da -= 2.0f * gm::kPi;
+    while (da < -gm::kPi) da += 2.0f * gm::kPi;
+    b.yaw += da * std::min(1.0f, dt * 6.0f);
+    if (dist > 1.05f) {
+        const float step = std::min(dist - 1.05f, std::max(speedMs_, 1.0f) * dt);
+        const float nx = b.x + dx * step, nz = b.z + dz * step;
+        float mx = 0.0f, mz = 0.0f;
+        if (!Blocked(map_.solids, nx, 0.3f, b.z)) mx = nx - b.x;
+        if (!Blocked(map_.solids, b.x, 0.3f, nz)) mz = nz - b.z;
+        b.x += mx;
+        b.z += mz;
+        const float moved = std::sqrt(mx * mx + mz * mz);
+        b.dragSmearD += moved;
+        if (b.dragSmearD > 0.5f) {
+            b.dragSmearD = 0.0f;
+            AddSmear({b.x, 0.0f, b.z}, std::atan2(dx, dz), 0.95f, 0.17f);
+            if (Rand() < 0.5f) SpawnBlood({b.x, 0.1f, b.z}, {0, 1, 0}, 3, 1.0f, 0.4f);
+        }
+    }
+}
+
 void Game::UpdateBlood(float dt) {
     for (BloodDecal& d : bloodDecals_) {
         d.life -= dt;
@@ -747,6 +873,7 @@ BotPoseIn Game::PoseOf(const Bot& b, bool lod) const {
     p.writhePhase = b.writhePhase;
     p.death = b.alive ? 0.0f : b.fall;
     p.deathDir = b.fallDir;
+    p.sit = b.alive ? 0.0f : b.sit;
     return p;
 }
 
@@ -901,6 +1028,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             b.writhePhase = Rand() * 6.0f;
             b.moanT = 0.25f;
             b.bled = false;
+            TrySlump(b);
             if (!head && Rand() < 0.8f) Emit(PickCry(1), VoiceGain(b));
             b.x += d.x * 0.12f;
             b.z += d.z * 0.12f;
@@ -1085,6 +1213,7 @@ void Game::FinishBleedOut(Bot& b) {
     b.fallDir = Rand() < 0.5f ? 1.0f : -1.0f;
     b.state = kBotNormal;
     b.bled = true;
+    TrySlump(b);
     b.writheT = 4.5f + Rand() * 2.0f;
     b.writhePhase = Rand() * 6.0f;
     b.moanT = 0.2f;
@@ -1119,8 +1248,18 @@ void Game::UpdateBots(float dt) {
         if (!b.alive) {
             b.deadT += dt;
             if (b.deadT > 0.35f) DropWeapon(b);
-            b.fall = std::min(1.0f, b.fall + dt / 0.85f);
+            b.fall = std::min(1.0f, b.fall + dt / (b.slump ? 1.1f : 0.85f));
             b.crouchT = 0.0f;
+            if (b.slump) {  // slides back to the wall while turning its back to it
+                b.sit = std::min(1.0f, b.sit + dt * 3.0f);
+                const float k = std::min(1.0f, dt * 5.0f);
+                b.x += (b.slumpX - b.x) * k;
+                b.z += (b.slumpZ - b.z) * k;
+                float da = b.slumpYaw - b.yaw;
+                while (da > gm::kPi) da -= 2.0f * gm::kPi;
+                while (da < -gm::kPi) da += 2.0f * gm::kPi;
+                b.yaw += da * k;
+            }
             if (b.writheT > 0.0f && b.fall > 0.5f) {  // twitching, moaning on the ground
                 b.writheT -= dt;
                 b.writhePhase += dt * (6.0f + 4.0f * std::min(1.0f, b.writheT));
@@ -1167,6 +1306,8 @@ void Game::UpdateBots(float dt) {
                 b.dir = 1;
                 b.alert = 0;
                 b.fall = 0;
+                b.sit = 0;
+                b.slump = false;
                 b.aimT = 0;
                 b.wounds.clear();
                 b.severed = 0;
@@ -1740,6 +1881,7 @@ void Game::Update(float dt, InputState& in) {
             else target = 4.4f * st.speed * std::min(1.0f, inLen / 0.93f);
             target *= 1.0f - 0.45f * SmoothStep(adsT_);
             target *= 1.0f - 0.5f * crouchS;
+            if (dragging_ >= 0) target *= 0.55f;
             if (hp_ < 35) target *= 0.8f;
         }
         float dirX = 0.0f, dirZ = 0.0f;
@@ -1833,6 +1975,8 @@ void Game::Update(float dt, InputState& in) {
         std::snprintf(nearbyName_, sizeof(nearbyName_), "%s", WeaponName(*pickups_[static_cast<size_t>(nearby_)].w.st));
         if (in.useEdge) TakePickup(nearby_);
     }
+
+    UpdateDrag(dt, in);
 
     if (in.reloadEdge) StartReload();
     if (reloading_ && (reloadT_ -= dt) <= 0.0f) FinishReload();

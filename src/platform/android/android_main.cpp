@@ -272,6 +272,7 @@ void PointerDown(App& a, int id, float x, float y) {
     const auto buttons = game::HudButtons(a.screenW, a.screenH, a.game.Cfg().hudScale);
     for (const auto& b : buttons) {
         if (b.id == game::Btn::Use && !a.game.NearbyPickup()) continue;
+        if (b.id == game::Btn::Drag && !a.game.NearbyCorpse()) continue;
         if (game::HitButton(b, x, y, 1.15f)) {
             slot->role = Role::Button;
             slot->button = static_cast<int>(b.id);
@@ -353,7 +354,7 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
 // Turns the current finger positions into move / hold state for the game.
 void GatherHeldInput(App& a) {
     a.input.moveX = a.input.moveZ = 0;
-    a.input.fireHeld = a.input.jumpHeld = a.input.aimHeld = a.input.crouchHeld = false;
+    a.input.fireHeld = a.input.jumpHeld = a.input.aimHeld = a.input.crouchHeld = a.input.dragHeld = false;
     const float r = 0.17f * a.screenH;
     for (const auto& p : a.pointers) {
         if (p.id < 0) continue;
@@ -373,6 +374,7 @@ void GatherHeldInput(App& a) {
             if (p.button == static_cast<int>(game::Btn::Jump)) a.input.jumpHeld = true;
             if (p.button == static_cast<int>(game::Btn::Aim)) a.input.aimHeld = true;
             if (p.button == static_cast<int>(game::Btn::Crouch)) a.input.crouchHeld = true;
+            if (p.button == static_cast<int>(game::Btn::Drag)) a.input.dragHeld = true;
         }
     }
 }

@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -84,6 +84,41 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 7; ++i) gg.TestBloodRay({0.0f, 1.5f, -26.0f}, {0.12f * (i - 3), -0.55f, -0.5f}, 0.2f + 0.05f * (i % 3), false);
                 gg.TestBloodRay({0.0f, 1.5f, -26.0f}, {0.0f, -0.6f, -0.5f}, 0.7f, true);
                 gg.TestSetView(3.14159f, -0.75f); for (const auto& dd : gg.TestDecals()) if (dd.axis == 1) std::fprintf(stderr, "floor decal %.2f %.3f %.2f sx %.2f\n", dd.pos.x, dd.pos.y, dd.pos.z, dd.sx);
+            }
+            else if (gr.kill == 110) {
+                const game::Map& mp = gg.GetMap();
+                const game::Aabb* wall = nullptr;
+                for (const game::Aabb& bx : mp.solids)
+                    if (bx.y0 <= 0.1f && bx.y1 >= 2.0f && bx.z1 - bx.z0 > 3.0f && bx.x1 - bx.x0 > 0.15f) {
+                        bool clear = true;
+                        for (float k = 0.5f; k <= 6.0f; k += 0.5f)
+                            for (float dz = -0.6f; dz <= 0.6f; dz += 0.6f)
+                                if (game::Blocked(mp.solids, bx.x1 + k, 0.5f, (bx.z0 + bx.z1) * 0.5f + dz)) clear = false;
+                        if (clear) { wall = &bx; break; }
+                    }
+                if (wall) {
+                    const float wz = (wall->z0 + wall->z1) * 0.5f;
+                    for (int tr = 0; tr < 20 && !bb[0].slump; ++tr) {
+                        bb[0].x = wall->x1 + 0.8f; bb[0].z = wz; bb[0].yaw = 1.5708f;
+                        gg.TestSlumpKill(0);
+                    }
+                    if (gr.t > 4.0f) { body.x = wall->x1 + 1.0f; body.z = wz - 2.4f; gg.TestSetView(0.12f, -0.22f); }  // profile view
+                    else { body.x = wall->x1 + 3.6f; body.z = wz - 1.8f; gg.TestSetView(-1.0f, -0.16f); }
+                    std::fprintf(stderr, "sit scene wall x1=%.2f z=%.2f slump=%d\n", wall->x1, wz, bb[0].slump ? 1 : 0);
+                }
+            }
+            else if (gr.kill == 111) {
+                gg.TestKill(0, 1.0f);
+                for (int i = 0; i < 90; ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
+                body.x = 0.0f; body.z = -21.5f;
+                for (int i = 0; i < 64 * 3; ++i) {
+                    game::InputState c;
+                    c.dragHeld = true; c.moveZ = 1.0f;
+                    gg.TestSetView(3.14159f, 0.0f);
+                    gg.Update(1.0f / 64.0f, c);
+                }
+                gg.TestSetView(0.0f, -0.55f);
+                std::fprintf(stderr, "drag scene: bot %.2f %.2f player %.2f %.2f dragging %d decals %zu\n", bb[0].x, bb[0].z, body.x, body.z, gg.TestDragging(), gg.TestBloodDecals());
             }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);

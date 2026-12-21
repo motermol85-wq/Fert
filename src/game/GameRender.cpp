@@ -325,7 +325,12 @@ void Game::DrawBlood(render::IRenderer& r) {
             (void)fresh;
             Float3 u, v;
             int kind;
-            if (d.axis == 1) {
+            if (d.smear) {  // a streak along the drag direction
+                const float sy = std::sin(d.yaw), cy = std::cos(d.yaw);
+                u = {sy * d.sx, 0.0f, cy * d.sx};
+                v = {cy * d.sz, 0.0f, -sy * d.sz};
+                kind = 6;
+            } else if (d.axis == 1) {
                 const float ca = std::cos(seed), sa = std::sin(seed);
                 const bool pool = std::max(d.sx, d.sz) >= 0.24f;
                 const float k = pool ? 0.75f : 1.25f;

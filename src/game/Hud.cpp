@@ -141,6 +141,7 @@ std::array<HudButton, kBtnCount> HudButtons(float W, float H, float scale) {
     b[9] = {Btn::Pause, W - 0.76f * u, 0.09f * u, 0.045f * u, 0.045f * u, true};
     b[11] = {Btn::Grenade, W - 0.255f * u, H - 0.77f * u, 0.058f * u * k, 0.058f * u * k, true};
     b[12] = {Btn::Fly, W - 0.86f * u, 0.09f * u, 0.045f * u, 0.045f * u, true};
+    b[13] = {Btn::Drag, W - 0.63f * u, H - 0.42f * u, 0.065f * u * k, 0.065f * u * k, true};
     b[10] = {Btn::Crouch, W - 0.255f * u, H - 0.55f * u, 0.07f * u * k, 0.07f * u * k, true};
     const float hw = 0.10f * u, hh = 0.05f * u, gap = 0.02f * u;
     for (int i = 0; i < 3; ++i)
@@ -425,6 +426,12 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         const HudButton& buy = buttons[7];
         ui.Disc(buy.cx, buy.cy, buy.hw, 0.95f, 0.8f, 0.2f, 0.35f);
         Text(ui, "BUY", buy.cx, buy.cy - 0.008f * u, 0.0032f * u, 1, 1, 1, 1, 1.0f);
+        if (g.NearbyCorpse()) {
+            const HudButton& dr = buttons[13];
+            const float pulse = g.Dragging() ? 0.8f : 0.5f + 0.15f * std::sin(g.Time() * 8.0f);
+            ui.Disc(dr.cx, dr.cy, dr.hw, 0.75f, 0.12f, 0.10f, pulse);
+            Text(ui, "DRAG", dr.cx, dr.cy - 0.008f * u, 0.0030f * u, 1, 1, 1, 1, 1.0f);
+        }
         if (g.NearbyPickup()) {
             const HudButton& use = buttons[3];
             const float pulse = 0.55f + 0.2f * std::sin(g.Time() * 8.0f);

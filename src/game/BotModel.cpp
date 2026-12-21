@@ -102,7 +102,8 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
 
     // ---- pelvis and legs ----
     const float bob = sp * 0.035f * std::fabs(std::sin(in.phase));
-    const float hipEnd = dd > 0.0f ? 0.135f : 0.245f;
+    const float sitK = death > 0.0f ? std::clamp(in.sit, 0.0f, 1.0f) : 0.0f;
+    const float hipEnd = (dd > 0.0f ? 0.135f : 0.245f) * (1.0f - sitK) + 0.13f * sitK;
     const float crouch = death > 0.0f ? 0.0f : std::clamp(in.crouch, 0.0f, 1.0f);
     const float hipY = 0.965f - bob - 0.465f * dA - (0.50f - hipEnd) * dB - 0.40f * Smooth(crouch);
     const Mat4 pelvisF = gm::Translation(0, hipY, 0);
@@ -116,13 +117,16 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
         Float3 foot = FootPos(ph, s, amp, lift);
         if (death > 0.0f) {  // feet stay planted while the knees buckle, then slide out and splay as the body drops
             const float rest = side < 0 ? 0.72f : 0.48f;
-            const Float3 endFoot{s * (side < 0 ? 0.17f : 0.24f), 0.07f, -dd * rest};
+            const Float3 endLie{s * (side < 0 ? 0.17f : 0.24f), 0.07f, -dd * rest};
+            const Float3 endSit{s * (side < 0 ? 0.20f : 0.30f), 0.07f, side < 0 ? 0.52f : 0.70f};  // legs sprawled out in front
+            const Float3 endFoot = Lerp(endLie, endSit, sitK);
             foot = Lerp({s * 0.105f, 0.0f, 0.0f}, endFoot, dB);
             foot.z += in.writhe * 0.12f * std::sin(in.writhePhase * 1.6f + s * 1.7f);
             foot.y += in.writhe * 0.06f * std::fabs(std::sin(in.writhePhase * 1.1f + s));
         }
         Float3 ankle = Add(foot, {0, 0.085f, -0.01f});
-        const Float3 pole = death > 0.0f ? Lerp({0, 0.25f, 1.0f}, {s * 0.5f, 1.0f, 0.0f}, dB) : Float3{0, 0.25f, 1.0f};
+        const Float3 poleEnd = Lerp({s * 0.5f, 1.0f, 0.0f}, {s * 0.12f, 1.0f, 0.15f}, sitK);  // knees up when sitting
+        const Float3 pole = death > 0.0f ? Lerp({0, 0.25f, 1.0f}, poleEnd, dB) : Float3{0, 0.25f, 1.0f};
         const Float3 knee = Ik2(hip, ankle, 0.43f, 0.43f, pole);
         B.Limb(hip, knee, 0.155f, 0.165f, {1, 0, 0}, L.pants, thigh);
         B.Limb(knee, ankle, 0.125f, 0.130f, {1, 0, 0}, L.pants, shin);
@@ -136,7 +140,11 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
 
     // ---- torso ----
     float lean = 0.05f + 0.05f * sp + 0.07f * in.aim - 0.35f * in.flinch;
-    if (death > 0.0f) lean = lean * (1.0f - dA) + dd * (0.30f * dA + 1.20f * dB);
+    if (death > 0.0f) {
+        const float leanLie = dd * (0.30f * dA + 1.20f * dB);
+        const float leanSit = 0.22f * dA * (1.0f - dB) - 0.12f * dB;  // folds forward as the knees go, then slumps back onto the wall
+        lean = lean * (1.0f - dA) + leanLie * (1.0f - sitK) + leanSit * sitK;
+    }
     if (death > 0.0f) lean += in.writhe * 0.07f * std::sin(in.writhePhase * 0.9f);
     lean += 0.30f * Smooth(crouch);
     if (in.grab == 4) lean += 0.40f * in.grabAmt;
@@ -153,7 +161,9 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     }
 
     // ---- head ----
-    const Mat4 H = gm::Mul(gm::Mul(gm::RotationX(dd * 0.35f * dB), gm::Mul(gm::RotationZ(0.35f * dB * dd), gm::Translation(0, 0.64f, 0.015f))), T);
+    const float headX = (dd * 0.35f * (1.0f - sitK) + 0.75f * sitK) * dB;  // sitting: chin drops onto the chest
+    const float headZ = (0.35f * dd * (1.0f - sitK) + 0.30f * sitK) * dB;
+    const Mat4 H = gm::Mul(gm::Mul(gm::RotationX(headX), gm::Mul(gm::RotationZ(headZ), gm::Translation(0, 0.64f, 0.015f))), T);
     B.Box(T, {0, 0.50f, 0.0f}, {0.125f, 0.15f, 0.125f}, L.skin, kSegTorso);  // neck: stays on the body when the head goes
     B.Box(T, {0, 0.445f, 0.0f}, {0.21f, 0.03f, 0.17f}, L.accent, kSegTorso);   // collar
     if (L.helmet) {
@@ -183,6 +193,10 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
         const Float3 shL = gm::TransformPoint(T, {-0.255f, 0.42f, 0});
         limpR = {shR.x + 0.30f, 0.06f, shR.z + dd * 0.30f};
         limpL = {shL.x - 0.34f, 0.06f, shL.z + dd * 0.12f - 0.10f};
+        if (sitK > 0.0f) {  // hands rest on the floor beside the hips
+            limpR = Lerp(limpR, {0.34f, 0.06f, 0.34f}, sitK);
+            limpL = Lerp(limpL, {-0.34f, 0.06f, 0.18f}, sitK);
+        }
         const Mat4 Gd = gm::Mul(gm::RotationY(0.9f + (dd < 0.0f ? 2.2f : 0.0f)), gm::Translation(limpR.x + 0.05f, 0.05f, limpR.z));
         Mat4 Gm = G;
         for (int i = 0; i < 16; ++i) Gm.m[i] = G.m[i] + (Gd.m[i] - G.m[i]) * wd;

@@ -475,6 +475,61 @@ int main(int argc, char** argv) {
             CHECK(!d.Pickups().back().present || d.Pickups().back().w.st != dp.w.st);
         }
 
+        {
+            // a bot killed next to a wall slumps down it and sits; a body can be dragged and leaves a smear
+            game::Game d;
+            const game::Map& mp = d.GetMap();
+            const game::Aabb* wall = nullptr;
+            for (const game::Aabb& bx : mp.solids)
+                if (bx.y0 <= 0.1f && bx.y1 >= 2.0f && bx.z1 - bx.z0 > 3.0f && bx.x1 - bx.x0 > 0.15f &&
+                    !game::Blocked(mp.solids, bx.x1 + 0.4f, 0.5f, (bx.z0 + bx.z1) * 0.5f) &&
+                    !game::Blocked(mp.solids, bx.x1 + 1.0f, 0.5f, (bx.z0 + bx.z1) * 0.5f)) {
+                    bool clear = true;  // room to walk away from the wall
+                    for (float k = 0.5f; k <= 6.0f; k += 0.5f)
+                        for (float dz = -0.6f; dz <= 0.6f; dz += 0.6f)
+                            if (game::Blocked(mp.solids, bx.x1 + k, 0.5f, (bx.z0 + bx.z1) * 0.5f + dz)) clear = false;
+                    if (!clear) continue;
+                    wall = &bx;
+                    break;
+                }
+            CHECK(wall != nullptr);
+            if (wall) {
+                const float wz = (wall->z0 + wall->z1) * 0.5f;
+                game::Bot& sb = OneBot(d, wall->x1 + 0.7f, wz);
+                sb.path = -1;
+                int slumped = 0;
+                for (int tries = 0; tries < 12 && !slumped; ++tries) {  // 15 % of deaths fall flat instead
+                    sb.x = wall->x1 + 0.7f;
+                    sb.z = wz;
+                    d.TestSlumpKill(0);
+                    slumped = d.Bots()[0].slump ? 1 : 0;
+                }
+                CHECK(slumped == 1);
+                Teleport(d, wall->x1 + 5.0f, wz, 0.0f);
+                Run(d, {}, 1.8f);
+                const game::Bot& sr = d.Bots()[0];
+                CHECK(sr.sit > 0.95f);
+                CHECK(std::fabs(sr.x - (wall->x1 + 0.4f)) < 0.05f);
+                CHECK(std::fabs(sr.yaw - 1.5708f) < 0.1f);  // back to the wall (it faces +x)
+                // dragging
+                const float x0 = sr.x;
+                const size_t decals0 = d.TestBloodDecals();
+                Teleport(d, sr.x + 1.2f, sr.z, -1.5708f);
+                Run(d, {}, 0.1f);
+                CHECK(d.NearbyCorpse());
+                game::InputState dg;
+                dg.dragHeld = true;
+                dg.moveZ = 1.0f;  // walks away
+                Teleport(d, sr.x + 1.2f, sr.z, 1.5708f);
+                Run(d, dg, 2.5f);
+                CHECK(d.TestDragging() >= 0);
+                std::printf("drag: bot x=%.2f (from %.2f) player x=%.2f z=%.2f decals %zu->%zu\n", d.Bots()[0].x, x0, d.TestBody().x, d.TestBody().z, decals0, d.TestBloodDecals());
+                CHECK(d.Bots()[0].x > x0 + 1.5f);
+                CHECK(d.Bots()[0].sit < 0.05f);
+                CHECK(d.TestBloodDecals() > decals0 + 1);
+            }
+        }
+
         // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point
         {
             const game::Map& mp = g.GetMap();

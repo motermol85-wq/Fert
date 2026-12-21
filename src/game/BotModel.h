@@ -27,6 +27,7 @@ struct BotPoseIn {
     float grabAmt = 0;   // 0..1 how far the hands have moved to the wound
     float writhe = 0;    // 0..1 amplitude of twitching limbs while lying down
     float writhePhase = 0;
+    float sit = 0;       // 0..1 slumped sitting against a wall behind it (legs out in front) instead of lying flat
 };
 
 struct BotBox {

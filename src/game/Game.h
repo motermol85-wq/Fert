@@ -31,6 +31,7 @@ struct InputState {
     bool crouchEdge = false;                          // CROUCH pressed (toggle mode)
     bool grenadeEdge = false;                         // THROW pressed
     bool flyEdge = false;                             // FLY (test mode) pressed
+    bool dragHeld = false;                            // DRAG held: pull the body in front of you
     bool crouchHeld = false;                          // CROUCH held (hold mode)
     bool pauseEdge = false;                           // pause button / back key
     bool tap = false;                                 // a finger went down while a menu is open
@@ -118,6 +119,11 @@ struct Bot {
     float writheT = 0, writhePhase = 0, moanT = 0;  // twitching on the ground
     bool bled = false;        // died from a throat wound: gurgles instead of groaning
     float fleeAng = 0, limp = 0;
+    // slumping against a wall on death, and being dragged
+    bool slump = false;       // dies sitting against the wall behind it
+    float sit = 0;            // 0..1 current sitting pose
+    float slumpX = 0, slumpZ = 0, slumpYaw = 0;
+    float dragSmearD = 0;     // distance dragged since the last blood smear
 };
 enum BotState { kBotNormal = 0, kBotClutch, kBotFlee, kBotHide, kBotNeck };
 
@@ -161,6 +167,8 @@ struct BloodDecal {
     float life = 0;
     float grow = 0;  // pools spread out for a few seconds
     float drip = 0;  // wall splashes run downwards for a moment
+    bool smear = false;  // streak along the floor (a dragged body)
+    float yaw = 0;       // smear direction
 };
 
 struct BloodDrop {
@@ -254,6 +262,8 @@ public:
     const WeaponInstance& Slot(int i) const { return slots_[i]; }
     const std::array<FeedLine, 3>& Feed() const { return feed_; }
     bool NearbyPickup() const { return nearby_ >= 0; }
+    bool NearbyCorpse() const { return nearCorpse_ >= 0 || dragging_ >= 0; }
+    bool Dragging() const { return dragging_ >= 0; }
     const char* NearbyPickupName() const { return nearbyName_; }
     const char* WeaponName(const WeaponStats& s) const;
     float AimT() const { return adsT_; }
@@ -285,6 +295,9 @@ public:
     void TestMoney(int m) { money_ = m; }
     void TestBuy(int statsIndex) { Buy(statsIndex); }
     size_t TestBloodDrops() const { return drops_.size(); }
+    void TestSlumpKill(size_t bot) { Bot& b = bots_[bot]; b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = -1; TrySlump(b); }
+    void TestDrag(float dt, bool held) { InputState in; in.dragHeld = held; UpdateDrag(dt, in); }
+    int TestDragging() const { return dragging_; }
     void TestKill(size_t bot, float dir) {
         Bot& b = bots_[bot];
         b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = dir;
@@ -370,6 +383,10 @@ private:
     void UpdateGibs(float dt);
     void DrawGibs(render::IRenderer& r);
     void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
+    void AddSmear(Float3 p, float yaw, float len, float width);
+    void TrySlump(Bot& b);
+    void UpdateDrag(float dt, const InputState& in);
+    int FindCorpse() const;
     void UpdateBlood(float dt);
     void AddWound(Bot& b, Float3 worldHit);
     void AddSplats(int n);
@@ -436,6 +453,7 @@ private:
     int grenadeCount_ = 3;
     float throwCd_ = 0;
     bool fly_ = false;
+    int nearCorpse_ = -1, dragging_ = -1;
     std::vector<Supply> supplies_;
     std::vector<Grenade> thrown_;
     std::vector<Puff> puffs_;
