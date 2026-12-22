@@ -810,9 +810,16 @@ int main(int argc, char** argv) {
     }
 
     {
-        // ---- synthesised sounds ----
+        // ---- sounds: synthesised effects plus recorded voices ----
         game::Mixer mx;
         for (int i = 0; i < game::kSndCount; ++i) {
+            if (const char* n = game::Mixer::SampleName(static_cast<game::Snd>(i))) {
+                std::ifstream in(std::string(argv[1]) + "/sounds/" + n + ".pcm", std::ios::binary);
+                const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                std::vector<int16_t> pcm(raw.size() / 2);
+                std::memcpy(pcm.data(), raw.data(), pcm.size() * 2);
+                mx.SetSample(static_cast<game::Snd>(i), pcm);
+            }
             const auto& b = mx.Bank(static_cast<game::Snd>(i));
             int peak = 0;
             for (int16_t v : b) peak = std::max(peak, std::abs(static_cast<int>(v)));
