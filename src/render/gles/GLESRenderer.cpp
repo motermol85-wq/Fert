@@ -55,6 +55,16 @@ void main() {
     if (r >= 1.0) discard;
     float a;
     vec3 col = uCol.rgb;
+    if (uKind == 7) {  // boot print: tread bars on the sole and a separate heel, +y is the toe
+        vec2 q = vUv;
+        float sole = smoothstep(1.0, 0.82, length(vec2(q.x / 0.82, (q.y - 0.30) / 0.66)));
+        float heel = smoothstep(1.0, 0.80, length(vec2(q.x / 0.66, (q.y + 0.66) / 0.30)));
+        float tread = 0.55 + 0.45 * step(0.35, fract(q.y * 4.5 + abs(q.x) * 0.8));
+        float a7 = max(sole, heel) * tread * (0.6 + 0.4 * noise(q * 5.0 + uSeed)) * uCol.a;
+        if (a7 < 0.02) discard;
+        oColor = vec4(uCol.rgb, a7);
+        return;
+    }
     if (uKind == 2) {  // sky cloud: flattened, fractal edge, bright top and grey underside
         vec2 q = vec2(vUv.x, vUv.y * 2.2);
         float env = 1.0 - dot(q, q);

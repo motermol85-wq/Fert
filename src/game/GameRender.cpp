@@ -226,7 +226,7 @@ void Game::DrawBots(render::IRenderer& r) {
         const float dist = std::sqrt(dx * dx + dz * dz);
         if (dist > 75.0f || !InView({b.x, 0.9f, b.z}, 1.2f)) continue;
 
-        BuildBot(PoseOf(b, dist > 26.0f), rig);
+        BotRigOf(b, dist > 26.0f, rig);
         const Mat4 place = BotPlace(b);
         for (const BotBox& bx : rig.boxes) {
             if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
@@ -252,7 +252,8 @@ void Game::DrawBots(render::IRenderer& r) {
                 }
                 const float cap = (bit == kCutArmL || bit == kCutArmR) ? 0.10f : 0.15f;
                 const float dir = -1.0f;
-                const Float3 s = b.stump[i];
+                const int root = bit == kCutArmL ? kJShL : bit == kCutArmR ? kJShR : bit == kCutLegL ? kJHipL : kJHipR;
+                const Float3 s = b.rag.on ? rig.joint[root] : b.stump[i];
                 r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(cap, 0.05f, cap), gm::Translation(s.x, s.y, s.z)), place), {0.40f, 0.03f, 0.03f});
                 r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(cap * 0.4f, 0.06f, cap * 0.4f), gm::Translation(s.x, s.y + dir * 0.012f, s.z)), place),
                           {0.82f, 0.78f, 0.66f});
@@ -325,7 +326,12 @@ void Game::DrawBlood(render::IRenderer& r) {
             (void)fresh;
             Float3 u, v;
             int kind;
-            if (d.smear) {  // a streak along the drag direction
+            if (d.print) {  // boot print: toe toward the walking direction
+                const float sy = std::sin(d.yaw), cy = std::cos(d.yaw);
+                u = {cy * d.sx, 0.0f, -sy * d.sx};
+                v = {sy * d.sz, 0.0f, cy * d.sz};
+                kind = 7;
+            } else if (d.smear) {  // a streak along the drag direction
                 const float sy = std::sin(d.yaw), cy = std::cos(d.yaw);
                 u = {sy * d.sx, 0.0f, cy * d.sx};
                 v = {cy * d.sz, 0.0f, -sy * d.sz};

@@ -443,6 +443,26 @@ Mixer::Mixer() {
     }
 }
 
+const char* Mixer::SampleName(Snd id) {
+    switch (id) {
+        case Snd::Help: return "help";
+        case Snd::Help2: return "help2";
+        case Snd::StopPlease: return "stopplease";
+        case Snd::StopPlease2: return "stopplease2";
+        case Snd::NoNo: return "nono";
+        case Snd::NoNo2: return "nono2";
+        case Snd::Scream: return "scream";
+        case Snd::Scream2: return "scream2";
+        case Snd::CryNo: return "cryno";
+        case Snd::Yelp: return "yelp";
+        default: return nullptr;
+    }
+}
+
+void Mixer::SetSample(Snd id, std::vector<int16_t> pcm) {
+    if (!pcm.empty()) bank_[static_cast<int>(id)] = std::move(pcm);
+}
+
 void Mixer::Play(Snd id, float gain) {
     const int idx = static_cast<int>(id);
     if (idx < 0 || idx >= kSndCount || bank_[idx].empty()) return;

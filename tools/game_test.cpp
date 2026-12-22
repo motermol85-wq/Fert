@@ -530,6 +530,50 @@ int main(int argc, char** argv) {
             }
         }
 
+        {
+            // ragdoll: a shot bot collapses under physics, settles on the floor, stays outside walls; blood gives footprints
+            game::Game d;
+            game::Bot& rb = OneBot(d, 0.0f, -20.0f);
+            rb.path = -1;
+            d.TestBlast(0);
+            CHECK(d.Bots()[0].rag.on);
+            Teleport(d, 0.0f, -30.0f, 0.0f);
+            Run(d, {}, 6.0f);
+            const game::Bot& r = d.Bots()[0];
+            float top = 0.0f, low = 9.0f, stretch = 0.0f;
+            for (int i = 0; i < game::kJointCount; ++i) {
+                top = std::max(top, r.rag.p[i].y);
+                low = std::min(low, r.rag.p[i].y);
+                CHECK(std::isfinite(r.rag.p[i].x + r.rag.p[i].y + r.rag.p[i].z));
+                CHECK(!game::Blocked(d.GetMap().solids, r.rag.p[i].x, r.rag.p[i].y, r.rag.p[i].z));
+            }
+            const game::Float3 a = r.rag.p[game::kJHipL], k = r.rag.p[game::kJKnL];
+            stretch = std::sqrt((a.x - k.x) * (a.x - k.x) + (a.y - k.y) * (a.y - k.y) + (a.z - k.z) * (a.z - k.z));
+            std::printf("ragdoll: highest %.2f lowest %.2f thigh %.2f\n", top, low, stretch);
+            CHECK(top < 0.75f);
+            CHECK(low > 0.02f);
+            CHECK(std::fabs(stretch - 0.43f) < 0.05f);
+            game::BotRig rig;
+            d.TestRig(0, rig);
+            for (const game::BotBox& bx : rig.boxes) CHECK(bx.center.y < 1.0f && bx.center.y > -0.1f);
+            // footprints
+            game::Game f;
+            OneBot(f, 40.0f, 40.0f).path = -1;
+            Teleport(f, 0.0f, -24.0f, 0.0f);
+            f.TestPool(0.0f, -22.8f, 1.2f);
+            game::InputState walk;
+            walk.moveZ = 1.0f;
+            Run(f, walk, 2.5f);
+            std::printf("footprints: %zu at z=%.2f x=%.2f\n", f.TestFootprints(), f.TestBody().z, f.TestBody().x);
+            CHECK(f.TestFootprints() >= 3);
+            for (int i = 0; i < game::kSndCount; ++i) {
+                const char* n = game::Mixer::SampleName(static_cast<game::Snd>(i));
+                if (!n) continue;
+                std::ifstream in(std::string(argv[1]) + "/sounds/" + n + ".pcm", std::ios::binary);
+                CHECK(in.good());
+            }
+        }
+
         // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point
         {
             const game::Map& mp = g.GetMap();

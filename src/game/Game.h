@@ -124,6 +124,9 @@ struct Bot {
     float sit = 0;            // 0..1 current sitting pose
     float slumpX = 0, slumpZ = 0, slumpYaw = 0;
     float dragSmearD = 0;     // distance dragged since the last blood smear
+    Ragdoll rag;              // physics body once dead (unless it slumped against a wall)
+    int bloodySteps = 0;      // footprints left to make after walking through blood
+    int lastStep = 0;
 };
 enum BotState { kBotNormal = 0, kBotClutch, kBotFlee, kBotHide, kBotNeck };
 
@@ -168,6 +171,7 @@ struct BloodDecal {
     float grow = 0;  // pools spread out for a few seconds
     float drip = 0;  // wall splashes run downwards for a moment
     bool smear = false;  // streak along the floor (a dragged body)
+    bool print = false;  // a boot print (direction in yaw)
     float yaw = 0;       // smear direction
 };
 
@@ -298,6 +302,10 @@ public:
     void TestSlumpKill(size_t bot) { Bot& b = bots_[bot]; b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = -1; TrySlump(b); }
     void TestDrag(float dt, bool held) { InputState in; in.dragHeld = held; UpdateDrag(dt, in); }
     int TestDragging() const { return dragging_; }
+    size_t TestFootprints() const { size_t n = 0; for (const BloodDecal& d : bloodDecals_) n += d.print && d.life > 0 ? 1 : 0; return n; }
+    void TestPool(float x, float z, float size) { AddBloodDecal({x, 0.0f, z}, 1, 1.0f, size, true); }
+    void TestBlast(size_t bot) { KillByBlast(bots_[bot], {0.3f, 0.0f, 1.0f}, 0.0f); }
+    void TestRig(size_t bot, BotRig& rig) const { BotRigOf(bots_[bot], false, rig); }
     void TestKill(size_t bot, float dir) {
         Bot& b = bots_[bot];
         b.alive = false; b.hp = 0; b.deadT = 0; b.fall = 0; b.speed = 0; b.fallDir = dir;
@@ -385,6 +393,11 @@ private:
     void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
     void AddSmear(Float3 p, float yaw, float len, float width);
     void TrySlump(Bot& b);
+    void BotRigOf(const Bot& b, bool lod, BotRig& rig) const;  // posed, or following the ragdoll
+    void StartBotRagdoll(Bot& b, Float3 vel, Float3 at);
+    void UpdateRagdoll(Bot& b, float dt);
+    void AddFootprint(float x, float z, float yaw, float side, float strength);
+    bool StandsInBlood(float x, float z) const;
     void UpdateDrag(float dt, const InputState& in);
     int FindCorpse() const;
     void UpdateBlood(float dt);
@@ -454,6 +467,8 @@ private:
     float throwCd_ = 0;
     bool fly_ = false;
     int nearCorpse_ = -1, dragging_ = -1;
+    int bloodySteps_ = 0;  // footprints the player still leaves
+    float stepX_ = 0, stepZ_ = 0;
     std::vector<Supply> supplies_;
     std::vector<Grenade> thrown_;
     std::vector<Puff> puffs_;

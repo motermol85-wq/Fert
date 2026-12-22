@@ -23,6 +23,8 @@ public:
     Mixer();
 
     void Play(Snd id, float gain = 1.0f);                // main thread
+    void SetSample(Snd id, std::vector<int16_t> pcm);    // recorded sound (mono, kRate); call before audio starts
+    static const char* SampleName(Snd id);               // file name under sounds/, or nullptr if synthesised
     void SetVolume(float v) { volume_ = v < 0 ? 0 : (v > 1 ? 1 : v); }
     void Render(int16_t* out, int frames);               // audio thread, mono
     const std::vector<int16_t>& Bank(Snd id) const { return bank_[static_cast<int>(id)]; }

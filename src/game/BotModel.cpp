@@ -32,12 +32,14 @@ const Look kLooks[2] = {
 
 struct Builder {
     BotRig& rig;
+    int bone = kBonePelvis;
     // Rigid frame `f` (rotation + translation). Box centred at `c` (frame space) with size `s`.
     void Box(const Mat4& f, Float3 c, Float3 s, Float3 color, int seg) {
         BotBox b;
         b.world = gm::Mul(gm::Mul(gm::Scaling(s.x, s.y, s.z), gm::Translation(c.x, c.y, c.z)), f);
         b.color = color;
         b.seg = seg;
+        b.bone = bone;
         b.center = gm::TransformPoint(f, c);
         b.ax[0] = gm::Normalize({f.m[0], f.m[1], f.m[2]});
         b.ax[1] = gm::Normalize({f.m[4], f.m[5], f.m[6]});
@@ -128,7 +130,12 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
         const Float3 poleEnd = Lerp({s * 0.5f, 1.0f, 0.0f}, {s * 0.12f, 1.0f, 0.15f}, sitK);  // knees up when sitting
         const Float3 pole = death > 0.0f ? Lerp({0, 0.25f, 1.0f}, poleEnd, dB) : Float3{0, 0.25f, 1.0f};
         const Float3 knee = Ik2(hip, ankle, 0.43f, 0.43f, pole);
+        rig.joint[side < 0 ? kJHipL : kJHipR] = hip;
+        rig.joint[side < 0 ? kJKnL : kJKnR] = knee;
+        rig.joint[side < 0 ? kJAnL : kJAnR] = ankle;
+        B.bone = side < 0 ? kBoneThL : kBoneThR;
         B.Limb(hip, knee, 0.155f, 0.165f, {1, 0, 0}, L.pants, thigh);
+        B.bone = side < 0 ? kBoneShinL : kBoneShinR;
         B.Limb(knee, ankle, 0.125f, 0.130f, {1, 0, 0}, L.pants, shin);
         if (!in.lod) {
             B.Box(gm::Translation(ankle.x, ankle.y, ankle.z), {0, -0.03f, 0.05f}, {0.125f, 0.12f, 0.30f}, L.boots, shin);
@@ -139,6 +146,7 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     }
 
     // ---- torso ----
+    B.bone = kBoneTorso;
     float lean = 0.05f + 0.05f * sp + 0.07f * in.aim - 0.35f * in.flinch;
     if (death > 0.0f) {
         const float leanLie = dd * (0.30f * dA + 1.20f * dB);
@@ -161,11 +169,16 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     }
 
     // ---- head ----
+    B.bone = kBoneTorso;
     const float headX = (dd * 0.35f * (1.0f - sitK) + 0.75f * sitK) * dB;  // sitting: chin drops onto the chest
     const float headZ = (0.35f * dd * (1.0f - sitK) + 0.30f * sitK) * dB;
     const Mat4 H = gm::Mul(gm::Mul(gm::RotationX(headX), gm::Mul(gm::RotationZ(headZ), gm::Translation(0, 0.64f, 0.015f))), T);
     B.Box(T, {0, 0.50f, 0.0f}, {0.125f, 0.15f, 0.125f}, L.skin, kSegTorso);  // neck: stays on the body when the head goes
     B.Box(T, {0, 0.445f, 0.0f}, {0.21f, 0.03f, 0.17f}, L.accent, kSegTorso);   // collar
+    B.bone = kBoneHead;
+    rig.joint[kJPelvis] = {0, hipY, 0};
+    rig.joint[kJChest] = gm::TransformPoint(T, {0, 0.42f, 0});
+    rig.joint[kJHead] = gm::TransformPoint(H, {0, 0, 0});
     if (L.helmet) {
         B.Box(H, {0, 0, 0}, {0.19f, 0.23f, 0.21f}, L.skin, kSegHead);
         B.Box(H, {0, 0.095f, 0}, {0.24f, 0.12f, 0.27f}, L.headgear, kSegHead);        // helmet shell
@@ -256,7 +269,12 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
         const Float3 pole{s * 0.6f, -1.0f, -0.2f};
         const Float3 elbow = Ik2(shoulder, hand, 0.28f, 0.27f, pole);
         const int up = side < 0 ? kSegArmUL : kSegArmUR, fo = side < 0 ? kSegArmFL : kSegArmFR;
+        rig.joint[side < 0 ? kJShL : kJShR] = shoulder;
+        rig.joint[side < 0 ? kJElL : kJElR] = elbow;
+        rig.joint[side < 0 ? kJHaL : kJHaR] = hand;
+        B.bone = side < 0 ? kBoneUaL : kBoneUaR;
         B.Limb(shoulder, elbow, 0.105f, 0.105f, {0, 1, 0}, L.shirt, up);
+        B.bone = side < 0 ? kBoneFaL : kBoneFaR;
         B.Limb(elbow, hand, 0.095f, 0.095f, {0, 1, 0}, L.shirt, fo);
         if (!in.lod) B.Box(gm::Translation(hand.x, hand.y, hand.z), {0, 0, 0.0f}, {0.09f, 0.09f, 0.10f}, L.glove, fo);
     }

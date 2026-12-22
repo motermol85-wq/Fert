@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "game/Math.h"
+#include "game/Physics.h"
 
 namespace game {
 
@@ -38,13 +39,35 @@ struct BotBox {
     Float3 ax[3]{};   // unit axes of the box
     Float3 half{};
     bool wound = false;  // blood patch, drawn in the blood colour
+    int bone = 0;        // skeleton bone the box hangs on (see kBone*)
 };
+
+enum Joint { kJPelvis, kJChest, kJHead, kJShL, kJShR, kJElL, kJElR, kJHaL, kJHaR, kJHipL, kJHipR, kJKnL, kJKnR, kJAnL, kJAnR, kJointCount };
+enum Bone { kBonePelvis, kBoneTorso, kBoneHead, kBoneUaL, kBoneFaL, kBoneUaR, kBoneFaR, kBoneThL, kBoneShinL, kBoneThR, kBoneShinR, kBoneCount };
 
 struct BotRig {
     std::vector<BotBox> boxes;
     Mat4 gun;  // weapon origin (the right hand on the grip), bot-local
     Mat4 neck; // torso frame: its +Y is up the spine, neck top is at (0, 0.575, 0) in it
+    Float3 joint[kJointCount]{};
 };
+
+// Physics body of a dead bot: point masses (world space) tied by sticks, colliding with the floor and the map.
+struct Ragdoll {
+    bool on = false;
+    BotPoseIn pose;                 // pose at the moment of death; the boxes are skinned from it
+    Float3 p[kJointCount]{}, q[kJointCount]{};  // current and previous positions
+    float len[40]{};                // rest length of each stick
+    float still = 0;                // time at rest; asleep after a while
+};
+
+// Starts the ragdoll from `rig` (bot-local, posed by r.pose) placed by `place`.
+void StartRagdoll(Ragdoll& r, const BotRig& rig, const Mat4& place);
+void StepRagdoll(Ragdoll& r, const std::vector<Aabb>& solids, float dt);
+// Adds velocity (m/s) to the joints near `at`, a bit to all the others.
+void PushRagdoll(Ragdoll& r, Float3 at, Float3 vel, float dt);
+// Moves every box of `rig` (bot-local) to where the ragdoll's bones are; `place` is the bot's current placement.
+void ApplyRagdoll(const Ragdoll& r, const Mat4& place, BotRig& rig);
 
 void BuildBot(const BotPoseIn& in, BotRig& out);
 

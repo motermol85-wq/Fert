@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -119,6 +119,14 @@ int main(int argc, char** argv) {
                 }
                 gg.TestSetView(0.0f, -0.55f);
                 std::fprintf(stderr, "drag scene: bot %.2f %.2f player %.2f %.2f dragging %d decals %zu\n", bb[0].x, bb[0].z, body.x, body.z, gg.TestDragging(), gg.TestBloodDecals());
+            }
+            else if (gr.kill == 112) { body.x = 2.2f; body.z = -21.0f; gg.TestSetView(-1.0f, -0.35f); gg.TestCast({0.0f, 1.2f, -24.0f}, {0.0f, 0.0f, 1.0f}, 120); }
+            else if (gr.kill == 113) {
+                gg.TestBots().clear();
+                body.x = 0.0f; body.z = -24.0f; gg.TestSetView(0.0f, 0.0f);
+                gg.TestPool(0.0f, -23.0f, 1.1f);
+                for (int i = 0; i < 64 * 2; ++i) { game::InputState c; c.moveZ = 1.0f; gg.Update(1.0f / 64.0f, c); }
+                gg.TestSetView(3.14159f, -0.65f);
             }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);

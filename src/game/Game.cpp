@@ -430,7 +430,7 @@ void Game::SpawnChunks(Float3 p, Float3 dir, int count, bool brain) {
 
 void Game::AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool) {
     if (!cfg_.blood) return;
-    constexpr size_t kMax = 130;
+    constexpr size_t kMax = 180;
     BloodDecal d;
     d.pos = p;
     d.axis = axis;
@@ -448,9 +448,104 @@ void Game::AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool) 
     }
 }
 
+void Game::BotRigOf(const Bot& b, bool lod, BotRig& rig) const {
+    if (!b.rag.on) {
+        BuildBot(PoseOf(b, lod), rig);
+        return;
+    }
+    BotPoseIn p = b.rag.pose;
+    p.lod = lod;
+    BuildBot(p, rig);
+    ApplyRagdoll(b.rag, BotPlace(b), rig);
+}
+
+void Game::StartBotRagdoll(Bot& b, Float3 vel, Float3 at) {
+    if (b.rag.on) return;
+    b.rag.pose = PoseOf(b, false);
+    b.rag.pose.death = 0;
+    b.rag.pose.writhe = 0;
+    b.rag.pose.sit = 0;
+    BotRig rig;
+    if (b.sit > 0.0f) {  // already posed on the floor (slumped): the physics starts from that shape
+        BuildBot(PoseOf(b, false), rig);
+        BotRig ref;
+        BuildBot(b.rag.pose, ref);
+        Ragdoll shape;
+        StartRagdoll(shape, ref, BotPlace(b));  // stick lengths from the standing pose
+        StartRagdoll(b.rag, rig, BotPlace(b));
+        for (int i = 0; i < 40; ++i) b.rag.len[i] = shape.len[i];
+    } else {
+        BuildBot(b.rag.pose, rig);
+        StartRagdoll(b.rag, rig, BotPlace(b));
+    }
+    constexpr float dt = 1.0f / 64.0f;
+    PushRagdoll(b.rag, at, vel, dt);
+    // knees give way in a random direction so the body never stays balanced on its feet
+    const float a = Rand() * 2.0f * gm::kPi;
+    for (int i : {static_cast<int>(kJKnL), static_cast<int>(kJKnR)}) {
+        b.rag.q[i].x -= std::sin(a) * 1.3f * dt;
+        b.rag.q[i].z -= std::cos(a) * 1.3f * dt;
+    }
+}
+
+void Game::UpdateRagdoll(Bot& b, float dt) {
+    if (b.writheT > 0.0f && b.fall > 0.5f) {  // convulsions: hands and feet jerk
+        b.rag.still = 0;
+        const float k = std::min(1.0f, b.writheT) * dt;
+        const float ph = b.writhePhase;
+        const int limbs[4] = {kJHaL, kJHaR, kJAnL, kJAnR};
+        for (int i = 0; i < 4; ++i) {
+            Float3& q = b.rag.q[limbs[i]];
+            q.x -= std::sin(ph * 1.7f + static_cast<float>(i) * 2.1f) * 0.22f * k;
+            q.z -= std::cos(ph * 1.3f + static_cast<float>(i) * 1.3f) * 0.22f * k;
+            q.y -= std::max(0.0f, std::sin(ph * 1.1f + static_cast<float>(i))) * 0.20f * k;
+        }
+        if (b.bled && !(b.severed & kCutHead)) {  // hands stay at the throat
+            const Float3 c = b.rag.p[kJChest];
+            for (int i : {static_cast<int>(kJHaL), static_cast<int>(kJHaR)}) {
+                Float3& p = b.rag.p[i];
+                p = {p.x + (c.x - p.x) * 0.08f, p.y + (c.y + 0.1f - p.y) * 0.08f, p.z + (c.z - p.z) * 0.08f};
+            }
+        }
+    }
+    StepRagdoll(b.rag, map_.solids, dt);
+    b.x = b.rag.p[kJPelvis].x;
+    b.z = b.rag.p[kJPelvis].z;
+}
+
+bool Game::StandsInBlood(float x, float z) const {
+    for (const BloodDecal& d : bloodDecals_) {
+        if (d.life <= 0.0f || d.print || d.axis != 1 || d.pos.y > 0.1f) continue;
+        const float r = 0.45f * std::max(d.sx, d.sz) + 0.08f;
+        const float dx = d.pos.x - x, dz = d.pos.z - z;
+        if (r > 0.18f && dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+}
+
+void Game::AddFootprint(float x, float z, float yaw, float side, float strength) {
+    if (!cfg_.blood) return;
+    constexpr size_t kMax = 180;
+    BloodDecal d;
+    d.pos = {x + std::cos(yaw) * 0.11f * side, 0.0f, z - std::sin(yaw) * 0.11f * side};
+    d.axis = 1;
+    d.sign = 1;
+    d.sx = 0.11f;  // half width / half length of the boot
+    d.sz = 0.21f;
+    d.life = 18.0f + 26.0f * strength;
+    d.print = true;
+    d.yaw = yaw;
+    if (bloodDecals_.size() < kMax) {
+        bloodDecals_.push_back(d);
+    } else {
+        bloodDecals_[bloodDecalHead_] = d;
+        bloodDecalHead_ = (bloodDecalHead_ + 1) % kMax;
+    }
+}
+
 void Game::AddSmear(Float3 p, float yaw, float len, float width) {
     if (!cfg_.blood) return;
-    constexpr size_t kMax = 130;
+    constexpr size_t kMax = 180;
     BloodDecal d;
     d.pos = {p.x, 0.0f, p.z};
     d.axis = 1;
@@ -542,35 +637,32 @@ void Game::UpdateDrag(float dt, const InputState& in) {
     Bot& b = bots_[static_cast<size_t>(dragging_)];
     if (b.alive) { dragging_ = -1; return; }
     b.deadT = std::min(b.deadT, 6.0f);  // it does not vanish while you are dragging it
+    if (!b.rag.on) StartBotRagdoll(b, {0, 0, 0}, {b.x, 0.5f, b.z});
     b.slump = false;
-    b.sit = std::max(0.0f, b.sit - dt * 2.5f);
+    b.sit = 0.0f;
     float dx = body_.x - b.x, dz = body_.z - b.z;
     const float dist = std::sqrt(dx * dx + dz * dz);
     if (dist < 0.05f) return;
     dx /= dist;
     dz /= dist;
-    // the head leads: turn the body so it points toward the player
-    float want = std::atan2(dx, dz);
-    if (b.fallDir < 0.0f) want += gm::kPi;
-    float da = want - b.yaw;
-    while (da > gm::kPi) da -= 2.0f * gm::kPi;
-    while (da < -gm::kPi) da += 2.0f * gm::kPi;
-    b.yaw += da * std::min(1.0f, dt * 6.0f);
-    if (dist > 1.05f) {
-        const float step = std::min(dist - 1.05f, std::max(speedMs_, 1.0f) * dt);
-        const float nx = b.x + dx * step, nz = b.z + dz * step;
-        float mx = 0.0f, mz = 0.0f;
-        if (!Blocked(map_.solids, nx, 0.3f, b.z)) mx = nx - b.x;
-        if (!Blocked(map_.solids, b.x, 0.3f, nz)) mz = nz - b.z;
-        b.x += mx;
-        b.z += mz;
-        const float moved = std::sqrt(mx * mx + mz * mz);
+    // pulled by the collar: the rest of the body trails behind on its own
+    Float3& c = b.rag.p[kJChest];
+    float cx = body_.x - c.x, cz = body_.z - c.z;
+    const float cd = std::sqrt(cx * cx + cz * cz);
+    b.rag.still = 0;
+    if (cd > 0.9f) {
+        const float step = std::min(cd - 0.9f, (std::max(speedMs_, 1.0f) + 0.4f) * dt);
+        const float nx = c.x + cx / cd * step, nz = c.z + cz / cd * step;
+        float moved = 0.0f;
+        if (!Blocked(map_.solids, nx, 0.3f, c.z)) { moved += std::fabs(nx - c.x); c.x = nx; }
+        if (!Blocked(map_.solids, c.x, 0.3f, nz)) { moved += std::fabs(nz - c.z); c.z = nz; }
         b.dragSmearD += moved;
-        if (b.dragSmearD > 0.5f) {
-            b.dragSmearD = 0.0f;
-            AddSmear({b.x, 0.0f, b.z}, std::atan2(dx, dz), 0.95f, 0.17f);
-            if (Rand() < 0.5f) SpawnBlood({b.x, 0.1f, b.z}, {0, 1, 0}, 3, 1.0f, 0.4f);
-        }
+    }
+    c.y += (0.42f - c.y) * std::min(1.0f, dt * 10.0f);
+    if (b.dragSmearD > 0.5f) {
+        b.dragSmearD = 0.0f;
+        AddSmear({b.x, 0.0f, b.z}, std::atan2(dx, dz), 0.95f, 0.17f);
+        if (Rand() < 0.5f) SpawnBlood({b.x, 0.1f, b.z}, {0, 1, 0}, 3, 1.0f, 0.4f);
     }
 }
 
@@ -700,7 +792,7 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
     mask &= ~b.severed;
     if (!mask) return;
     BotRig rig;
-    BuildBot(PoseOf(b, false), rig);
+    BotRigOf(b, false, rig);
     const Mat4 place = BotPlace(b);
     for (unsigned bit = 1; bit <= kCutLegR; bit <<= 1) {
         if (!(mask & bit)) continue;
@@ -882,7 +974,7 @@ void Game::AddWound(Bot& b, Float3 world) {
     const float ox = world.x - b.x, oz = world.z - b.z;
     const Float3 local{ox * c - oz * s, world.y, ox * s + oz * c};
     BotRig rig;
-    BuildBot(PoseOf(b, false), rig);
+    BotRigOf(b, false, rig);
     int idx = -1;
     Float3 unit{};
     if (!LocateOnBot(rig, local, idx, unit)) return;
@@ -1029,6 +1121,10 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             b.moanT = 0.25f;
             b.bled = false;
             TrySlump(b);
+            if (!b.slump) {
+                const float push = std::clamp(static_cast<float>(damage) / 22.0f, 1.2f, 4.5f);
+                StartBotRagdoll(b, {d.x * push, d.y * push + 0.3f, d.z * push}, hitP);
+            }
             if (!head && Rand() < 0.8f) Emit(PickCry(1), VoiceGain(b));
             b.x += d.x * 0.12f;
             b.z += d.z * 0.12f;
@@ -1214,6 +1310,7 @@ void Game::FinishBleedOut(Bot& b) {
     b.state = kBotNormal;
     b.bled = true;
     TrySlump(b);
+    if (!b.slump) StartBotRagdoll(b, {0, 0, 0}, {b.x, 1.4f, b.z});
     b.writheT = 4.5f + Rand() * 2.0f;
     b.writhePhase = Rand() * 6.0f;
     b.moanT = 0.2f;
@@ -1245,12 +1342,24 @@ void Game::UpdateBots(float dt) {
     const Float3 pe = Eye();
     for (Bot& b : bots_) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
+        if (b.alive && b.speed > 0.4f) {  // bots track blood too
+            if (StandsInBlood(b.x, b.z)) b.bloodySteps = 10;
+            const int step = static_cast<int>(std::floor(b.phase / gm::kPi));
+            if (step != b.lastStep) {
+                b.lastStep = step;
+                if (b.bloodySteps > 0 && !StandsInBlood(b.x, b.z)) {
+                    AddFootprint(b.x, b.z, b.yaw, (step & 1) ? 1.0f : -1.0f, static_cast<float>(b.bloodySteps) / 10.0f);
+                    --b.bloodySteps;
+                }
+            }
+        }
         if (!b.alive) {
             b.deadT += dt;
             if (b.deadT > 0.35f) DropWeapon(b);
             b.fall = std::min(1.0f, b.fall + dt / (b.slump ? 1.1f : 0.85f));
             b.crouchT = 0.0f;
-            if (b.slump) {  // slides back to the wall while turning its back to it
+            if (b.rag.on) UpdateRagdoll(b, dt);
+            if (b.slump && !b.rag.on) {  // slides back to the wall while turning its back to it
                 b.sit = std::min(1.0f, b.sit + dt * 3.0f);
                 const float k = std::min(1.0f, dt * 5.0f);
                 b.x += (b.slumpX - b.x) * k;
@@ -1273,7 +1382,8 @@ void Game::UpdateBots(float dt) {
                     b.bleedT -= dt;
                     if (b.bleedT <= 0.0f) {
                         b.bleedT = 0.28f;
-                        const float hx = b.x + std::sin(b.yaw) * 0.55f * b.fallDir, hz = b.z + std::cos(b.yaw) * 0.55f * b.fallDir;
+                        const float hx = b.rag.on ? b.rag.p[kJChest].x : b.x + std::sin(b.yaw) * 0.55f * b.fallDir;
+                        const float hz = b.rag.on ? b.rag.p[kJChest].z : b.z + std::cos(b.yaw) * 0.55f * b.fallDir;
                         SpawnBlood({hx, 0.2f, hz}, {0, 1, 0}, 5, 1.6f, 0.5f);
                         if (Rand() < 0.4f) AddBloodDecal({hx, 0.0f, hz}, 1, 1.0f, 0.18f, true);
                     }
@@ -1288,8 +1398,14 @@ void Game::UpdateBots(float dt) {
                     const float power = 1.0f + 3.2f * std::clamp(b.spurt / 6.0f, 0.0f, 1.0f);
                     for (unsigned bit = 1, i = 0; bit <= kCutLegR; bit <<= 1, ++i) {
                         if (!(b.severed & bit)) continue;
-                        const Float3 p0 = gm::TransformPoint(place, b.stump[i]);
-                        const Float3 p1 = gm::TransformPoint(place, {b.stump[i].x, b.stump[i].y + (bit == kCutHead ? 0.3f : -0.3f), b.stump[i].z});
+                        Float3 p0 = gm::TransformPoint(place, b.stump[i]);
+                        Float3 p1 = gm::TransformPoint(place, {b.stump[i].x, b.stump[i].y + (bit == kCutHead ? 0.3f : -0.3f), b.stump[i].z});
+                        if (b.rag.on) {  // the stumps move with the physics body
+                            const int root = bit == kCutHead ? kJChest : bit == kCutArmL ? kJShL : bit == kCutArmR ? kJShR : bit == kCutLegL ? kJHipL : kJHipR;
+                            const int from = bit == kCutHead ? kJPelvis : bit == kCutArmL || bit == kCutArmR ? kJChest : kJPelvis;
+                            p0 = b.rag.p[root];
+                            p1 = {p0.x * 2.0f - b.rag.p[from].x, p0.y * 2.0f - b.rag.p[from].y, p0.z * 2.0f - b.rag.p[from].z};
+                        }
                         const Float3 dirv = gm::Normalize(gm::Sub(p1, p0));
                         SpawnBlood(p0, dirv, 7, power, 0.45f);
                         BloodPuffs(p0, dirv, 3, 0.5f + 0.25f * power);
@@ -1308,6 +1424,8 @@ void Game::UpdateBots(float dt) {
                 b.fall = 0;
                 b.sit = 0;
                 b.slump = false;
+                b.rag.on = false;
+                b.bloodySteps = 0;
                 b.aimT = 0;
                 b.wounds.clear();
                 b.severed = 0;
@@ -1925,12 +2043,23 @@ void Game::Update(float dt, InputState& in) {
     }
 
     // footsteps follow the walk cycle
+    if (body_.onGround && !fly_ && StandsInBlood(body_.x, body_.z)) bloodySteps_ = 12;  // boots soaked
     if (body_.onGround && speedMs_ > 0.6f) {
         bobPhase_ += dt * speedMs_ * gm::kPi / 1.05f;
         const int idx = static_cast<int>(std::floor(bobPhase_ / gm::kPi));
         if (idx != lastStepIdx_) {
             lastStepIdx_ = idx;
             Emit(Snd::Step, speedMs_ < 2.6f ? 0.35f : (sprinting ? 1.0f : 0.7f));
+            if (!fly_) {
+                if (bloodySteps_ > 0 && !StandsInBlood(body_.x, body_.z)) {
+                    const float mx = body_.x - stepX_, mz = body_.z - stepZ_;
+                    const float heading = mx * mx + mz * mz > 0.01f ? std::atan2(mx, mz) : yaw_;
+                    AddFootprint(body_.x, body_.z, heading, (idx & 1) ? 1.0f : -1.0f, static_cast<float>(bloodySteps_) / 12.0f);
+                    --bloodySteps_;
+                }
+            }
+            stepX_ = body_.x;
+            stepZ_ = body_.z;
         }
     }
     if (bobPhase_ > gm::kPi * 400.0f) {

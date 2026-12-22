@@ -154,7 +154,7 @@ void Game::DropWeapon(Bot& b) {
 // Ray against the boxes of a body lying on the ground (their real, posed shape, not the standing hit boxes).
 bool Game::CorpseRay(const Bot& b, Float3 o, Float3 d, float maxT, float& tOut, int& part) const {
     BotRig rig;
-    BuildBot(PoseOf(b, false), rig);
+    BotRigOf(b, false, rig);
     const float c = std::cos(b.yaw), s = std::sin(b.yaw);
     const float ox = o.x - b.x, oz = o.z - b.z;
     const Float3 lo{ox * c - oz * s, o.y, ox * s + oz * c};
@@ -297,6 +297,7 @@ void Game::KillByBlast(Bot& b, Float3 dir, float power) {
     money_ += 300;
     lastKill_ = true;
     hitMarker_ = 0.35f;
+    StartBotRagdoll(b, {dir.x * (2.0f + 6.0f * power), 2.0f + 3.0f * power, dir.z * (2.0f + 6.0f * power)}, {b.x, 0.9f, b.z});
     unsigned cut = 0;
     if (Rand() < 0.2f + 0.6f * power) cut |= kCutLegL;
     if (Rand() < 0.2f + 0.6f * power) cut |= kCutLegR;
