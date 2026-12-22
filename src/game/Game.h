@@ -124,6 +124,7 @@ struct Bot {
     float sit = 0;            // 0..1 current sitting pose
     float slumpX = 0, slumpZ = 0, slumpYaw = 0;
     float dragSmearD = 0;     // distance dragged since the last blood smear
+    bool spine = false;       // a heavy round through the back laid the spine open
     Ragdoll rag;              // physics body once dead (unless it slumped against a wall)
     int bloodySteps = 0;      // footprints left to make after walking through blood
     int lastStep = 0;
@@ -304,7 +305,16 @@ public:
     int TestDragging() const { return dragging_; }
     size_t TestFootprints() const { size_t n = 0; for (const BloodDecal& d : bloodDecals_) n += d.print && d.life > 0 ? 1 : 0; return n; }
     void TestPool(float x, float z, float size) { AddBloodDecal({x, 0.0f, z}, 1, 1.0f, size, true); }
+    void TestSpine(size_t bot, Float3 dir, int damage) { CheckSpine(bots_[bot], dir, {bots_[bot].x, 1.2f, bots_[bot].z}, damage); }
     void TestBlast(size_t bot) { KillByBlast(bots_[bot], {0.3f, 0.0f, 1.0f}, 0.0f); }
+    void TestView(const char* weapon, int ammo, float reload01, float shot01) {  // pose the viewmodel for screenshots
+        WeaponInstance& w = slots_[cur_];
+        if (const WeaponStats* st = FindWeaponStats(weapon)) w.st = st;
+        w.ammo = ammo; w.reserve = 90; switchAnim_ = 0; kickAnim_ = 0; flash_ = 0;
+        reloading_ = reload01 >= 0.0f; reloadEmpty_ = ammo == 0;
+        if (reloading_) reloadT_ = w.st->reload * (1.0f - reload01);
+        fireCd_ = shot01 >= 0.0f ? 60.0f / static_cast<float>(w.st->rpm) * (1.0f - shot01) : 0.0f;
+    }
     void TestRig(size_t bot, BotRig& rig) const { BotRigOf(bots_[bot], false, rig); }
     void TestKill(size_t bot, float dir) {
         Bot& b = bots_[bot];
@@ -343,6 +353,8 @@ private:
         float sightY = 0.06f, sightZ = 0.0f;  // iron sight line, weapon space
         float foreZ = 0.25f, foreBottom = -0.04f;
         float minY = -0.1f;
+        int part[3] = {-1, -1, -1};  // magazine, slide / bolt, pump: drawn separately so they can move
+        Float3 magPos{};              // centre of the magazine, weapon space
     };
     struct StaticBatch {
         int handle = -1;
@@ -394,6 +406,7 @@ private:
     void AddSmear(Float3 p, float yaw, float len, float width);
     void TrySlump(Bot& b);
     void BotRigOf(const Bot& b, bool lod, BotRig& rig) const;  // posed, or following the ragdoll
+    void CheckSpine(Bot& b, Float3 dir, Float3 at, int damage);
     void StartBotRagdoll(Bot& b, Float3 vel, Float3 at);
     void UpdateRagdoll(Bot& b, float dt);
     void AddFootprint(float x, float z, float yaw, float side, float strength);
@@ -455,6 +468,7 @@ private:
     float fireCd_ = 0, fireBuf_ = 0, reloadT_ = 0, switchAnim_ = 0, kickAnim_ = 0, meleeAnim_ = 0, flash_ = 0;
     float bloom_ = 0, spreadNow_ = 0, speedFrac_ = 0;
     bool reloading_ = false;
+    bool reloadEmpty_ = false;
 
     // movement feel
     float velX_ = 0, velZ_ = 0, speedMs_ = 0;

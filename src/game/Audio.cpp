@@ -136,147 +136,6 @@ std::vector<float> Scrape(float seconds, float amp, float tone, float ratchetHz)
     return o;
 }
 
-// Human-ish voice: a glottal sawtooth with vibrato run through two formant filters plus breath noise.
-std::vector<float> SynthVoice(float seconds, float f0a, float f0b, float vibHz, float vibDepth, float f1, float f2, float breath,
-                         float attack, float release, float rasp) {
-    const int n = static_cast<int>(seconds * Mixer::kRate);
-    std::vector<float> o(static_cast<size_t>(n));
-    Rng rng;
-    float ph = 0.0f;
-    float lp1 = 0, bp1 = 0, lp2 = 0, bp2 = 0;
-    const float k1 = 2.0f * std::sin(kPi * f1 / Mixer::kRate), k2 = 2.0f * std::sin(kPi * f2 / Mixer::kRate);
-    for (int i = 0; i < n; ++i) {
-        const float u = static_cast<float>(i) / static_cast<float>(n);
-        const float t = u * seconds;
-        const float f0 = (f0a + (f0b - f0a) * u) * (1.0f + vibDepth * std::sin(2.0f * kPi * vibHz * t));
-        ph += f0 / Mixer::kRate;
-        ph -= std::floor(ph);
-        float src = (2.0f * ph - 1.0f) * (1.0f - 0.35f * ph);  // sawtooth
-        src += rasp * rng.Next() * (0.5f + 0.5f * std::sin(2.0f * kPi * 31.0f * t));
-        src += breath * rng.Next();
-        // state-variable band-pass filters (two formants)
-        lp1 += k1 * bp1; const float hp1 = src - lp1 - 0.25f * bp1; bp1 += k1 * hp1;
-        lp2 += k2 * bp2; const float hp2 = src - lp2 - 0.25f * bp2; bp2 += k2 * hp2;
-        float env = std::min(1.0f, t / attack) * std::min(1.0f, (seconds - t) / release);
-        env *= env;
-        o[static_cast<size_t>(i)] = (bp1 * 1.0f + bp2 * 0.6f) * env;
-    }
-    return o;
-}
-
-// Formant speech: a glottal pulse train filtered by moving vocal-tract resonances (a small Klatt-style synthesiser). Used for the bots'
-// screams and pleas ("help", "no no no", "stop please"). Parameters glide between neighbouring segments, so vowels run into each other.
-struct Ph {
-    float dur;                  // seconds
-    float f0;                   // pitch (Hz, before the voice scale)
-    float f1, f2, f3;           // formants (Hz)
-    float av;                   // voicing amplitude
-    float an;                   // breath / aspiration amplitude
-    float fr, frHz;             // frication amplitude and centre frequency
-};
-
-struct Reson {
-    float y1 = 0, y2 = 0;
-    float Run(float x, float f, float bw) {
-        const float r = std::exp(-kPi * bw / Mixer::kRate);
-        const float b = 2.0f * r * std::cos(2.0f * kPi * f / Mixer::kRate), c = -r * r, a = 1.0f - b - c;
-        const float y = a * x + b * y1 + c * y2;
-        y2 = y1;
-        y1 = y;
-        return y;
-    }
-};
-
-std::vector<float> Speak(const std::vector<Ph>& ph, float pitchScale, float formantScale, float drive, float vibDepth, float rasp) {
-    size_t total = 0;
-    std::vector<size_t> start;
-    for (const Ph& p : ph) {
-        start.push_back(total);
-        total += static_cast<size_t>(p.dur * Mixer::kRate);
-    }
-    std::vector<float> o(total + 2000, 0.0f);
-    Rng rng;
-    Reson r1, r2, r3, r4, rf;
-    float phase = 0.0f, gPrev = 0.0f, jit = 0.0f, hp = 0.0f;
-    for (size_t k = 0; k < ph.size(); ++k) {
-        const Ph& cur = ph[k];
-        const Ph& prv = k > 0 ? ph[k - 1] : cur;
-        const Ph& nxt = k + 1 < ph.size() ? ph[k + 1] : cur;
-        const size_t n = static_cast<size_t>(cur.dur * Mixer::kRate);
-        for (size_t i = 0; i < n; ++i) {
-            const float u = static_cast<float>(i) / static_cast<float>(n);
-            const float t = static_cast<float>(start[k] + i) / Mixer::kRate;
-            auto key = [&](float Ph::*m) {
-                return u < 0.5f ? prv.*m + (cur.*m - prv.*m) * (0.5f + u) : cur.*m + (nxt.*m - cur.*m) * (u - 0.5f);
-            };
-            const float f0 = key(&Ph::f0), F1 = key(&Ph::f1) * formantScale, F2 = key(&Ph::f2) * formantScale, F3 = key(&Ph::f3) * formantScale;
-            const float edge = std::min(1.0f, std::min(static_cast<float>(i), static_cast<float>(n - i)) / (0.003f * Mixer::kRate));
-            jit += (rng.Next() - jit) * 0.002f;
-            const float vib = 1.0f + vibDepth * std::sin(2.0f * kPi * 5.7f * t) + 0.02f * jit * 30.0f;
-            phase += f0 * pitchScale * vib / Mixer::kRate;
-            phase -= std::floor(phase);
-            const float g = phase < 0.55f ? 0.5f * (1.0f - std::cos(kPi * phase / 0.55f)) : (phase < 0.80f ? std::cos(0.5f * kPi * (phase - 0.55f) / 0.25f) : 0.0f);
-            const float dg = (g - gPrev) * 22.0f;  // glottal flow derivative
-            gPrev = g;
-            const float noise = rng.Next();
-            float src = dg * cur.av * edge + (cur.an + rasp * cur.av * (0.6f + 0.4f * std::sin(2.0f * kPi * 37.0f * t))) * noise * 0.6f * edge;
-            float y = r1.Run(src, F1, 90.0f);
-            y = r2.Run(y, F2, 120.0f);
-            y = r3.Run(y, F3, 180.0f);
-            y = r4.Run(y, 3400.0f, 280.0f);
-            // frication: noise high-passed and resonated around the consonant's centre frequency
-            hp += (noise - hp) * 0.35f;
-            const float fn = rf.Run(noise - hp, cur.frHz, 1800.0f) * cur.fr * 2.2f * edge;
-            o[start[k] + i] += y * 0.35f + fn;
-        }
-    }
-    for (float& v : o) v = std::tanh(v * drive);
-    return o;
-}
-
-// Phoneme shorthands. Pitch contours are written for a man in a panic (~200 Hz) and moved by the voice scale.
-Ph Vw(float dur, float f0, float f1, float f2, float f3, float av = 1.0f) { return {dur, f0, f1, f2, f3, av, 0.02f, 0.0f, 0.0f}; }
-Ph Gap(float dur) { return {dur, 200.0f, 500.0f, 1500.0f, 2500.0f, 0.0f, 0.0f, 0.0f, 0.0f}; }
-Ph Burst(float hz, float amp) { return {0.014f, 200.0f, 500.0f, 1500.0f, 2500.0f, 0.0f, 0.0f, amp, hz}; }
-Ph Aspir(float dur, float f1, float f2, float f3) { return {dur, 200.0f, f1, f2, f3, 0.0f, 0.55f, 0.0f, 0.0f}; }
-Ph Fric(float dur, float hz, float amp, float av = 0.0f) { return {dur, 200.0f, 400.0f, 1700.0f, 2600.0f, av, 0.0f, amp, hz}; }
-Ph Nasal(float dur, float f0) { return {dur, f0, 260.0f, 1500.0f, 2500.0f, 0.55f, 0.0f, 0.0f, 0.0f}; }
-Ph Liquid(float dur, float f0) { return {dur, f0, 380.0f, 1350.0f, 2700.0f, 0.65f, 0.0f, 0.0f, 0.0f}; }
-
-std::vector<float> Plea(int which, float pitch, float fscale) {
-    std::vector<Ph> p;
-    switch (which) {
-        case 0:  // "Help!"
-            p = {Aspir(0.07f, 600, 1800, 2550), Vw(0.22f, 250, 600, 1800, 2550), Vw(0.10f, 300, 560, 1750, 2500), Liquid(0.07f, 290),
-                 Gap(0.05f), Burst(1600, 0.9f), Gap(0.03f)};
-            break;
-        case 1:  // "No, no, no-o-o!"
-            p = {Nasal(0.07f, 230), Vw(0.17f, 270, 500, 900, 2400), Vw(0.08f, 250, 400, 800, 2400), Gap(0.07f),
-                 Nasal(0.07f, 260), Vw(0.17f, 300, 500, 900, 2400), Vw(0.08f, 280, 400, 800, 2400), Gap(0.06f),
-                 Nasal(0.08f, 300), Vw(0.30f, 360, 520, 920, 2400), Vw(0.55f, 430, 480, 880, 2400), Vw(0.30f, 380, 400, 800, 2400)};
-            break;
-        case 2:  // "Stop! Please!"
-            p = {Fric(0.11f, 6200, 0.8f), Gap(0.04f), Burst(4000, 0.8f), Vw(0.22f, 250, 750, 1150, 2500), Vw(0.10f, 230, 700, 1100, 2500), Gap(0.05f),
-                 Burst(1500, 0.8f), Gap(0.20f), Gap(0.04f), Burst(1400, 0.8f), Liquid(0.06f, 300), Vw(0.30f, 340, 320, 2250, 3000),
-                 Vw(0.16f, 300, 300, 2200, 3000), Fric(0.14f, 5200, 0.55f, 0.35f)};
-            break;
-        default:  // long "Nooooo!"
-            p = {Nasal(0.08f, 280), Vw(0.25f, 330, 500, 900, 2400), Vw(0.60f, 440, 500, 880, 2400), Vw(0.45f, 520, 480, 860, 2400),
-                 Vw(0.35f, 420, 420, 800, 2400, 0.9f)};
-            break;
-    }
-    return Speak(p, pitch, fscale, which == 3 ? 3.0f : 2.2f, which == 3 ? 0.05f : 0.025f, which == 3 ? 0.30f : 0.12f);
-}
-
-// A real-sounding scream: a long open vowel climbing in pitch, strained, with the vocal tract opening and a hoarse edge.
-std::vector<float> ScreamVoice(float seconds, float f0a, float f0b, float fscale) {
-    const float d = seconds;
-    std::vector<Ph> p = {Aspir(0.04f, 800, 1250, 2600),
-                         Vw(0.18f * d, f0a * 0.9f, 780, 1180, 2500), Vw(0.35f * d, f0a + (f0b - f0a) * 0.55f, 900, 1350, 2550),
-                         Vw(0.30f * d, f0b, 950, 1500, 2600), Vw(0.20f * d, f0b * 0.8f, 780, 1250, 2500, 0.8f)};
-    return Speak(p, 1.0f, fscale, 3.4f, 0.045f, 0.55f);
-}
-
 std::vector<float> Boom(float seconds) {
     const int n = static_cast<int>(seconds * Mixer::kRate);
     std::vector<float> o(static_cast<size_t>(n));
@@ -408,25 +267,7 @@ Mixer::Mixer() {
         Append(v, Click(1600.0f, 20.0f, 1.0f), 0.09f);
         set(Snd::Draw, v, 0.4f);
     }
-    set(Snd::Scream, ScreamVoice(1.25f, 330.0f, 640.0f, 1.0f), 0.85f);
-    set(Snd::Scream2, ScreamVoice(1.05f, 420.0f, 780.0f, 1.12f), 0.85f);
-    set(Snd::Help, Plea(0, 1.0f, 1.0f), 0.85f);
-    set(Snd::Help2, Plea(0, 1.35f, 1.12f), 0.85f);
-    set(Snd::NoNo, Plea(1, 1.0f, 1.0f), 0.85f);
-    set(Snd::NoNo2, Plea(1, 1.3f, 1.12f), 0.85f);
-    set(Snd::StopPlease, Plea(2, 1.0f, 1.0f), 0.85f);
-    set(Snd::StopPlease2, Plea(2, 1.3f, 1.12f), 0.85f);
-    set(Snd::CryNo, Plea(3, 1.05f, 1.0f), 0.9f);
-    set(Snd::Groan, SynthVoice(1.0f, 150.0f, 105.0f, 4.0f, 0.03f, 520.0f, 1000.0f, 0.12f, 0.15f, 0.5f, 0.25f), 0.6f);
-    set(Snd::Yelp, SynthVoice(0.32f, 520.0f, 400.0f, 9.0f, 0.03f, 900.0f, 1700.0f, 0.06f, 0.015f, 0.12f, 0.2f), 0.7f);
-    {  // gurgle: voiced rattle chopped by a wet low-frequency flutter
-        std::vector<float> v = SynthVoice(1.4f, 120.0f, 95.0f, 3.0f, 0.04f, 420.0f, 900.0f, 0.30f, 0.1f, 0.5f, 0.6f);
-        for (size_t i = 0; i < v.size(); ++i) {
-            const float t = static_cast<float>(i) / kRate;
-            v[i] *= 0.55f + 0.45f * std::sin(2.0f * kPi * 13.0f * t + 2.0f * std::sin(2.0f * kPi * 2.1f * t));
-        }
-        set(Snd::Gurgle, v, 0.55f);
-    }
+    // voices are recordings (assets/runtime/sounds), installed by the platform with SetSample
     set(Snd::Boom, Boom(2.6f), 1.0f);
     {  // brass bouncing on concrete
         std::vector<float> v;
@@ -455,6 +296,8 @@ const char* Mixer::SampleName(Snd id) {
         case Snd::Scream2: return "scream2";
         case Snd::CryNo: return "cryno";
         case Snd::Yelp: return "yelp";
+        case Snd::Groan: return "groan";
+        case Snd::Gurgle: return "gurgle";
         default: return nullptr;
     }
 }

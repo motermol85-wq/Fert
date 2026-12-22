@@ -1,4 +1,5 @@
 // Rendering side of Game: sky, level, shadows, light shafts, bots, blood and the first-person weapon with hands.
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -195,6 +196,7 @@ void Game::DrawWorld(render::IRenderer& r) {
                                      : gm::Mul(gm::Scaling(1, 1, 1), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z));
         if (mi && mi->handle >= 0) {
             r.DrawMesh(mi->handle, world, mi->colors);
+            for (int h : mi->part) if (h >= 0) r.DrawMesh(h, world, mi->colors);
         } else {
             r.DrawBox(gm::Mul(gm::Scaling(0.5f, 0.1f, 0.15f), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z)), {0.3f, 0.3f, 0.3f});
         }
@@ -232,6 +234,43 @@ void Game::DrawBots(render::IRenderer& r) {
             if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
             r.DrawBox(gm::Mul(bx.world, place), bx.color);
         }
+        if (b.spine) {  // the back laid open: torn muscle, rib stumps, vertebrae and the marrow inside them
+            auto piece = [&](float x, float y, float z, float w, float h, float d, Float3 col, float tilt = 0.0f) {
+                r.DrawBox(gm::Mul(gm::Mul(gm::Mul(gm::Scaling(w, h, d), gm::RotationZ(tilt)), gm::Translation(x, y, z)), gm::Mul(rig.neck, place)), col);
+            };
+            const Float3 deep{0.16f, 0.008f, 0.01f}, meat{0.42f, 0.03f, 0.035f}, torn{0.62f, 0.09f, 0.09f}, bone{0.86f, 0.82f, 0.70f},
+                disc{0.66f, 0.62f, 0.55f}, marrow{0.86f, 0.55f, 0.34f}, cord{0.93f, 0.80f, 0.62f};
+            piece(0.0f, 0.23f, -0.122f, 0.21f, 0.36f, 0.012f, deep);  // the cavity
+            for (int k = 0; k < 9; ++k) {  // ragged rim
+                const float y = 0.06f + 0.043f * static_cast<float>(k);
+                const float j = std::sin(static_cast<float>(k * 7 + b.id * 3));
+                piece(-0.115f - 0.014f * j, y, -0.132f, 0.040f + 0.012f * j, 0.050f, 0.024f, k % 2 ? meat : torn, 0.5f * j);
+                piece(0.115f + 0.014f * j, y + 0.012f, -0.132f, 0.040f - 0.010f * j, 0.046f, 0.024f, k % 2 ? torn : meat, -0.6f * j);
+            }
+            for (int k = 0; k < 8; ++k) {  // the spine: body, bony spur, side wings, disc
+                const float y = 0.065f + 0.047f * static_cast<float>(k);
+                const bool broken = k == 4 || k == 5;  // where the round went through
+                if (broken) {
+                    piece(-0.021f, y, -0.142f, 0.018f, 0.032f, 0.030f, bone, 0.35f);  // shattered halves
+                    piece(0.022f, y + 0.004f, -0.140f, 0.015f, 0.026f, 0.028f, bone, -0.5f);
+                    piece(0.0f, y, -0.143f, 0.022f, 0.034f, 0.016f, marrow);
+                    piece(0.002f, y + 0.006f, -0.153f, 0.010f, 0.046f, 0.008f, cord, k == 4 ? 0.25f : -0.3f);
+                } else {
+                    piece(0.0f, y, -0.140f, 0.050f, 0.032f, 0.034f, bone);
+                    piece(0.0f, y - 0.006f, -0.166f, 0.014f, 0.018f, 0.026f, bone);
+                    piece(-0.036f, y, -0.138f, 0.028f, 0.012f, 0.016f, bone, 0.25f);
+                    piece(0.036f, y, -0.138f, 0.028f, 0.012f, 0.016f, bone, -0.25f);
+                }
+                piece(0.0f, y + 0.023f, -0.138f, 0.036f, 0.012f, 0.026f, disc);
+                if (k >= 3 && k != 4 && k != 5) {  // ribs
+                    piece(-0.075f, y - 0.004f, -0.130f, 0.060f, 0.011f, 0.012f, bone, 0.22f);
+                    piece(0.075f, y - 0.004f, -0.130f, 0.060f, 0.011f, 0.012f, bone, -0.22f);
+                }
+            }
+            piece(-0.05f, 0.045f, -0.145f, 0.016f, 0.085f, 0.012f, meat, 0.15f);  // hanging shreds
+            piece(0.06f, 0.035f, -0.145f, 0.013f, 0.100f, 0.012f, torn, -0.2f);
+        }
+
         if (b.severed) {  // torn flesh and a bone end where each part was
             for (unsigned bit = 1, i = 0; bit <= kCutLegR; bit <<= 1, ++i) {
                 if (!(b.severed & bit)) continue;
@@ -292,6 +331,7 @@ void Game::DrawBots(render::IRenderer& r) {
         if (!(b.severed & kCutArmR) && !(!b.alive && b.dropped) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(gi)];
             r.DrawMesh(mi.handle, gunWorld, mi.colors);
+            for (int h : mi.part) if (h >= 0) r.DrawMesh(h, gunWorld, mi.colors);
             if (b.alive && b.flash > 0.0f) {
                 const Float3 tip = gm::TransformPoint(gunWorld, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.05f});
                 const float k = std::clamp(b.flash / 0.06f, 0.0f, 1.0f);
@@ -366,14 +406,29 @@ void Game::DrawBlood(render::IRenderer& r) {
         }
     }
     // flying drops, streaked along their velocity; chunks are small lumps
+    const Float3 vd = ViewDir();
+    const Float3 right = gm::Normalize(gm::Cross({0, 1, 0}, vd)), up = gm::Cross(vd, right);
     for (const BloodDrop& d : drops_) {
         const float dx = d.p.x - eye.x, dz = d.p.z - eye.z;
         if (dx * dx + dz * dz > 40.0f * 40.0f) continue;
-        if (d.chunk) {
-            r.DrawBox(gm::Mul(gm::Scaling(d.size, d.size * 0.7f, d.size * 1.2f), gm::Translation(d.p.x, d.p.y, d.p.z)), d.col);
+        if (d.chunk) {  // torn lumps: two twisted blocks so none of them reads as a cube
+            const float a = d.size * 37.0f;
+            r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(d.size, d.size * 0.45f, d.size * 1.1f), gm::RotationY(a)), gm::Translation(d.p.x, d.p.y, d.p.z)), d.col);
+            r.DrawBox(gm::Mul(gm::Mul(gm::Mul(gm::Scaling(d.size * 0.6f, d.size * 0.6f, d.size * 0.7f), gm::RotationX(a * 1.7f)), gm::RotationZ(a)),
+                              gm::Translation(d.p.x + d.size * 0.3f, d.p.y + d.size * 0.15f, d.p.z)), {d.col.x * 0.7f, d.col.y * 0.7f, d.col.z * 0.7f});
             continue;
         }
         const float sp = std::sqrt(d.v.x * d.v.x + d.v.y * d.v.y + d.v.z * d.v.z);
+        {  // a glossy droplet, stretched the way it flies
+            float ax = d.v.x * right.x + d.v.y * right.y + d.v.z * right.z, ay = d.v.x * up.x + d.v.y * up.y + d.v.z * up.z;
+            const float al = std::sqrt(ax * ax + ay * ay);
+            if (al > 0.05f) { ax /= al; ay /= al; } else { ax = 0.0f; ay = 1.0f; }
+            const float wd = d.size * 0.75f, ln = wd * (1.0f + std::min(3.5f, al * 0.55f));
+            const Float3 u{(right.x * ax + up.x * ay) * ln, (right.y * ax + up.y * ay) * ln, (right.z * ax + up.z * ay) * ln};
+            const Float3 v{(up.x * ax - right.x * ay) * wd, (up.y * ax - right.y * ay) * wd, (up.z * ax - right.z * ay) * wd};
+            const float rgba[4] = {d.col.x * 1.15f, d.col.y, d.col.z, 0.95f};
+            if (r.DrawSurfaceSprite(d.p, u, v, rgba, d.size * 500.0f, 8)) continue;
+        }
         if (sp > 2.0f) {
             const float k = std::min(0.05f, 0.012f * sp) / sp;
             const Float3 tail{d.p.x - d.v.x * k, d.p.y - d.v.y * k, d.p.z - d.v.z * k};
@@ -395,6 +450,7 @@ void Game::DrawGibs(render::IRenderer& r) {
         if (g.hasGun && g.gunMesh >= 0 && static_cast<size_t>(g.gunMesh) < meshes_.size() && meshes_[static_cast<size_t>(g.gunMesh)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(g.gunMesh)];
             r.DrawMesh(mi.handle, gm::Mul(g.gunLocal, gw), mi.colors);
+            for (int h : mi.part) if (h >= 0) r.DrawMesh(h, gm::Mul(g.gunLocal, gw), mi.colors);
         }
     }
 }
@@ -412,7 +468,8 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float spr = SmoothStep(sprintT_);
     const float shake = cfg_.shake;
 
-    const Float3 hip = st.slot == 1 ? Float3{0.15f, -0.16f, 0.36f} : (st.slot == 2 ? Float3{0.19f, -0.20f, 0.42f} : Float3{0.17f, -0.19f, 0.38f});
+    const Float3 hip = st.slot == 1 ? Float3{0.11f, -0.125f, 0.42f} : (st.slot == 2 ? Float3{0.17f, -0.18f, 0.44f} : Float3{0.14f, -0.15f, 0.51f});
+    const Float3 lift{0.0f, reloading_ ? 0.035f : 0.0f, 0.0f};  // the gun comes up into view to be worked on
     const Float3 sight{0.0f, -mi.sightY, (st.slot == 1 ? 0.34f : 0.30f) - mi.sightZ};
     const Float3 off = Lerp3(hip, sight, ads);
 
@@ -425,21 +482,61 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float reloadDip = reloading_ ? std::sin(gm::kPi * std::clamp(progress, 0.0f, 1.0f)) : 0.0f;
     const float raise = SmoothStep(switchAnim_);
 
-    float pitchTilt = -kickAnim_ * 0.07f * (1.0f - 0.4f * ads) + reloadDip * 0.55f + raise * 0.6f + spr * 0.50f;
-    float yawTilt = -0.03f * (1.0f - ads) + reloadDip * 0.25f + spr * 0.60f;
+    float pitchTilt = -kickAnim_ * 0.07f * (1.0f - 0.4f * ads) + reloadDip * 0.22f + raise * 0.6f + spr * 0.50f;
+    float yawTilt = -0.03f * (1.0f - ads) + reloadDip * 0.20f + spr * 0.60f;
     float rollTilt = swayRoll_ + spr * 0.18f;
     float fwd = -kickAnim_ * 0.05f * (1.0f - 0.4f * ads) - kickZ_ * 0.035f;
-    float down = -reloadDip * 0.16f - raise * 0.30f - spr * 0.10f;
+    float down = -reloadDip * 0.05f - raise * 0.30f - spr * 0.10f;
     if (st.melee && meleeAnim_ > 0.0f) {
         const float t = 1.0f - meleeAnim_;
         pitchTilt += -std::sin(gm::kPi * t) * 1.1f;
         rollTilt += std::sin(gm::kPi * t) * 0.6f;
         fwd += std::sin(gm::kPi * t) * 0.18f;
     }
+    // ---- moving parts: where the magazine, slide / bolt, pump and both hands are right now ----
+    auto seg = [](float t, float a, float b) { return SmoothStep(std::clamp((t - a) / (b - a), 0.0f, 1.0f)); };
+    auto hump = [](float t, float a, float b) { return t <= a || t >= b ? 0.0f : std::sin(gm::kPi * (t - a) / (b - a)); };
+    const bool bolt = std::strcmp(st.id, "longbow") == 0 || std::strcmp(st.id, "osprey") == 0;
+    const bool pump = std::strcmp(st.id, "breaker_pump") == 0;
+    const bool hasMag = mi.part[0] >= 0 && st.pellets <= 1;
+    const float interval = 60.0f / static_cast<float>(std::max(1, st.rpm));
+    const float shotPhase = fireCd_ > 0.0f ? std::clamp(1.0f - fireCd_ / interval, 0.0f, 1.0f) : 1.0f;
+
+    Float3 magOff{0, 0, 0};
+    float slide = 0.0f, pumpZ = 0.0f;
+    float toMag = 0.0f, toRack = 0.0f, shell = 0.0f, boltHand = 0.0f;
+    const float p = progress;
+    if (!st.melee && !bolt && !pump) slide = std::sin(gm::kPi * std::clamp(1.0f - kickAnim_, 0.0f, 1.0f)) * (kickAnim_ > 0.0f ? 0.045f : 0.0f);
+    if (st.slot == 1 && w.ammo == 0 && !reloading_) slide = 0.045f;  // slide locked back on an empty pistol
+    if (reloading_) {
+        if (hasMag) {
+            toMag = seg(p, 0.02f, 0.16f) * (1.0f - seg(p, 0.66f, 0.76f));
+            const float out = seg(p, 0.18f, 0.36f) * (1.0f - seg(p, 0.44f, 0.62f));
+            magOff = {-0.05f * out, -0.34f * out, -0.06f * out};
+            pitchTilt -= 0.16f * hump(p, 0.60f, 0.70f);  // the slap that seats the magazine
+            rollTilt += 0.38f * seg(p, 0.0f, 0.15f) * (1.0f - seg(p, 0.66f, 0.80f));
+            if (reloadEmpty_) {
+                toRack = seg(p, 0.70f, 0.78f) * (1.0f - seg(p, 0.92f, 1.0f));
+                slide = std::max(st.slot == 1 && p < 0.84f ? 0.045f : 0.0f, 0.065f * hump(p, 0.78f, 0.90f));
+            }
+        } else {  // shells pushed in one at a time
+            toMag = seg(p, 0.0f, 0.12f) * (1.0f - seg(p, 0.86f, 0.98f));
+            shell = std::max(0.0f, std::sin(p * gm::kPi * 8.0f)) * toMag;
+            rollTilt += 0.42f * toMag;
+        }
+    } else if (bolt && shotPhase < 1.0f && w.ammo > 0) {
+        boltHand = seg(shotPhase, 0.10f, 0.24f) * (1.0f - seg(shotPhase, 0.82f, 0.96f));
+        slide = 0.095f * seg(shotPhase, 0.28f, 0.48f) * (1.0f - seg(shotPhase, 0.58f, 0.78f));
+        rollTilt -= 0.16f * boltHand;
+    } else if (pump && shotPhase < 1.0f) {
+        pumpZ = -0.085f * hump(shotPhase, 0.22f, 0.82f);
+        pitchTilt -= 0.07f * hump(shotPhase, 0.22f, 0.82f);
+    }
+
     pitchTilt -= jitY_ * 1.6f;
     yawTilt += jitX_ * 1.6f;
     const Mat4 local = gm::Mul(gm::Mul(gm::Mul(gm::RotationZ(rollTilt), gm::RotationX(pitchTilt)), gm::RotationY(yawTilt)),
-                               gm::Translation(off.x + bobX + swayX_ + jitX_, off.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f, off.z + fwd));
+                               gm::Translation(off.x + bobX + swayX_ + jitX_, off.y + lift.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f, off.z + fwd));
     const Float3 viewDir = ViewDir();
     const Float3 rightV = gm::Normalize(gm::Cross({0, 1, 0}, viewDir));
     const Float3 upV = gm::Cross(viewDir, rightV);
@@ -447,39 +544,84 @@ void Game::DrawViewmodel(render::IRenderer& r) {
                         upV.z * std::cos(camRoll_) + rightV.z * std::sin(camRoll_)};
     const Mat4 world = gm::Mul(local, gm::CameraToWorld(CamEye(), viewDir, upRoll));
     r.DrawMesh(mi.handle, world, mi.colors);
+    auto part = [&](int k, Float3 o) {
+        if (mi.part[k] >= 0) r.DrawMesh(mi.part[k], gm::Mul(gm::Translation(o.x, o.y, o.z), world), mi.colors);
+    };
+    part(0, magOff);
+    part(1, {0.0f, 0.0f, -slide});
+    part(2, {0.0f, 0.0f, pumpZ});
 
-    // ---- hands and sleeves, parented to the weapon ----
-    const Float3 sleeve{0.13f, 0.14f, 0.12f}, glove{0.06f, 0.06f, 0.07f};
+    // ---- hands: palms, jointed fingers, sleeves ----
+    const Float3 sleeve{0.21f, 0.23f, 0.16f}, cuff{0.12f, 0.13f, 0.09f}, glove{0.33f, 0.26f, 0.17f}, pad{0.13f, 0.11f, 0.09f};  // coyote gloves
     auto box = [&](Float3 c, Float3 s, Float3 col) {
         r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(s.x, s.y, s.z), gm::Translation(c.x, c.y, c.z)), world), col);
     };
     auto limb = [&](Float3 p0, Float3 p1, float wd, float dp, Float3 col) {
         r.DrawBox(gm::Mul(LimbMatrix(p0, p1, wd, dp, {0, 1, 0}), world), col);
     };
-    // right hand on the grip
-    box({0.0f, -0.012f, 0.0f}, {0.080f, 0.090f, 0.075f}, glove);
-    box({0.040f, -0.025f, 0.012f}, {0.030f, 0.070f, 0.070f}, glove);   // fingers wrapped around the grip
-    box({-0.042f, 0.000f, 0.015f}, {0.026f, 0.030f, 0.060f}, glove);   // thumb
-    limb({0.0f, -0.03f, -0.03f}, {0.11f, -0.26f, -0.50f}, 0.085f, 0.075f, sleeve);
-    if (!st.melee) {
-        Float3 lh;
-        if (st.slot == 1) lh = {-0.040f, -0.065f, 0.010f};  // pistol: two-handed grip
-        else lh = {-0.004f, mi.foreBottom - 0.020f, mi.foreZ};
-        const float bump = reloading_ ? std::pow(std::sin(gm::kPi * std::clamp(progress, 0.0f, 1.0f)), 0.7f) : 0.0f;
-        lh.x += -0.03f * bump;
-        lh.y += -0.14f * bump;
-        lh.z += -0.17f * bump;
-        if (st.slot == 1) {
-            box({lh.x, lh.y, lh.z}, {0.070f, 0.080f, 0.075f}, glove);
-            box({lh.x + 0.038f, lh.y + 0.004f, lh.z + 0.040f}, {0.030f, 0.060f, 0.070f}, glove);
-        } else {
-            box({lh.x, lh.y, lh.z}, {0.088f, 0.050f, 0.095f}, glove);                          // palm under the handguard
-            box({lh.x + 0.046f, lh.y + 0.030f, lh.z}, {0.026f, 0.075f, 0.085f}, glove);        // fingers up the side
-            box({lh.x - 0.046f, lh.y + 0.030f, lh.z + 0.005f}, {0.028f, 0.045f, 0.060f}, glove);  // thumb
+    auto finger = [&](Float3 a, Float3 b, Float3 c, Float3 d, float wd) {  // three phalanges and a knuckle pad
+        limb(a, b, wd, wd, glove);
+        limb(b, c, wd * 0.93f, wd * 0.93f, glove);
+        limb(c, d, wd * 0.84f, wd * 0.84f, glove);
+        box(b, {wd * 1.08f, wd * 1.08f, wd * 1.08f}, pad);
+    };
+    auto arm = [&](Float3 wrist, Float3 elbow) {
+        const Float3 d = gm::Sub(elbow, wrist);
+        auto at = [&](float k) { return Float3{wrist.x + d.x * k, wrist.y + d.y * k, wrist.z + d.z * k}; };
+        limb(wrist, at(0.10f), 0.062f, 0.052f, glove);
+        limb(at(0.09f), at(0.17f), 0.078f, 0.068f, cuff);
+        limb(at(0.16f), at(0.55f), 0.082f, 0.074f, sleeve);
+        limb(at(0.53f), at(1.0f), 0.100f, 0.092f, sleeve);
+    };
+    if (st.melee) {
+        box({0.0f, -0.012f, 0.0f}, {0.080f, 0.090f, 0.075f}, glove);
+        arm({0.01f, -0.035f, -0.035f}, {0.13f, -0.27f, -0.50f});
+    } else {
+        // right hand: on the grip, or working the bolt
+        const Float3 bk{-0.010f * boltHand, 0.0f, 0.0f};
+        auto rh = [&](float x, float y, float z) {  // blend each point of the hand toward the bolt handle
+            const Float3 at{x + bk.x + boltHand * 0.048f, y + boltHand * 0.078f, z + boltHand * (0.012f - slide)};
+            return at;
+        };
+        box(rh(0.027f, -0.035f, -0.022f), {0.030f, 0.080f, 0.052f}, glove);                        // palm
+        box(rh(0.004f, -0.018f, -0.050f), {0.052f, 0.040f, 0.030f}, glove);                        // web of the thumb
+        finger(rh(0.030f, -0.012f, -0.008f), rh(0.026f, -0.022f, 0.030f), rh(0.012f, -0.028f, 0.046f), rh(-0.004f, -0.030f, 0.040f), 0.017f);  // trigger finger
+        for (int k = 0; k < 3; ++k) {
+            const float y = -0.044f - 0.0195f * static_cast<float>(k);
+            const float back = 0.006f * static_cast<float>(k);
+            finger(rh(0.029f, y, -0.008f - back), rh(0.020f, y - 0.002f, 0.017f - back), rh(-0.010f, y - 0.004f, 0.019f - back),
+                   rh(-0.022f, y - 0.005f, -0.002f - back), 0.0182f);
         }
-        limb({lh.x, lh.y - 0.01f, lh.z - 0.06f}, {lh.x - 0.17f, lh.y - 0.24f, lh.z - 0.56f}, 0.085f, 0.075f, sleeve);
-        if (reloading_ && progress > 0.30f && progress < 0.70f)  // the fresh magazine in the left hand
-            box({lh.x, lh.y + 0.075f, lh.z}, {0.034f, 0.130f, 0.070f}, {0.10f, 0.10f, 0.11f});
+        finger(rh(0.010f, -0.006f, -0.046f), rh(-0.020f, 0.000f, -0.028f), rh(-0.025f, 0.000f, 0.000f), rh(-0.022f, -0.002f, 0.024f), 0.021f);  // thumb
+        arm(rh(0.018f, -0.050f, -0.048f), {0.13f + 0.02f * boltHand, -0.27f, -0.50f});
+
+        // left hand: under the handguard (cupping the grip for pistols), travels for reload and pump
+        const bool pistol = st.slot == 1;
+        const Float3 home = pistol ? Float3{-0.012f, -0.062f, -0.006f} : Float3{0.0f, mi.foreBottom - 0.016f, mi.foreZ + pumpZ};
+        const Float3 magAt{mi.magPos.x + magOff.x, mi.magPos.y - 0.055f + magOff.y, mi.magPos.z + magOff.z};
+        const Float3 port = hasMag ? magAt : Float3{-0.005f, -0.050f + 0.030f * shell, 0.07f};
+        const Float3 rack{-0.035f, 0.070f, (pistol ? -0.030f : 0.070f) - slide};
+        Float3 lh = Lerp3(home, port, toMag);
+        lh = Lerp3(lh, rack, toRack);
+        const float away = std::max(toMag, toRack);
+        auto L = [&](float x, float y, float z) { return Float3{lh.x + x, lh.y + y, lh.z + z}; };
+        if (pistol && away < 0.3f) {  // two handed hold: fingers wrapped over the right hand
+            box(L(-0.022f, 0.004f, -0.010f), {0.030f, 0.072f, 0.055f}, glove);
+            for (int k = 0; k < 4; ++k) {
+                const float y = 0.028f - 0.019f * static_cast<float>(k);
+                finger(L(-0.022f, y, 0.010f), L(-0.006f, y - 0.002f, 0.040f), L(0.022f, y - 0.004f, 0.038f), L(0.040f, y - 0.006f, 0.018f), 0.0178f);
+            }
+            finger(L(-0.020f, 0.040f, -0.030f), L(-0.022f, 0.052f, -0.004f), L(-0.021f, 0.056f, 0.022f), L(-0.020f, 0.058f, 0.042f), 0.020f);
+        } else {
+            box(L(-0.004f, -0.004f, 0.0f), {0.056f, 0.030f, 0.086f}, glove);  // palm
+            for (int k = 0; k < 4; ++k) {
+                const float z = -0.032f + 0.021f * static_cast<float>(k);
+                finger(L(0.014f, -0.006f, z), L(0.040f, 0.006f, z), L(0.043f, 0.030f, z), L(0.033f, 0.046f, z), 0.0188f);
+            }
+            finger(L(-0.026f, 0.000f, -0.028f), L(-0.040f, 0.022f, -0.006f), L(-0.038f, 0.036f, 0.020f), L(-0.032f, 0.042f, 0.040f), 0.021f);
+        }
+        arm(L(-0.030f, -0.020f, -0.040f), L(-0.19f, -0.25f, -0.52f));
+        if (reloading_ && !hasMag && shell > 0.1f) box(L(0.006f, 0.030f, 0.010f), {0.022f, 0.022f, 0.062f}, {0.55f, 0.10f, 0.08f});  // a shell
     }
 
     if (flash_ > 0.0f && !st.melee) {

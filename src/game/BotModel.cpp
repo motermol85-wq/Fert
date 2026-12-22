@@ -160,12 +160,12 @@ void BuildBot(const BotPoseIn& in, BotRig& rig) {
     const Mat4 T = gm::Mul(gm::RotationX(lean), gm::Translation(0, hipY + 0.09f, 0));
     B.Box(T, {0, 0.22f, 0}, {0.40f, 0.44f, 0.24f}, L.shirt, kSegTorso);
     B.Box(T, {0, 0.26f, 0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);   // front plate
-    B.Box(T, {0, 0.26f, -0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);  // back plate
+    if (!in.backOpen) B.Box(T, {0, 0.26f, -0.135f}, {0.34f, 0.34f, 0.055f}, L.vest, kSegTorso);  // back plate
     B.Box(T, {0, 0.405f, 0}, {0.46f, 0.06f, 0.26f}, L.vest, kSegTorso);        // shoulder yoke
     if (!in.lod) {
         for (int k = -1; k <= 1; ++k)
             B.Box(T, {0.10f * static_cast<float>(k), 0.06f, 0.18f}, {0.08f, 0.11f, 0.05f}, L.gear, kSegTorso);  // mag pouches
-        B.Box(T, {0, 0.22f, -0.26f}, {0.28f, 0.34f, 0.14f}, L.gear, kSegGear);                                   // backpack
+        if (!in.backOpen) B.Box(T, {0, 0.22f, -0.26f}, {0.28f, 0.34f, 0.14f}, L.gear, kSegGear);                                   // backpack
     }
 
     // ---- head ----

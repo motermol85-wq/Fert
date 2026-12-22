@@ -11,6 +11,7 @@ one-for-one; the file names are the weapon ids from src/content/Content.cpp.
 import os
 import re
 import sys
+from contextlib import contextmanager
 
 from weaponlib import Builder, export_glb, export_wmesh, validate_glb
 
@@ -20,6 +21,19 @@ OLIVE = (0.22, 0.26, 0.16)
 
 
 # ------------------------------------------------------------------ shared parts
+
+MAG, SLIDE, PUMP = 1, 2, 3
+
+
+@contextmanager
+def moving(b, part):
+    """Geometry built inside belongs to a part the game animates on its own."""
+    old, b.part = b.part, part
+    try:
+        yield
+    finally:
+        b.part = old
+
 
 def grip(b, zt, yt, drop, depth, slant, xh, mat="body"):
     """Pistol grip: top edge at height yt, leaning backwards by `slant`."""
@@ -52,9 +66,12 @@ def scope(b, zc, y, length=0.30, r=0.0155, bell=0.0265):
 
 
 def magwell_mag(b, pts, thick, xh, mat="metal"):
-    b.strip(mat, pts, thick, xh)
-    zb, yb = pts[-1]
-    b.box("accent", zb - thick / 2 - 0.004, zb + thick / 2 + 0.004, yb - 0.008, yb, xh + 0.002)
+    with moving(b, MAG):
+        b.strip(mat, pts, thick, xh)
+        zb, yb = pts[-1]
+        b.box("accent", zb - thick / 2 - 0.004, zb + thick / 2 + 0.004, yb - 0.008, yb, xh + 0.002)
+        for k in (-1, 1):  # pressed ribs down the sides
+            b.strip("accent", [(z + k * thick * 0.22, y) for z, y in pts], 0.0022, xh + 0.0006)
 
 
 def suppressor(b, z0, y, length=0.20, r=0.022):
@@ -122,22 +139,33 @@ def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, ham
     zr, zf = -0.062, -0.062 + slide_len
     bottom = top - slide_h
     xh = slide_w / 2
-    b.prism("metal", [(zr, bottom), (zf, bottom), (zf, top - 0.007), (zf - 0.012, top), (zr, top)], -xh, xh)
+    with moving(b, SLIDE):
+        b.prism("metal", [(zr, bottom), (zf, bottom), (zf, top - 0.007), (zf - 0.012, top), (zr, top)], -xh, xh)
     b.box("body", zr + 0.004, zf - 0.015 - (0.02 if heavy else 0.0), bottom - 0.024, bottom + 0.003, xh - 0.002)  # frame
     if heavy:
         b.box("metal", zf - 0.04, zf - 0.005, bottom - 0.02, bottom, xh - 0.004)                                    # barrel lug
     grip(b, 0.004, bottom + 0.003, 0.112 - (bottom - 0.014) * 0 + 0.0, 0.054, 0.024, grip_w / 2)
     gb = bottom + 0.003 - 0.112
-    b.box("accent", -0.088, -0.020, gb - 0.006 - mag_ext, gb, grip_w / 2 + 0.002)                                   # magazine floor plate
+    with moving(b, MAG):
+        b.box("accent", -0.088, -0.020, gb - 0.006 - mag_ext, gb, grip_w / 2 + 0.002)                                   # magazine floor plate
+    with moving(b, MAG):  # the magazine body hides inside the grip until it is pulled out
+        b.strip("metal", [(-0.022, bottom - 0.008), (-0.047, gb)], 0.030, grip_w / 2 - 0.004)
     if mag_ext:
+        b.part = MAG
         b.box("metal", -0.080, -0.026, gb - mag_ext, gb + 0.002, grip_w / 2 - 0.003)
+        b.part = 0
     trigger_group(b, 0.002, bottom + 0.003, length=0.040, drop=0.046)
     b.cyl("metal", "z", (0, top - 0.016, zf + barrel_out / 2 - 0.004), barrel_out + 0.016, 0.0058, segs=10)
-    b.box("accent", zr + 0.004, zr + 0.014, top, top + 0.007, 0.007)                                                 # rear sight
-    b.box("accent", zf - 0.025, zf - 0.015, top, top + 0.006, 0.0025)                                                # front sight
-    serrations(b, zr + 0.006, zr + 0.050, bottom + 0.004, top - 0.004, xh, n=6, mat="metal")                           # rear cocking grooves
-    ejection_port(b, zr + 0.060, zr + 0.060 + min(0.05, slide_len * 0.28), top - 0.020, top - 0.004, xh)
-    b.box("accent", zr + 0.004, zf - 0.012, top - 0.0035, top, 0.0045)                                              # slide top rib
+    with moving(b, SLIDE):
+        b.box("accent", zr + 0.004, zr + 0.014, top, top + 0.007, 0.007)                                                 # rear sight
+    with moving(b, SLIDE):
+        b.box("accent", zf - 0.025, zf - 0.015, top, top + 0.006, 0.0025)                                                # front sight
+    with moving(b, SLIDE):
+        serrations(b, zr + 0.006, zr + 0.050, bottom + 0.004, top - 0.004, xh, n=6, mat="metal")                           # rear cocking grooves
+    with moving(b, SLIDE):
+        ejection_port(b, zr + 0.060, zr + 0.060 + min(0.05, slide_len * 0.28), top - 0.020, top - 0.004, xh)
+    with moving(b, SLIDE):
+        b.box("accent", zr + 0.004, zf - 0.012, top - 0.0035, top, 0.0045)                                              # slide top rib
     b.box("metal", zf - 0.032, zf - 0.006, bottom - 0.004, bottom + 0.006, xh - 0.003)                                # recoil spring guide
     b.box("metal", 0.018, 0.040, bottom - 0.020, bottom - 0.008, 0.0045)                                              # slide stop
     b.cyl("metal", "x", (0, bottom + 0.012, zr + 0.082), xh * 2 + 0.002, 0.0028, segs=8)                              # takedown pin
@@ -171,7 +199,8 @@ def ak(name, wood=True, barrel_end=0.80, brake=0.06, hg_len=0.26):
     b.cyl("accent", "z", (0, 0.040, barrel_end + brake / 2 - 0.01), brake, 0.0118, segs=12)
     b.box("accent", barrel_end - 0.005, barrel_end + brake - 0.015, 0.049, 0.054, 0.0125)
     b.box("accent", 0.15, 0.185, 0.074, 0.088, 0.012)
-    b.box("metal", 0.05, 0.078, 0.042, 0.052, 0.0055, xc=-0.025)
+    with moving(b, SLIDE):
+        b.box("metal", 0.05, 0.078, 0.042, 0.052, 0.0055, xc=-0.025)
     ejection_port(b, 0.02, 0.15, 0.040, 0.066, 0.017)                                                              # port on the left
     b.prism("metal", [(-0.12, 0.062), (0.0, 0.074), (0.22, 0.062), (0.22, 0.067), (0.0, 0.080), (-0.12, 0.067)], -0.014, 0.014)  # dust cover ridge
     rear_sight(b, 0.18, 0.074, xh=0.011, h=0.016)
@@ -215,7 +244,8 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
         b.box("accent", 0.066, 0.075, 0.098, 0.124, 0.0135)
     if scope_zoom:
         scope(b, 0.08, 0.106, length=0.32)
-    b.box("metal", 0.04, 0.07, 0.044, 0.054, 0.0055, xc=-0.024)
+    with moving(b, SLIDE):
+        b.box("metal", 0.04, 0.07, 0.044, 0.054, 0.0055, xc=-0.024)
     ejection_port(b, -0.005, 0.075, 0.040, 0.066, 0.0165)                                                          # port with dust cover
     b.box("metal", -0.10, -0.098, 0.032, 0.078, 0.0172)                                                            # upper/lower split line
     b.box("accent", -0.095, -0.086, 0.005, 0.030, 0.0172)                                                          # forward assist
@@ -249,7 +279,8 @@ def bullpup(name):
     b.prism("body", [(0.0, 0.096), (0.13, 0.096), (0.13, 0.142), (0.0, 0.142)], -0.0195, 0.0195)
     b.cyl("accent", "z", (0, 0.119, 0.134), 0.006, 0.0175, segs=12)
     b.box("metal", 0.30, 0.325, 0.092, 0.108, 0.006)
-    b.box("metal", 0.04, 0.07, 0.052, 0.062, 0.0055, xc=-0.026)
+    with moving(b, SLIDE):
+        b.box("metal", 0.04, 0.07, 0.052, 0.062, 0.0055, xc=-0.026)
     return finish(b, 0.675, 0.040, (-0.027, 0.060, 0.08))
 
 
@@ -268,7 +299,8 @@ def smg_hornet(name):
     b.cyl("accent", "z", (0, 0.034, 0.415), 0.02, 0.0145, segs=12)
     b.box("accent", 0.385, 0.395, 0.044, 0.062, 0.003)
     b.cyl("accent", "z", (0, 0.070, -0.12), 0.025, 0.014, segs=10)
-    b.box("metal", 0.03, 0.058, 0.040, 0.050, 0.0055, xc=-0.024)
+    with moving(b, SLIDE):
+        b.box("metal", 0.03, 0.058, 0.040, 0.050, 0.0055, xc=-0.024)
     return finish(b, 0.425, 0.034, (-0.022, 0.050, 0.02))
 
 
@@ -277,7 +309,8 @@ def smg_wasp(name):
     b.prism("metal", [(-0.06, 0.0), (0.23, 0.0), (0.23, 0.066), (-0.06, 0.066)], -0.021, 0.021)
     b.box("body", -0.02, 0.10, 0.066, 0.076, 0.016)
     grip(b, 0.0, 0.0, 0.150, 0.046, 0.0, 0.0185, "metal")
-    b.box("accent", -0.052, 0.0, -0.158, -0.150, 0.020)
+    with moving(b, MAG):
+        b.box("accent", -0.052, 0.0, -0.158, -0.150, 0.020)
     trigger_group(b, 0.026, 0.0, length=0.046, drop=0.044)
     b.cyl("metal", "z", (0, 0.034, 0.275), 0.10, 0.0105, segs=10)
     for sx in (-0.018, 0.018):
@@ -300,7 +333,8 @@ def smg_badger(name):
     b.cyl("metal", "z", (0, 0.036, 0.31), 0.18, 0.0105, segs=12)
     b.cyl("accent", "z", (0, 0.036, 0.405), 0.018, 0.0125, segs=12)
     b.box("accent", 0.10, 0.108, 0.078, 0.090, 0.006)
-    b.box("metal", 0.0, 0.03, 0.044, 0.054, 0.0055, xc=-0.026)
+    with moving(b, SLIDE):
+        b.box("metal", 0.0, 0.03, 0.044, 0.054, 0.0055, xc=-0.026)
     return finish(b, 0.414, 0.036, (-0.025, 0.056, 0.0))
 
 
@@ -315,7 +349,8 @@ def smg_lynx(name):
     b.cyl("metal", "z", (0, 0.040, 0.36), 0.12, 0.0085, segs=10)
     b.cyl("accent", "z", (0, 0.040, 0.425), 0.016, 0.011, segs=10)
     b.box("accent", -0.135, -0.13, -0.036, 0.072, 0.0305)
-    b.box("metal", -0.01, 0.02, 0.060, 0.070, 0.005, xc=-0.03)
+    with moving(b, SLIDE):
+        b.box("metal", -0.01, 0.02, 0.060, 0.070, 0.005, xc=-0.03)
     return finish(b, 0.433, 0.040, (-0.031, 0.065, 0.0))
 
 
@@ -347,10 +382,13 @@ def longbow(name):
     b.box("metal", -0.05, 0.22, 0.020, 0.060, 0.0165)
     b.cyl("metal", "z", (0, 0.040, 0.59), 0.74, 0.0108, 0.0085, segs=12)
     b.cyl("accent", "z", (0, 0.040, 0.975), 0.05, 0.0105, segs=10)
-    b.cyl("metal", "x", (-0.040, 0.045, -0.002), 0.050, 0.0042, segs=8)
-    b.cyl("accent", "x", (-0.068, 0.045, -0.002), 0.014, 0.0095, segs=10)
+    with moving(b, SLIDE):
+        b.cyl("metal", "x", (-0.040, 0.045, -0.002), 0.050, 0.0042, segs=8)
+    with moving(b, SLIDE):
+        b.cyl("accent", "x", (-0.068, 0.045, -0.002), 0.014, 0.0095, segs=10)
     trigger_group(b, 0.010, -0.0, length=0.05, drop=0.046)
-    b.box("metal", 0.04, 0.12, -0.048, -0.002, 0.012)
+    with moving(b, MAG):
+        b.box("metal", 0.04, 0.12, -0.048, -0.002, 0.012)
     scope(b, 0.09, 0.098, length=0.34)
     return finish(b, 1.0, 0.040, (-0.02, 0.05, 0.0))
 
@@ -367,13 +405,16 @@ def osprey(name):
     rail(b, -0.02, 0.34, 0.072, 0.012)
     grip(b, 0.02, -0.010, 0.100, 0.042, 0.016, 0.0165)
     trigger_group(b, 0.040, -0.010, length=0.05)
-    b.box("accent", 0.09, 0.19, -0.10, -0.010, 0.0225)
+    with moving(b, MAG):
+        b.box("accent", 0.09, 0.19, -0.10, -0.010, 0.0225)
     b.cyl("metal", "z", (0, 0.045, 0.68), 0.70, 0.0165, 0.0135, segs=14)
     b.cyl("accent", "z", (0, 0.045, 1.075), 0.11, 0.0235, segs=14)
     b.box("accent", 1.03, 1.12, 0.042, 0.050, 0.030)
     b.box("body", 0.34, 0.80, -0.030, 0.030, 0.0225)
-    b.cyl("metal", "x", (-0.046, 0.058, 0.02), 0.07, 0.0052, segs=8)
-    b.cyl("accent", "x", (-0.086, 0.058, 0.02), 0.020, 0.0115, segs=10)
+    with moving(b, SLIDE):
+        b.cyl("metal", "x", (-0.046, 0.058, 0.02), 0.07, 0.0052, segs=8)
+    with moving(b, SLIDE):
+        b.cyl("accent", "x", (-0.086, 0.058, 0.02), 0.020, 0.0115, segs=10)
     for sx in (-0.045, 0.045):
         b.strip("metal", [(0.55, -0.025), (0.66, -0.17)], 0.010, 0.0045, xc=sx)
         b.box("accent", 0.655, 0.685, -0.176, -0.165, 0.0085, xc=sx)
@@ -392,11 +433,14 @@ def shotgun_pump(name):
     trigger_group(b, 0.020, -0.018, length=0.05, drop=0.034)
     b.cyl("metal", "z", (0, 0.046, 0.50), 0.66, 0.0125, segs=12)
     b.cyl("metal", "z", (0, 0.016, 0.40), 0.46, 0.0115, segs=10)
-    b.prism("body", [(0.22, 0.0), (0.44, 0.0), (0.44, 0.034), (0.22, 0.034)], -0.0265, 0.0265)
+    with moving(b, PUMP):
+        b.prism("body", [(0.22, 0.0), (0.44, 0.0), (0.44, 0.034), (0.22, 0.034)], -0.0265, 0.0265)
+        serrations(b, 0.235, 0.425, 0.004, 0.030, 0.0265, n=8)
     b.cyl("accent", "z", (0, 0.016, 0.64), 0.012, 0.0125, segs=10)
     b.box("accent", 0.80, 0.806, 0.058, 0.068, 0.003)
     b.cyl("accent", "z", (0, 0.046, 0.835), 0.04, 0.0140, segs=12)
-    b.box("metal", 0.01, 0.04, 0.045, 0.055, 0.0055, xc=-0.021)
+    with moving(b, SLIDE):
+        b.box("metal", 0.01, 0.04, 0.045, 0.055, 0.0055, xc=-0.021)
     return finish(b, 0.855, 0.046, (-0.022, 0.044, 0.05))
 
 
@@ -414,7 +458,8 @@ def shotgun_auto(name):
     b.cyl("accent", "z", (0, 0.020, 0.625), 0.012, 0.0128, segs=10)
     b.cyl("accent", "z", (0, 0.046, 0.77), 0.05, 0.0145, segs=12)
     b.box("accent", 0.70, 0.706, 0.058, 0.068, 0.003)
-    b.box("metal", 0.05, 0.085, 0.048, 0.058, 0.0055, xc=-0.024)
+    with moving(b, SLIDE):
+        b.box("metal", 0.05, 0.085, 0.048, 0.058, 0.0055, xc=-0.024)
     return finish(b, 0.795, 0.046, (-0.023, 0.055, 0.1))
 
 
@@ -445,8 +490,10 @@ def lmg(name):
     b.box("accent", -0.406, -0.40, -0.084, 0.052, 0.0225)
     grip(b, 0.018, -0.024, 0.100, 0.042, 0.018, 0.0165)
     trigger_group(b, 0.034, -0.024)
-    b.prism("accent", [(0.06, -0.024), (0.20, -0.024), (0.20, -0.14), (0.06, -0.14)], -0.045, 0.045)
-    b.box("metal", 0.06, 0.20, -0.145, -0.14, 0.046)
+    with moving(b, MAG):
+        b.prism("accent", [(0.06, -0.024), (0.20, -0.024), (0.20, -0.14), (0.06, -0.14)], -0.045, 0.045)
+    with moving(b, MAG):
+        b.box("metal", 0.06, 0.20, -0.145, -0.14, 0.046)
     b.cyl("metal", "z", (0, 0.046, 0.55), 0.46, 0.0118, segs=12)
     b.cyl("body", "z", (0, 0.046, 0.43), 0.27, 0.0245, segs=12)
     b.cyl("accent", "z", (0, 0.046, 0.805), 0.075, 0.0150, segs=12)

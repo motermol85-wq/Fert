@@ -574,6 +574,20 @@ int main(int argc, char** argv) {
             }
         }
 
+        {
+            // spine: only a heavy round from behind opens the back
+            game::Game d;
+            game::Bot& sb = OneBot(d, 0.0f, -20.0f);
+            sb.path = -1;
+            sb.yaw = 0.0f;
+            d.TestSpine(0, {0.0f, 0.0f, -1.0f}, 115);  // from the front
+            CHECK(!d.Bots()[0].spine);
+            d.TestSpine(0, {0.0f, 0.0f, 1.0f}, 30);    // weak round
+            CHECK(!d.Bots()[0].spine);
+            d.TestSpine(0, {0.0f, 0.0f, 1.0f}, 115);
+            CHECK(d.Bots()[0].spine);
+        }
+
         // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point
         {
             const game::Map& mp = g.GetMap();

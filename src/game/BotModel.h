@@ -29,6 +29,7 @@ struct BotPoseIn {
     float writhe = 0;    // 0..1 amplitude of twitching limbs while lying down
     float writhePhase = 0;
     float sit = 0;       // 0..1 slumped sitting against a wall behind it (legs out in front) instead of lying flat
+    bool backOpen = false;  // the back is blown open: no back plate or pack, the spine is drawn there
 };
 
 struct BotBox {

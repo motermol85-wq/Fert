@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -128,6 +128,15 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 64 * 2; ++i) { game::InputState c; c.moveZ = 1.0f; gg.Update(1.0f / 64.0f, c); }
                 gg.TestSetView(3.14159f, -0.65f);
             }
+            else if (gr.kill == 114) {
+                bb[0].yaw = 0.0f;  // back toward the camera
+                body.x = 0.0f; body.z = -21.3f;
+                gg.TestSetView(0.0f, -0.38f);
+                gg.TestCast({0.0f, 1.20f, -23.0f}, {0.0f, 0.0f, 1.0f}, gr.t > 1.0f ? 115 : 72);
+                if (gr.t > 1.0f) { body.z = -20.2f; gg.TestSetView(0.0f, -0.85f); }
+                std::fprintf(stderr, "spine %d hp %d\n", bb[0].spine ? 1 : 0, bb[0].hp);
+            }
+            else if (gr.kill == 115) { bb[0].yaw = 0.0f; bb[0].z = -20.0f; body.x = 1.8f; body.z = -21.2f; gg.TestSetView(-0.95f, -0.25f); gg.TestCast({0.0f, 1.25f, -23.0f}, {0.0f, 0.0f, 1.0f}, 115); }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);
             if (gr.mask) gg.TestSever(0, gr.mask);
@@ -137,6 +146,28 @@ int main(int argc, char** argv) {
             std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
             glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             std::ofstream f(out + "/" + gr.name + ".ppm", std::ios::binary);
+            f << "P6\n" << W << " " << H << "\n255\n";
+            for (int y = H - 1; y >= 0; --y)
+                for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);
+        }
+    }
+    {   // viewmodel poses
+        struct VM { const char* name; const char* weapon; int ammo; float reload, shot; };
+        const VM vms[] = {{"vA_idle", "kodiak_7", 30, -1, -1}, {"vB_magout", "kodiak_7", 0, 0.36f, -1}, {"vC_rack", "kodiak_7", 0, 0.84f, -1},
+                          {"vD_pistol", "sentinel_9", 12, -1, -1}, {"vE_bolt", "osprey", 4, -1, 0.5f}, {"vF_pump", "breaker_pump", 5, -1, 0.5f},
+                          {"vG_pistolrl", "sentinel_9", 0, 0.36f, -1}, {"vH_m4", "eagle_4", 30, -1, -1}};
+        for (const VM& v : vms) {
+            if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), v.name))) continue;
+            game::Body& b = g.TestBody();
+            b.x = 0; b.y = 0; b.z = -24; b.vy = 0;
+            g.TestSetView(0.0f, -0.05f);
+            for (int i = 0; i < 40; ++i) { game::InputState c; g.Update(1.0f / 64.0f, c); }
+            g.TestView(v.weapon, v.ammo, v.reload, v.shot);
+            g.TestSnapEye();
+            g.Render(r, static_cast<float>(W), static_cast<float>(H));
+            std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            std::ofstream f(out + "/" + v.name + ".ppm", std::ios::binary);
             f << "P6\n" << W << " " << H << "\n255\n";
             for (int y = H - 1; y >= 0; --y)
                 for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);

@@ -51,7 +51,8 @@ class Builder:
 
     def __init__(self, name, body_color=None):
         self.name = name
-        self.d = {m: {"p": [], "n": [], "i": []} for m in MAT_ORDER}
+        self.d = {m: {"p": [], "n": [], "i": [], "t": []} for m in MAT_ORDER}
+        self.part = 0  # moving part being built: 0 frame, 1 magazine, 2 slide / bolt, 3 pump
         self.sockets = {}
         self.materials = {m: dict(v) for m, v in MATERIAL_DEFAULTS.items()}
         if body_color is not None:
@@ -64,6 +65,7 @@ class Builder:
         pos = np.asarray(pos, float)
         nrm = np.asarray(nrm, float)
         d["p"].extend(pos.tolist())
+        d["t"].extend([self.part] * len(pos))
         d["n"].extend(nrm.tolist())
         for a, b, c in tris:
             g = np.cross(pos[b] - pos[a], pos[c] - pos[a])
@@ -356,6 +358,7 @@ def export_wmesh(path, b):
     import struct
     verts, idx = [], []
     arrs = b.arrays()
+    arrs_part = {m: b.d[m]["t"] for m in MAT_ORDER}
     for mi, m in enumerate(MAT_ORDER):
         d = arrs.get(m)
         if d is None:
@@ -363,7 +366,7 @@ def export_wmesh(path, b):
         p, n, uv, i = d
         base = len(verts)
         for k in range(len(p)):
-            verts.append((p[k][0], p[k][1], p[k][2], n[k][0], n[k][1], n[k][2], float(mi)))
+            verts.append((p[k][0], p[k][1], p[k][2], n[k][0], n[k][1], n[k][2], float(mi + 3 * arrs_part[m][k])))
         idx.extend(int(x) + base for x in i.reshape(-1))
     assert len(verts) < 65536
     out = bytearray(b"WMS1")

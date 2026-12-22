@@ -55,6 +55,15 @@ void main() {
     if (r >= 1.0) discard;
     float a;
     vec3 col = uCol.rgb;
+    if (uKind == 8) {  // flying droplet: round head at +x, thinning tail, one bright glint
+        vec2 q = vUv;
+        float w = mix(0.25, 0.95, smoothstep(-1.0, 0.35, q.x)) * sqrt(max(0.0, 1.0 - smoothstep(0.35, 1.0, q.x) * smoothstep(0.35, 1.0, q.x)));
+        float a8 = smoothstep(w, w * 0.7, abs(q.y)) * uCol.a;
+        if (a8 < 0.03) discard;
+        vec3 c8 = uCol.rgb * (1.05 - 0.45 * abs(q.y)) + vec3(0.45, 0.22, 0.20) * smoothstep(0.22, 0.0, length(q - vec2(0.45, 0.28)));
+        oColor = vec4(c8, a8);
+        return;
+    }
     if (uKind == 7) {  // boot print: tread bars on the sole and a separate heel, +y is the toe
         vec2 q = vUv;
         float sole = smoothstep(1.0, 0.82, length(vec2(q.x / 0.82, (q.y - 0.30) / 0.66)));
@@ -116,6 +125,15 @@ void main() {
         float shade = 0.82 + 0.34 * noise(q * 4.0 + uSeed);
         col = uCol.rgb * shade;
         col += vec3(0.30, 0.13, 0.10) * smoothstep(0.16, 0.0, length(q - vec2(-0.10, 0.11))) * blob * (uKind == 6 ? 1.0 : 0.5);
+        if (uKind == 6) {  // a deep pool: nearly black in the middle, a wet rim and streaks of reflected light
+            col *= 0.55 + 0.6 * smoothstep(0.0, 0.62, rr);
+            float rim = smoothstep(0.40, 0.58, rr) * smoothstep(0.74, 0.58, rr);
+            col += vec3(0.20, 0.025, 0.02) * rim * noise(q * 5.0 + uSeed);
+            float gl = smoothstep(0.70, 0.92, noise(vec2(q.x * 3.0 + q.y, q.y * 9.0) + uSeed));
+            col += vec3(0.35, 0.22, 0.22) * gl * smoothstep(0.55, 0.1, rr);
+        } else {  // splashes dry from the edge in: darker outline around a thinner centre
+            col *= 1.0 - 0.35 * smoothstep(rad * 0.30, rad * 0.62, rr);
+        }
     } else if (uKind == 3) {  // sun / sky glow
         a = pow(1.0 - r, 2.2) * uCol.a;
     } else if (uKind == 0) {  // smoke: ragged edge, darker towards the rim

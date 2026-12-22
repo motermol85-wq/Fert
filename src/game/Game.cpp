@@ -161,7 +161,34 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         WeaponMesh wm;
         if (!ParseWeaponMesh(bytes.data(), bytes.size(), wm)) continue;
         MeshInfo& mi = meshes_[i];
-        mi.handle = r.CreateMesh(wm.vertices.data(), wm.vertices.size(), wm.indices.data(), wm.indices.size());
+        {  // split by moving part (mat = colour + 3 * part)
+            std::vector<render::MeshVertex> verts[4];
+            std::vector<uint32_t> inds[4];
+            std::vector<uint32_t> remap(wm.vertices.size(), 0);
+            std::vector<uint8_t> partOf(wm.vertices.size(), 0);
+            for (size_t v = 0; v < wm.vertices.size(); ++v) {
+                render::MeshVertex mv = wm.vertices[v];
+                const int code = static_cast<int>(mv.mat + 0.5f);
+                const int part = std::clamp(code / 3, 0, 3);
+                mv.mat = static_cast<float>(code % 3);
+                partOf[v] = static_cast<uint8_t>(part);
+                remap[v] = static_cast<uint32_t>(verts[part].size());
+                verts[part].push_back(mv);
+            }
+            for (uint32_t k : wm.indices) inds[partOf[k]].push_back(remap[k]);
+            for (int part = 0; part < 4; ++part) {
+                if (inds[part].empty()) continue;
+                const int h = r.CreateMesh(verts[part].data(), verts[part].size(), inds[part].data(), inds[part].size());
+                if (part == 0) mi.handle = h;
+                else mi.part[part - 1] = h;
+            }
+            if (!verts[1].empty()) {
+                Float3 sum{};
+                for (const render::MeshVertex& v : verts[1]) sum = {sum.x + v.p[0], sum.y + v.p[1], sum.z + v.p[2]};
+                const float n = static_cast<float>(verts[1].size());
+                mi.magPos = {sum.x / n, sum.y / n, sum.z / n};
+            }
+        }
         for (int k = 0; k < 3; ++k) mi.colors[k] = wm.colors[k];
         mi.muzzle = wm.muzzle;
 
@@ -344,6 +371,7 @@ void Game::StartReload() {
     WeaponInstance& w = slots_[cur_];
     if (!w.st || w.st->melee || reloading_ || w.ammo >= w.st->mag || w.reserve <= 0) return;
     reloading_ = true;
+    reloadEmpty_ = w.ammo <= 0;
     reloadT_ = w.st->reload;
     adsToggle_ = false;
     Emit(w.st->slot == 1 ? Snd::ReloadPistol : Snd::Reload);
@@ -455,8 +483,27 @@ void Game::BotRigOf(const Bot& b, bool lod, BotRig& rig) const {
     }
     BotPoseIn p = b.rag.pose;
     p.lod = lod;
+    p.backOpen = b.spine;
     BuildBot(p, rig);
     ApplyRagdoll(b.rag, BotPlace(b), rig);
+}
+
+// A sniper-class round entering through the back of the torso tears it open down to the spine.
+void Game::CheckSpine(Bot& b, Float3 dir, Float3 at, int damage) {
+    if (!cfg_.blood || b.spine || damage < 70) return;
+    BotRig rig;
+    BotRigOf(b, false, rig);
+    const Float3 fw{rig.neck.m[8], rig.neck.m[9], rig.neck.m[10]};  // the chest's forward axis, bot-local
+    const float c = std::cos(b.yaw), s = std::sin(b.yaw);
+    const Float3 wf{fw.x * c + fw.z * s, fw.y, -fw.x * s + fw.z * c};
+    if (dir.x * wf.x + dir.y * wf.y + dir.z * wf.z < 0.35f) return;  // only from behind
+    b.spine = true;
+    SpawnBlood(at, {-dir.x, 0.25f, -dir.z}, 34, 5.0f, 1.5f);
+    SpawnBlood(at, dir, 30, 7.0f, 1.8f);
+    SpawnChunks(at, {-dir.x, 0.3f, -dir.z}, 10, false);
+    SpawnMist(at, {-dir.x, 0.2f, -dir.z}, 22);
+    BloodPuffs(at, {-dir.x, 0.2f, -dir.z}, 8, 0.9f);
+    Emit(Snd::Splat, 1.0f);
 }
 
 void Game::StartBotRagdoll(Bot& b, Float3 vel, Float3 at) {
@@ -566,7 +613,7 @@ void Game::AddSmear(Float3 p, float yaw, float len, float width) {
 // A bot that dies next to a wall slides down it and ends up sitting, leaving a bloody streak.
 void Game::TrySlump(Bot& b) {
     b.slump = false;
-    if (Rand() < 0.15f) return;
+    if (b.spine || Rand() < 0.15f) return;
     const Float3 o{b.x, 0.9f, b.z};
     float bestT = 1.15f;
     RayHit best;
@@ -966,6 +1013,7 @@ BotPoseIn Game::PoseOf(const Bot& b, bool lod) const {
     p.death = b.alive ? 0.0f : b.fall;
     p.deathDir = b.fallDir;
     p.sit = b.alive ? 0.0f : b.sit;
+    p.backOpen = b.spine;
     return p;
 }
 
@@ -1072,6 +1120,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             SpawnMist(hitP, d, 10);
             Emit(Snd::Splat, 0.5f);
             AddWound(b, hitP);
+            CheckSpine(b, d, hitP, damage);
             if (b.writheT > 0.0f && b.fall >= 0.3f) {  // still twitching: this finishes it off
                 b.writheT = 0.0f;
                 money_ += 100;
@@ -1099,6 +1148,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         Emit(b.hp <= 0 ? Snd::Kill : Snd::Hit);
         Emit(Snd::Splat, 0.7f);
         // wound, spray out of the back and a little back toward the shooter
+        if (mult < 4.0f) CheckSpine(b, d, hitP, damage);
         AddWound(b, hitP);
         const int n = 8 + dmg / 5 + (head ? 14 : 0);
         SpawnBlood(hitP, d, n, head ? 6.5f : 4.5f, 1.3f);
@@ -1106,6 +1156,25 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         SpawnMist(hitP, d, 8 + (head ? 8 : 0));
         SpawnMist(hitP, {-d.x, -d.y, -d.z}, 5);
         BloodPuffs(hitP, d, 3 + (head ? 3 : 0), 0.55f);
+        {  // the exit wound paints whatever stands behind the target
+            float bt = 3.2f;
+            RayHit h, best;
+            bool any = false;
+            for (const Aabb& box : map_.solids)
+                if (RayAabb(hitP, d, box, bt, h) && h.t < bt) { bt = h.t; best = h; any = true; }
+            if (any && damage >= 30) {
+                const Float3 at{hitP.x + d.x * bt, hitP.y + d.y * bt, hitP.z + d.z * bt};
+                const float big = damage >= 70 ? 0.55f : 0.26f;
+                AddBloodDecal(at, best.axis, best.sign, big, false);
+                for (int i = 0; i < (damage >= 70 ? 4 : 2); ++i) {
+                    Float3 q = at;
+                    float* c[3] = {&q.x, &q.y, &q.z};
+                    *c[(best.axis + 1) % 3] += (Rand() - 0.5f) * big * 2.2f;
+                    *c[(best.axis + 2) % 3] += (Rand() - 0.5f) * big * 2.2f;
+                    AddBloodDecal(q, best.axis, best.sign, big * 0.3f, false);
+                }
+            }
+        }
         if (b.hp <= 0) {
             b.alive = false;
             b.deadT = 0;
@@ -1424,6 +1493,7 @@ void Game::UpdateBots(float dt) {
                 b.fall = 0;
                 b.sit = 0;
                 b.slump = false;
+                b.spine = false;
                 b.rag.on = false;
                 b.bloodySteps = 0;
                 b.aimT = 0;
