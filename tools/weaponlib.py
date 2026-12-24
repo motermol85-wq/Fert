@@ -4,10 +4,15 @@ Model space (glTF convention): +Y up, +Z is the direction the weapon points,
 +X is the weapon's LEFT side (so the ejection port sits at -X). Units are metres.
 The origin is the hand position on the pistol grip.
 
-Every model has up to three materials, named so the skin system can target them:
+Every model has up to five materials, the first three named so the skin system can target them:
   metal   - steel parts (barrel, receiver, slide)
   body    - stock, grip, handguard (polymer or wood)
   accent  - sights, muzzle devices, magazine plates (gets the skin's accent colour)
+  dark    - bores, slots and other recesses
+  glass   - optic lenses
+
+A Builder made with hi=True rounds every edge (viewmodel quality); hi=False keeps the plain
+blocks and is used for the guns other characters carry.
 Empty child nodes are exported as sockets: "muzzle" and "ejector".
 """
 import json
@@ -16,11 +21,14 @@ import struct
 
 import numpy as np
 
-MAT_ORDER = ["metal", "body", "accent"]
+MAT_ORDER = ["metal", "body", "accent", "dark", "glass"]
+SKIN_MATS = 3  # colours stored per weapon; dark and glass are fixed in the shader
 MATERIAL_DEFAULTS = {
     "metal": {"color": (0.42, 0.43, 0.45, 1.0), "metallic": 0.9, "roughness": 0.35},
     "body": {"color": (0.10, 0.10, 0.11, 1.0), "metallic": 0.0, "roughness": 0.65},
     "accent": {"color": (0.78, 0.36, 0.12, 1.0), "metallic": 0.2, "roughness": 0.5},
+    "dark": {"color": (0.02, 0.02, 0.022, 1.0), "metallic": 0.3, "roughness": 0.9},
+    "glass": {"color": (0.05, 0.10, 0.16, 1.0), "metallic": 0.9, "roughness": 0.05},
 }
 
 
@@ -46,11 +54,74 @@ def hull2d(pts):
     return lower[:-1] + upper[:-1]
 
 
+def _unit(x, y):
+    ln = math.hypot(x, y) or 1.0
+    return x / ln, y / ln
+
+
+def _outward(h):
+    """Outward normal of every edge of a convex counter-clockwise outline."""
+    out = []
+    for i in range(len(h)):
+        a, b = h[i], h[(i + 1) % len(h)]
+        out.append(_unit(b[1] - a[1], a[0] - b[0]))
+    return out
+
+
+def _min_width(h):
+    nrm = _outward(h)
+    best = 1e9
+    for i, n in enumerate(nrm):
+        c = n[0] * h[i][0] + n[1] * h[i][1]
+        best = min(best, max(c - (n[0] * p[0] + n[1] * p[1]) for p in h))
+    return best
+
+
+def round_corners(h, cut, keep):
+    """Cuts sharp corners off a convex outline. Returns the new points and, per edge,
+    True where the edge is one of those cuts (it gets smooth normals)."""
+    n = len(h)
+    pts, soft = [], []
+    for i in range(n):
+        p, a, b = h[i], h[i - 1], h[(i + 1) % n]
+        din, dout = _unit(p[0] - a[0], p[1] - a[1]), _unit(b[0] - p[0], b[1] - p[1])
+        turn = math.acos(max(-1.0, min(1.0, din[0] * dout[0] + din[1] * dout[1])))
+        d = min(cut, 0.3 * math.hypot(p[0] - a[0], p[1] - a[1]), 0.3 * math.hypot(b[0] - p[0], b[1] - p[1]))
+        if turn > math.radians(30) and d > keep:
+            pts.append((p[0] - din[0] * d, p[1] - din[1] * d))
+            soft.append(True)
+            pts.append((p[0] + dout[0] * d, p[1] + dout[1] * d))
+            soft.append(False)
+        else:
+            pts.append(p)
+            soft.append(False)
+    return pts, soft
+
+
+def inset(h, d):
+    """Every edge of a convex outline moved inwards by d."""
+    nrm = _outward(h)
+    out = []
+    for i, p in enumerate(h):
+        n1, n2 = nrm[i - 1], nrm[i]
+        c1 = n1[0] * h[i - 1][0] + n1[1] * h[i - 1][1] - d
+        c2 = n2[0] * p[0] + n2[1] * p[1] - d
+        det = n1[0] * n2[1] - n1[1] * n2[0]
+        if abs(det) < 1e-4:
+            out.append((p[0] - n2[0] * d, p[1] - n2[1] * d))
+        else:
+            out.append(((c1 * n2[1] - n1[1] * c2) / det, (n1[0] * c2 - c1 * n2[0]) / det))
+    return out
+
+
 class Builder:
     """Collects triangles per material. Points in 2D profiles are (z, y)."""
 
-    def __init__(self, name, body_color=None):
+    default_hi = True
+
+    def __init__(self, name, body_color=None, hi=None):
         self.name = name
+        self.hi = Builder.default_hi if hi is None else hi
         self.d = {m: {"p": [], "n": [], "i": [], "t": []} for m in MAT_ORDER}
         self.part = 0  # moving part being built: 0 frame, 1 magazine, 2 slide / bolt, 3 pump
         self.sockets = {}
@@ -82,6 +153,10 @@ class Builder:
         n = len(h)
         if n < 3:
             return
+        small = min(x1 - x0, _min_width(h))
+        if self.hi and small >= 0.0032:
+            self._rounded(mat, h, x0, x1, small)
+            return
         cz = sum(p[0] for p in h) / n
         cy = sum(p[1] for p in h) / n
         for x, nx in ((x1, 1.0), (x0, -1.0)):
@@ -103,6 +178,42 @@ class Builder:
                 [(0, 1, 2), (0, 2, 3)],
             )
 
+    def prism_z(self, mat, pts_xy, z0, z1):
+        """Convex (x, y) cross section extruded along the barrel (handguards, dust covers)."""
+        h = hull2d(pts_xy)
+        if len(h) < 3:
+            return
+        self._rounded(mat, h, z0, z1, min(z1 - z0, _min_width(h)), lambda e, a, b: (a, b, e), self.hi)
+
+    def octagon(self, mat, z0, z1, y, rx, ry, xc=0.0, k=0.55):
+        self.prism_z(mat, [(xc + sx * a, y + sy * c) for sx in (-1, 1) for sy in (-1, 1) for a, c in ((rx, ry * k), (rx * k, ry))], z0, z1)
+
+    def _rounded(self, mat, h, x0, x1, small, tr=None, bevel=True):
+        """h = convex outline, extruded along a third axis from x0 to x1; tr maps (along, a, b) to model space."""
+        tr = tr or (lambda e, a, b: (e, b, a))
+        b = min(0.0026, 0.2 * small) if bevel else 0.0
+        soft = [False] * len(h)
+        if bevel and small > 0.012:
+            h, soft = round_corners(h, min(0.007, 0.28 * small), b * 0.8)
+        n = len(h)
+        nrm = _outward(h)
+        inner = inset(h, b) if b > 0 else h
+        for x, s in ((x1, 1.0), (x0, -1.0)):
+            self._add(mat, [tr(x, z, y) for z, y in inner], [tr(s, 0.0, 0.0)] * n, [(0, i, i + 1) for i in range(1, n - 1)])
+        quad = [(0, 1, 2), (0, 2, 3)]
+        for i in range(n):
+            j = (i + 1) % n
+            (za, ya), (zb, yb) = h[i], h[j]
+            na, nb = (nrm[i - 1], nrm[j]) if soft[i] else (nrm[i], nrm[i])
+            va, vb = tr(0.0, na[0], na[1]), tr(0.0, nb[0], nb[1])
+            self._add(mat, [tr(x0 + b, za, ya), tr(x1 - b, za, ya), tr(x1 - b, zb, yb), tr(x0 + b, zb, yb)], [va, va, vb, vb], quad)
+            if b <= 0:
+                continue
+            for x, xs, side in ((x1, x1 - b, 1.0), (x0, x0 + b, -1.0)):
+                (ia, iya), (ib, iyb) = inner[i], inner[j]
+                e = tr(side, 0.0, 0.0)
+                self._add(mat, [tr(xs, za, ya), tr(x, ia, iya), tr(x, ib, iyb), tr(xs, zb, yb)], [va, e, e, vb], quad)
+
     def box(self, mat, z0, z1, y0, y1, xh, xc=0.0):
         self.prism(mat, [(z0, y0), (z1, y0), (z1, y1), (z0, y1)], xc - xh, xc + xh)
 
@@ -121,6 +232,10 @@ class Builder:
             d = sum(v / np.linalg.norm(v) for v in dirs)
             d = d / np.linalg.norm(d)
             normals.append(np.array([-d[1], d[0]]))
+        small = min(2 * xh, min(thick))
+        if self.hi and small >= 0.0032:
+            self._ribbon(mat, pts, thick, normals, xc - xh, xc + xh, min(0.0026, 0.2 * small))
+            return
         for i in range(len(pts) - 1):
             quad = [
                 pts[i] + normals[i] * thick[i] / 2,
@@ -130,12 +245,73 @@ class Builder:
             ]
             self.prism(mat, [(q[0], q[1]) for q in quad], xc - xh, xc + xh)
 
+    def _ribbon(self, mat, pts, thick, normals, x0, x1, b):
+        """A strip as one solid: no seams between segments, bevelled along both flanks."""
+        n = len(pts)
+
+        def rails(shrink, pull):
+            left = [pts[i] + normals[i] * (thick[i] / 2 - shrink) for i in range(n)]
+            right = [pts[i] - normals[i] * (thick[i] / 2 - shrink) for i in range(n)]
+            for side in (left, right):
+                for end, nxt in ((0, 1), (n - 1, n - 2)):
+                    d = side[nxt] - side[end]
+                    side[end] = side[end] + d / np.linalg.norm(d) * min(pull, 0.4 * np.linalg.norm(d))
+            return left, right
+
+        quad = [(0, 1, 2), (0, 2, 3)]
+        ol, orr = rails(0.0, 0.0)
+        il, ir = rails(b, b)
+        for x, s in ((x1, 1.0), (x0, -1.0)):
+            for i in range(n - 1):
+                self._add(mat, [(x, q[1], q[0]) for q in (il[i], il[i + 1], ir[i + 1], ir[i])], [(s, 0, 0)] * 4, quad)
+        # outline: out along the left rail, back along the right one
+        outer = ol + orr[::-1]
+        inner = il + ir[::-1]
+        m = len(outer)
+        centre = []  # outward normal of each outline edge
+        for i in range(m):
+            a, c = outer[i], outer[(i + 1) % m]
+            nz, ny = _unit(c[1] - a[1], a[0] - c[0])
+            if i < n - 1:
+                ref = normals[i] + normals[i + 1]
+            elif i == n - 1:
+                ref = pts[-1] - pts[-2]
+            elif i < m - 1:
+                k = m - 2 - i
+                ref = -(normals[k] + normals[k + 1])
+            else:
+                ref = pts[0] - pts[1]
+            if nz * ref[0] + ny * ref[1] < 0:
+                nz, ny = -nz, -ny
+            centre.append(np.array([nz, ny]))
+        ends = {n - 1, m - 1}
+        for i in range(m):
+            j = (i + 1) % m
+            a, c = outer[i], outer[j]
+
+            def vertex_normal(edge, other):
+                if edge in ends or other in ends:
+                    return centre[edge]
+                v = centre[edge] + centre[other]
+                return v / (np.linalg.norm(v) or 1.0)
+
+            na, nb = vertex_normal(i, (i - 1) % m), vertex_normal(i, j)
+            va, vb = (0.0, na[1], na[0]), (0.0, nb[1], nb[0])
+            self._add(mat, [(x0 + b, a[1], a[0]), (x1 - b, a[1], a[0]), (x1 - b, c[1], c[0]), (x0 + b, c[1], c[0])], [va, va, vb, vb], quad)
+            for x, xs, s in ((x1, x1 - b, 1.0), (x0, x0 + b, -1.0)):
+                ia, ic = inner[i], inner[j]
+                e = (s, 0, 0)
+                self._add(mat, [(xs, a[1], a[0]), (x, ia[1], ia[0]), (x, ic[1], ic[0]), (xs, c[1], c[0])], [va, e, e, vb], quad)
+
     def lathe(self, mat, profile, center=(0.0, 0.0, 0.0), axis="z", segs=14, smooth=False):
         """Surface of revolution. profile = [(radius, height), ...] from one end cap to the other,
         height along `axis`. Normals are smooth around the ring; along the profile they are
         per-segment (hard edges) unless smooth=True."""
         cx, cy, cz = center
         pr = [(float(r), float(h)) for r, h in profile]
+        rmax = max(r for r, _ in pr)
+        if self.hi and rmax > 0.004:
+            segs = max(segs, min(24, int(round(segs * (1.3 if rmax < 0.008 else 1.7)))))
         seg_n = []
         for (r0, h0), (r1, h1) in zip(pr[:-1], pr[1:]):
             dr, dh = r1 - r0, h1 - h0
@@ -188,7 +364,20 @@ class Builder:
         r1 = r0 if r1 is None else r1
         hl = length / 2
         prof = [(0, -hl), (r0, -hl), (r1, hl), (0, hl)] if caps else [(r0, -hl), (r1, hl)]
+        c = min(0.0018, 0.16 * min(r0, r1), 0.3 * length)
+        if caps and self.hi and c > 0.0005:  # chamfered ends
+            prof = [(0, -hl), (r0 - c, -hl), (r0, -hl + c), (r1, hl - c), (r1 - c, hl), (0, hl)]
         self.lathe(mat, prof, center, axis, segs)
+
+    def tube(self, mat, z, y, r_out, r_in, length, x=0.0, segs=16):
+        """Open muzzle end at z: a ring face with a dark bore going back into it."""
+        c = min(0.0014, (r_out - r_in) * 0.3)
+        self.lathe(mat, [(r_out, -length), (r_out, -c), (r_out - c, 0.0), (r_in, 0.0)], (x, y, z), "z", segs)
+        self.lathe("dark", [(r_in, 0.0), (r_in * 0.85, -0.001), (0.0, -0.0012)], (x, y, z), "z", segs)
+
+    def ball(self, mat, center, r, segs=12):
+        prof = [(r * math.sin(math.pi * k / 7), -r * math.cos(math.pi * k / 7)) for k in range(8)]
+        self.lathe(mat, prof, center, "x", segs, smooth=True)
 
     def socket(self, name, pos):
         self.sockets[name] = tuple(float(v) for v in pos)
@@ -353,8 +542,9 @@ def validate_glb(path):
 
 def export_wmesh(path, b):
     """Compact runtime format read by src/game/WeaponMesh.h (little endian):
-    'WMS1', u32 nverts, u32 nidx, u32 nsock, float colors[3][3] (sRGB metal, body, accent),
-    nverts * {float pos[3], float nrm[3], float mat}, nidx * u32, nsock * {char name[8], float pos[3]}."""
+    'WMS2', u32 nverts, u32 nidx, u32 nsock, float colors[3][3] (sRGB metal, body, accent),
+    nverts * {float pos[3], float nrm[3], float mat = material + 8 * part}, nidx * u32,
+    nsock * {char name[8], float pos[3]}."""
     import struct
     verts, idx = [], []
     arrs = b.arrays()
@@ -366,12 +556,12 @@ def export_wmesh(path, b):
         p, n, uv, i = d
         base = len(verts)
         for k in range(len(p)):
-            verts.append((p[k][0], p[k][1], p[k][2], n[k][0], n[k][1], n[k][2], float(mi + 3 * arrs_part[m][k])))
+            verts.append((p[k][0], p[k][1], p[k][2], n[k][0], n[k][1], n[k][2], float(mi + 8 * arrs_part[m][k])))
         idx.extend(int(x) + base for x in i.reshape(-1))
     assert len(verts) < 65536
-    out = bytearray(b"WMS1")
+    out = bytearray(b"WMS2")
     out += struct.pack("<III", len(verts), len(idx), len(b.sockets))
-    for m in MAT_ORDER:
+    for m in MAT_ORDER[:SKIN_MATS]:
         out += struct.pack("<3f", *b.materials[m]["color"][:3])
     for v in verts:
         out += struct.pack("<7f", *v)

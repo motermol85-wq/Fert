@@ -17,7 +17,7 @@ struct WeaponMesh {
 };
 
 inline bool ParseWeaponMesh(const uint8_t* d, size_t size, WeaponMesh& out) {
-    if (size < 52 || std::memcmp(d, "WMS1", 4) != 0) return false;
+    if (size < 52 || std::memcmp(d, "WMS2", 4) != 0) return false;
     uint32_t nv, ni, ns;
     std::memcpy(&nv, d + 4, 4);
     std::memcpy(&ni, d + 8, 4);

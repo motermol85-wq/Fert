@@ -165,7 +165,7 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         WeaponMesh wm;
         if (!ParseWeaponMesh(bytes.data(), bytes.size(), wm)) continue;
         MeshInfo& mi = meshes_[i];
-        {  // split by moving part (mat = colour + 3 * part)
+        {  // split by moving part (mat = material + 8 * part)
             std::vector<render::MeshVertex> verts[4];
             std::vector<uint32_t> inds[4];
             std::vector<uint32_t> remap(wm.vertices.size(), 0);
@@ -173,8 +173,8 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
             for (size_t v = 0; v < wm.vertices.size(); ++v) {
                 render::MeshVertex mv = wm.vertices[v];
                 const int code = static_cast<int>(mv.mat + 0.5f);
-                const int part = std::clamp(code / 3, 0, 3);
-                mv.mat = static_cast<float>(code % 3);
+                const int part = std::clamp(code / 8, 0, 3);
+                mv.mat = static_cast<float>(code % 8);
                 partOf[v] = static_cast<uint8_t>(part);
                 remap[v] = static_cast<uint32_t>(verts[part].size());
                 verts[part].push_back(mv);
@@ -211,11 +211,56 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         }
         mi.minY = minY;
         mi.foreZ = std::clamp(mi.muzzle.z * 0.5f, 0.16f, 0.42f);
-        float fb = 1e9f;
-        for (const render::MeshVertex& v : wm.vertices)
-            if (std::fabs(v.p[2] - mi.foreZ) < 0.05f) fb = std::min(fb, v.p[1]);
+        float fb = 1e9f;  // lowest point of the cross section where the left hand holds the gun
+        for (size_t k = 0; k + 2 < wm.indices.size(); k += 3)
+            for (int e = 0; e < 3; ++e) {
+                const float* a = wm.vertices[wm.indices[k + e]].p;
+                const float* b = wm.vertices[wm.indices[k + (e + 1) % 3]].p;
+                if ((a[2] - mi.foreZ) * (b[2] - mi.foreZ) > 0.0f || std::fabs(b[2] - a[2]) < 1e-6f) continue;
+                fb = std::min(fb, a[1] + (b[1] - a[1]) * (mi.foreZ - a[2]) / (b[2] - a[2]));
+            }
         mi.foreBottom = fb < 1e8f ? fb : -0.04f;
+        // the plain model for guns that are held by others or lie on the ground
+        if (load(std::string("weapons/") + kWeaponStats[i].id + "_lo.wmesh", bytes)) {
+            WeaponMesh low;
+            if (ParseWeaponMesh(bytes.data(), bytes.size(), low)) {
+                for (render::MeshVertex& v : low.vertices) v.mat = static_cast<float>(static_cast<int>(v.mat + 0.5f) % 8);
+                mi.low = r.CreateMesh(low.vertices.data(), low.vertices.size(), low.indices.data(), low.indices.size());
+            }
+        }
     }
+    // rounded shapes for the first person hands: superellipsoids filling a unit cube
+    auto blob = [&](float side, float end) {
+        constexpr int kSeg = 12, kRing = 8;
+        std::vector<render::MeshVertex> verts;
+        std::vector<uint32_t> inds;
+        auto sp = [](float v, float e) { return std::copysign(std::pow(std::fabs(v), e), v); };
+        for (int a = 0; a <= kRing; ++a) {
+            const float lat = gm::kPi * (static_cast<float>(a) / kRing - 0.5f);
+            const float cl = std::fabs(std::cos(lat)), sl = std::sin(lat);
+            for (int k = 0; k < kSeg; ++k) {
+                const float lon = 2.0f * gm::kPi * static_cast<float>(k) / kSeg;
+                const float co = std::cos(lon), si = std::sin(lon);
+                render::MeshVertex v{};
+                v.p[0] = 0.5f * sp(co, side) * sp(cl, end);
+                v.p[1] = 0.5f * sp(si, side) * sp(cl, end);
+                v.p[2] = 0.5f * sp(sl, end);
+                const Float3 n = gm::Normalize({sp(co, 2.0f - side) * sp(cl, 2.0f - end), sp(si, 2.0f - side) * sp(cl, 2.0f - end),
+                                                sp(sl, 2.0f - end)});
+                v.n[0] = n.x, v.n[1] = n.y, v.n[2] = n.z;
+                verts.push_back(v);
+            }
+        }
+        for (int a = 0; a < kRing; ++a)
+            for (int k = 0; k < kSeg; ++k) {
+                const uint32_t i0 = a * kSeg + k, i1 = a * kSeg + (k + 1) % kSeg, j0 = i0 + kSeg, j1 = i1 + kSeg;
+                inds.insert(inds.end(), {i0, i1, j1, i0, j1, j0});
+            }
+        return r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size());
+    };
+    limbMesh_ = blob(1.0f, 0.35f);
+    palmMesh_ = blob(0.45f, 0.45f);
+
     // bot weapons
     const WeaponStats* t = FindWeaponStats("kodiak_7");
     const WeaponStats* sf = FindWeaponStats("eagle_4");

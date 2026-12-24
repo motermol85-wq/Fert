@@ -35,15 +35,83 @@ def moving(b, part):
         b.part = old
 
 
+def is_wood(b):
+    c = b.materials["body"]["color"]
+    return c[0] > c[1] * 1.4
+
+
 def grip(b, zt, yt, drop, depth, slant, xh, mat="body"):
     """Pistol grip: top edge at height yt, leaning backwards by `slant`."""
     b.prism(mat, [(zt, yt), (zt - depth, yt), (zt - depth - slant, yt - drop), (zt - slant, yt - drop)], -xh, xh)
+    if not b.hi or drop < 0.07:
+        return
+
+    def at(t, s):  # t: down the grip 0..1, s: front to back 0..1
+        return zt - slant * t - depth * s, yt - drop * t
+
+    panel = "body" if mat != "body" else "dark"
+    for sx in (-1, 1):  # side panels with checkering and two screws
+        corners = [at(0.16, 0.12), at(0.16, 0.86), at(0.92, 0.86), at(0.92, 0.12)]
+        b.prism(panel, corners, sx * (xh + 0.0001) - 0.0009, sx * (xh + 0.0001) + 0.0009)
+        for row in range(7):
+            for col in range(4):
+                z, y = at(0.23 + row * 0.1, 0.23 + col * 0.17 + (0.04 if row % 2 else 0.0))
+                b.box(mat if panel == "dark" else "dark", z - 0.0019, z + 0.0019, y - 0.0019, y + 0.0019, 0.0006,
+                      xc=sx * (xh + 0.0013))
+        for t in (0.2, 0.86):
+            z, y = at(t, 0.5)
+            b.cyl("metal", "x", (sx * (xh + 0.0012), y, z), 0.002, 0.0034, segs=10)
+    z0, y0 = at(1.0, -0.04)
+    z1, y1 = at(1.0, 1.06)
+    b.prism("dark", [(z0, y0), (z1, y1), (z1, y1 - 0.006), (z0, y0 - 0.006)], -xh - 0.0012, xh + 0.0012)  # butt cap
 
 
 def trigger_group(b, z, ytop, length=0.05, drop=0.048):
-    b.box("metal", z + length - 0.005, z + length, ytop - drop, ytop, 0.0055)
-    b.box("metal", z, z + length, ytop - drop, ytop - drop + 0.005, 0.0055)
-    b.box("metal", z + 0.012, z + 0.018, ytop - 0.034, ytop, 0.003)
+    if not b.hi:
+        b.box("metal", z + length - 0.005, z + length, ytop - drop, ytop, 0.0055)
+        b.box("metal", z, z + length, ytop - drop, ytop - drop + 0.005, 0.0055)
+        b.box("metal", z + 0.012, z + 0.018, ytop - 0.034, ytop, 0.003)
+        return
+    b.strip("metal", [(z + length - 0.002, ytop), (z + length, ytop - drop * 0.55), (z + length - 0.006, ytop - drop * 0.9),
+                      (z + length - 0.017, ytop - drop + 0.002), (z + 0.012, ytop - drop + 0.002), (z - 0.002, ytop - drop + 0.010)],
+            0.0046, 0.0056)
+    k = min(1.0, drop / 0.046)
+    b.strip("metal", [(z + 0.018, ytop + 0.002), (z + 0.0135, ytop - 0.012 * k), (z + 0.013, ytop - 0.023 * k),
+                      (z + 0.0165, ytop - 0.031 * k), (z + 0.020, ytop - 0.035 * k)], 0.0052, 0.0028)
+
+
+def muzzle(b, z, y, r, mat="metal", x=0.0, bore=0.55):
+    """Crowned muzzle with a real bore hole, just in front of whatever ends at z."""
+    if b.hi:
+        b.tube(mat, z + 0.0035, y, r, r * bore, 0.008, x=x)
+
+
+def pin(b, z, y, xh, r=0.0032):
+    """Cross pin showing on both flanks."""
+    if b.hi:
+        b.cyl("metal", "x", (0, y, z), xh * 2 + 0.0018, r, segs=10)
+        b.cyl("dark", "x", (0, y, z), xh * 2 + 0.0026, r * 0.45, segs=8)
+
+
+def sling_loop(b, z, y, x):
+    if b.hi:
+        for dz in (-0.009, 0.009):
+            b.box("metal", z + dz - 0.0017, z + dz + 0.0017, y - 0.012, y, 0.0017, xc=x)
+        b.box("metal", z - 0.0107, z + 0.0107, y - 0.015, y - 0.0115, 0.0017, xc=x)
+
+
+def slot(b, z0, z1, y0, y1, x, mat="dark"):
+    """A recess drawn on a flank whose surface is at x."""
+    sign = 1.0 if x > 0 else -1.0
+    b.box(mat, z0, z1, y0, y1, 0.0008, xc=x + sign * 0.0003)
+
+
+def bipod(b, z, y, length=0.17, spread=0.045, lean=0.03):
+    """Folded-down legs under the barrel."""
+    b.box("metal", z - 0.018, z + 0.018, y - 0.012, y + 0.004, 0.017)
+    for sx in (-1, 1):
+        b.strip("metal", [(z, y - 0.010), (z + lean, y - length)], 0.009, 0.0042, xc=sx * spread * 0.55)
+        b.box("dark", z + lean - 0.014, z + lean + 0.014, y - length - 0.008, y - length + 0.002, 0.0075, xc=sx * spread * 0.55)
 
 
 def rail(b, z0, z1, y, xh=0.0105):
@@ -57,12 +125,24 @@ def rail(b, z0, z1, y, xh=0.0105):
 def scope(b, zc, y, length=0.30, r=0.0155, bell=0.0265):
     h = length / 2
     prof = [(0, -h), (0.022, -h), (0.022, -h + 0.04), (r, -h + 0.06), (r, h - 0.07), (bell, h - 0.04), (bell, h), (0, h)]
-    b.lathe("body", prof, (0, y, zc), "z", segs=14)
+    b.lathe("body", prof, (0, y, zc), "z", segs=14, smooth=False)
     b.box("accent", zc - 0.012, zc + 0.012, y + r - 0.002, y + r + 0.012, 0.009)          # elevation turret
     b.box("accent", zc - 0.012, zc + 0.012, y - 0.009, y + 0.009, 0.0155 + 0.011)          # windage turret
     for dz in (-0.07, 0.07):
         b.box("metal", zc + dz - 0.012, zc + dz + 0.012, y - 0.032, y - 0.005, 0.0125)     # rings
-    b.box("accent", zc + h - 0.004, zc + h, y - 0.019, y + 0.019, 0.019)                   # lens cap
+    if not b.hi:
+        return
+    b.lathe("body", [(bell, h - 0.004), (bell + 0.002, h), (bell + 0.002, h + 0.012), (bell - 0.003, h + 0.012)], (0, y, zc), "z", segs=16)
+    b.lathe("glass", [(bell - 0.003, h + 0.008), (bell * 0.6, h + 0.0105), (0, h + 0.0115)], (0, y, zc), "z", segs=16, smooth=True)
+    b.lathe("body", [(0.0235, -h), (0.0235, -h - 0.01), (0.0195, -h - 0.01)], (0, y, zc), "z", segs=16)
+    b.lathe("glass", [(0.0195, -h - 0.008), (0.012, -h - 0.0095), (0, -h - 0.010)], (0, y, zc), "z", segs=16, smooth=True)
+    for k in range(3):  # knurled zoom ring and turret caps
+        b.cyl("dark", "z", (0, y, zc - h + 0.068 + k * 0.007), 0.0035, r + 0.0022, segs=16)
+    b.cyl("metal", "y", (0, y + r + 0.0095, zc), 0.005, 0.0095, segs=12)
+    b.cyl("metal", "x", (-0.031, y, zc), 0.010, 0.0095, segs=12)
+    for dz in (-0.07, 0.07):
+        for sx in (-1, 1):
+            b.cyl("dark", "x", (sx * 0.0135, y - 0.022, zc + dz), 0.002, 0.0028, segs=8)
 
 
 def magwell_mag(b, pts, thick, xh, mat="metal"):
@@ -71,11 +151,15 @@ def magwell_mag(b, pts, thick, xh, mat="metal"):
         zb, yb = pts[-1]
         b.box("accent", zb - thick / 2 - 0.004, zb + thick / 2 + 0.004, yb - 0.008, yb, xh + 0.002)
         for k in (-1, 1):  # pressed ribs down the sides
-            b.strip("accent", [(z + k * thick * 0.22, y) for z, y in pts], 0.0022, xh + 0.0006)
+            b.strip("metal", [(z + k * thick * 0.22, y) for z, y in pts], 0.0026, xh + 0.0009)
+        if b.hi:
+            for z, y in pts[1:-1]:
+                b.cyl("dark", "x", (0, y, z), xh * 2 + 0.0012, 0.0019, segs=8)
 
 
 def suppressor(b, z0, y, length=0.20, r=0.022):
     b.cyl("body", "z", (0, y, z0 + length / 2), length, r, segs=14)
+    muzzle(b, z0 + length, y, r * 0.92, "body", bore=0.38)
     for k in range(3):
         b.cyl("accent", "z", (0, y, z0 + 0.03 + k * 0.07), 0.008, r + 0.002, segs=14)
 
@@ -86,7 +170,7 @@ def finish(b, muzzle_z, muzzle_y, eject=None):
     return b
 
 
-def serrations(b, z0, z1, y0, y1, xh, n=7, mat="accent"):
+def serrations(b, z0, z1, y0, y1, xh, n=7, mat="dark"):
     """Grip grooves cut into both sides of a slide or handguard (thin raised ribs read as grooves)."""
     step = (z1 - z0) / n
     for k in range(n):
@@ -99,7 +183,7 @@ def vents(b, z0, z1, y0, y1, xh, n=6):
     step = (z1 - z0) / n
     for k in range(n):
         z = z0 + k * step + step * 0.2
-        b.box("accent", z, z + step * 0.55, y0, y1, xh + 0.0014)
+        b.box("dark", z, z + step * 0.55, y0, y1, xh + 0.0008)
 
 
 def ejection_port(b, z0, z1, y0, y1, xh):
@@ -140,14 +224,24 @@ def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, ham
     bottom = top - slide_h
     xh = slide_w / 2
     with moving(b, SLIDE):
-        b.prism("metal", [(zr, bottom), (zf, bottom), (zf, top - 0.007), (zf - 0.012, top), (zr, top)], -xh, xh)
-    b.box("body", zr + 0.004, zf - 0.015 - (0.02 if heavy else 0.0), bottom - 0.024, bottom + 0.003, xh - 0.002)  # frame
+        b.prism("metal", [(zr, bottom + 0.004), (zr + 0.004, bottom), (zf - 0.004, bottom), (zf, bottom + 0.007), (zf, top - 0.009),
+                          (zf - 0.015, top), (zr + 0.003, top), (zr, top - 0.004)], -xh, xh)
+    fe = zf - 0.015 - (0.02 if heavy else 0.0)
+    b.prism("body", [(zr + 0.004, bottom + 0.003), (fe + 0.008, bottom + 0.003), (fe + 0.008, bottom - 0.010), (fe - 0.006, bottom - 0.021),
+                     (0.02, bottom - 0.026), (zr + 0.004, bottom - 0.020)], -xh + 0.002, xh - 0.002)  # frame
+    if b.hi:
+        for k in range(3):  # accessory rail
+            z = fe - 0.036 + k * 0.011
+            if z > 0.045:
+                b.box("body", z, z + 0.006, bottom - 0.027, bottom - 0.019, xh - 0.004)
+        b.prism("body", [(zr - 0.012, bottom + 0.004), (zr + 0.012, bottom + 0.003), (zr + 0.012, bottom - 0.018), (zr + 0.002, bottom - 0.012)],
+                -xh + 0.004, xh - 0.004)  # beavertail
     if heavy:
         b.box("metal", zf - 0.04, zf - 0.005, bottom - 0.02, bottom, xh - 0.004)                                    # barrel lug
     grip(b, 0.004, bottom + 0.003, 0.112 - (bottom - 0.014) * 0 + 0.0, 0.054, 0.024, grip_w / 2)
     gb = bottom + 0.003 - 0.112
     with moving(b, MAG):
-        b.box("accent", -0.088, -0.020, gb - 0.006 - mag_ext, gb, grip_w / 2 + 0.002)                                   # magazine floor plate
+        b.box("accent", -0.078, -0.016, gb - 0.006 - mag_ext, gb, grip_w / 2 + 0.002)                                   # magazine floor plate
     with moving(b, MAG):  # the magazine body hides inside the grip until it is pulled out
         b.strip("metal", [(-0.022, bottom - 0.008), (-0.047, gb)], 0.030, grip_w / 2 - 0.004)
     if mag_ext:
@@ -157,26 +251,41 @@ def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, ham
     trigger_group(b, 0.002, bottom + 0.003, length=0.040, drop=0.046)
     b.cyl("metal", "z", (0, top - 0.016, zf + barrel_out / 2 - 0.004), barrel_out + 0.016, 0.0058, segs=10)
     with moving(b, SLIDE):
-        b.box("accent", zr + 0.004, zr + 0.014, top, top + 0.007, 0.007)                                                 # rear sight
-    with moving(b, SLIDE):
-        b.box("accent", zf - 0.025, zf - 0.015, top, top + 0.006, 0.0025)                                                # front sight
-    with moving(b, SLIDE):
-        serrations(b, zr + 0.006, zr + 0.050, bottom + 0.004, top - 0.004, xh, n=6, mat="metal")                           # rear cocking grooves
-    with moving(b, SLIDE):
-        ejection_port(b, zr + 0.060, zr + 0.060 + min(0.05, slide_len * 0.28), top - 0.020, top - 0.004, xh)
-    with moving(b, SLIDE):
-        b.box("accent", zr + 0.004, zf - 0.012, top - 0.0035, top, 0.0045)                                              # slide top rib
-    b.box("metal", zf - 0.032, zf - 0.006, bottom - 0.004, bottom + 0.006, xh - 0.003)                                # recoil spring guide
-    b.box("metal", 0.018, 0.040, bottom - 0.020, bottom - 0.008, 0.0045)                                              # slide stop
-    b.cyl("metal", "x", (0, bottom + 0.012, zr + 0.082), xh * 2 + 0.002, 0.0028, segs=8)                              # takedown pin
-    for k in range(5):                                                                                                  # grip texture bands
-        y = bottom - 0.014 - k * 0.018
-        sl = 0.024 * (bottom + 0.003 - y) / 0.112
-        b.box("accent", -0.050 - sl + 0.004, 0.004 - sl - 0.004, y - 0.0035, y, grip_w / 2 + 0.0008)
+        for sx in (-1, 1):  # notch rear sight
+            b.box("dark", zr + 0.004, zr + 0.014, top, top + 0.007, 0.0028, xc=sx * 0.0048)
+        b.box("dark", zr + 0.004, zr + 0.014, top, top + 0.0022, 0.0075)
+        b.box("dark", zf - 0.025, zf - 0.015, top, top + 0.006, 0.0022)  # front blade
+        if b.hi:
+            b.box("accent", zf - 0.0256, zf - 0.0248, top + 0.0024, top + 0.005, 0.0011)  # sight dots
+            for sx in (-1, 1):
+                b.box("accent", zr + 0.0032, zr + 0.0042, top + 0.0028, top + 0.0054, 0.0011, xc=sx * 0.0048)
+        serrations(b, zr + 0.006, zr + 0.050, bottom + 0.006, top - 0.005, xh, n=7)  # rear cocking grooves
+        if b.hi:
+            serrations(b, zf - 0.050, zf - 0.020, bottom + 0.006, top - 0.010, xh, n=4)
+        port = min(0.05, slide_len * 0.28)
+        ejection_port(b, zr + 0.060, zr + 0.060 + port, top - 0.020, top - 0.004, xh)
+        if b.hi:
+            b.box("metal", zr + 0.063, zr + 0.057 + port, top - 0.011, top - 0.005, 0.0006, xc=-xh - 0.0022)  # chamber hood
+            b.box("metal", zr + 0.046, zr + 0.060, top - 0.014, top - 0.009, 0.0012, xc=-xh - 0.0008)  # extractor
+        b.box("metal", zr + 0.004, zf - 0.016, top - 0.0030, top + 0.0004, 0.0045)  # slide top rib
+    b.box("metal", zf - 0.032, zf - 0.006, bottom - 0.004, bottom + 0.006, xh - 0.003)  # recoil spring guide
+    if b.hi:
+        b.cyl("dark", "z", (0, bottom + 0.004, zf - 0.004), 0.010, 0.0038, segs=10)
+        for z0, z1, y0, y1 in ((0.014, 0.042, bottom - 0.011, bottom - 0.005),  # slide stop
+                               (zr + 0.014, zr + 0.034, bottom - 0.006, bottom + 0.000)):  # safety
+            b.box("metal", z0, z1, y0, y1, 0.0013, xc=-xh + 0.0005)
+            b.cyl("metal", "x", (-xh + 0.0002, (y0 + y1) / 2, z0 + 0.003), 0.0032, 0.0042, segs=10)
+        b.cyl("metal", "x", (-grip_w / 2 - 0.001, bottom - 0.016, -0.004), 0.004, 0.0048, segs=12)  # magazine catch
+        pin(b, 0.030, bottom - 0.004, xh - 0.002, 0.0026)
+        pin(b, zr + 0.082, bottom - 0.008, xh - 0.002, 0.0026)
+    muzzle(b, zf + barrel_out + 0.001, top - 0.016, 0.0072)
     if hammer:
-        b.box("metal", zr - 0.012, zr + 0.003, top - 0.014, top + 0.004, 0.004)
+        b.strip("metal", [(zr + 0.002, top - 0.018), (zr - 0.006, top - 0.008), (zr - 0.013, top + 0.002)], 0.006, 0.0038)
     if comp:
         b.box("accent", zf - 0.045, zf, top, top + 0.008, 0.009)
+        if b.hi:
+            for k in range(3):
+                b.box("dark", zf - 0.040 + k * 0.012, zf - 0.034 + k * 0.012, top + 0.0075, top + 0.0088, 0.0055)
     return finish(b, zf + barrel_out, top - 0.016, (-xh - 0.002, top - 0.006, zr + 0.07))
 
 
@@ -189,7 +298,8 @@ def ak(name, wood=True, barrel_end=0.80, brake=0.06, hg_len=0.26):
     b.box("accent", -0.376, -0.37, -0.078, 0.049, 0.0215)
     grip(b, 0.012, -0.012, 0.100, 0.042, 0.018, 0.0155)
     trigger_group(b, 0.026, -0.012)
-    magwell_mag(b, [(0.112, -0.008), (0.122, -0.07), (0.142, -0.13), (0.172, -0.188)], 0.032, 0.0155)
+    magwell_mag(b, [(0.112, -0.008), (0.115, -0.040), (0.122, -0.072), (0.132, -0.103), (0.144, -0.133), (0.158, -0.161), (0.173, -0.189)]
+                if b.hi else [(0.112, -0.008), (0.122, -0.07), (0.142, -0.13), (0.172, -0.188)], 0.032, 0.0155)
     b.prism("body", [(0.22, -0.020), (0.22 + hg_len, -0.016), (0.22 + hg_len, 0.040), (0.22, 0.042)], -0.0235, 0.0235)
     b.prism("body", [(0.24, 0.046), (0.22 + hg_len - 0.03, 0.046), (0.22 + hg_len - 0.03, 0.066), (0.24, 0.068)], -0.0185, 0.0185)
     b.cyl("metal", "z", (0, 0.062, (0.24 + 0.54) / 2), 0.30, 0.0100, segs=10)
@@ -202,7 +312,34 @@ def ak(name, wood=True, barrel_end=0.80, brake=0.06, hg_len=0.26):
     with moving(b, SLIDE):
         b.box("metal", 0.05, 0.078, 0.042, 0.052, 0.0055, xc=-0.025)
     ejection_port(b, 0.02, 0.15, 0.040, 0.066, 0.017)                                                              # port on the left
-    b.prism("metal", [(-0.12, 0.062), (0.0, 0.074), (0.22, 0.062), (0.22, 0.067), (0.0, 0.080), (-0.12, 0.067)], -0.014, 0.014)  # dust cover ridge
+    if b.hi:
+        b.prism_z("metal", [(-0.016, 0.060), (0.016, 0.060), (0.016, 0.068), (0.0105, 0.077), (0, 0.0795), (-0.0105, 0.077), (-0.016, 0.068)],
+                  -0.115, 0.165)  # rounded dust cover
+        for z in (-0.075, -0.035, 0.005):
+            b.prism_z("metal", [(-0.0166, 0.064), (0.0166, 0.064), (0.0166, 0.069), (0.011, 0.0788), (-0.011, 0.0788), (-0.0166, 0.069)], z, z + 0.006)
+        b.strip("metal", [(-0.035, 0.016), (0.03, 0.022), (0.085, 0.034), (0.108, 0.048)], 0.0075, 0.0013, xc=-0.0184)  # selector lever
+        b.cyl("metal", "x", (-0.0182, 0.018, -0.030), 0.004, 0.0065, segs=12)
+        for z, y in ((-0.095, -0.002), (-0.095, 0.045), (-0.05, -0.002), (0.19, -0.002), (0.19, 0.050), (0.165, 0.008), (0.075, -0.004)):
+            pin(b, z, y, 0.017, 0.0026)
+        slot(b, 0.075, 0.180, -0.006, 0.006, -0.017)                                                   # receiver dimple
+        b.box("dark", 0.028, 0.142, 0.045, 0.062, 0.0006, xc=-0.0176)
+        with moving(b, SLIDE):
+            b.cyl("metal", "z", (-0.0160, 0.054, 0.088), 0.100, 0.0062, segs=12)                      # bolt carrier in the port
+            b.cyl("metal", "x", (-0.031, 0.047, 0.064), 0.014, 0.0052, segs=12)                       # charging handle knob
+        b.octagon("metal", 0.22 + hg_len - 0.004, 0.22 + hg_len + 0.012, 0.012, 0.0255, 0.036)          # handguard retainer
+        b.prism("metal", [(0.452, 0.030), (0.505, 0.030), (0.492, 0.072), (0.470, 0.072)], -0.0105, 0.0105)  # gas block
+        b.cyl("metal", "z", (0, 0.022, (0.22 + barrel_end - 0.02) / 2), barrel_end - 0.24, 0.0027, segs=8)   # cleaning rod
+        b.strip("body", [(0.235, -0.014), (0.29, -0.024), (0.36, -0.019), (0.22 + hg_len - 0.02, -0.014)], 0.012, 0.021)  # palm swell
+        slot(b, 0.25, 0.22 + hg_len - 0.04, 0.004, 0.012, -0.0235)
+        b.box("metal", -0.385, -0.375, -0.070, 0.045, 0.019)                                          # steel butt plate
+        screws(b, [(-0.381, 0.028, -0.0195), (-0.381, -0.05, -0.0195)])
+        sling_loop(b, -0.26, -0.052, -0.012)
+        sling_loop(b, 0.485, 0.024, -0.010)
+        for k in range(3):
+            slot(b, barrel_end + brake * (0.08 + 0.24 * k), barrel_end + brake * (0.20 + 0.24 * k), 0.036, 0.046, -0.0116)
+        muzzle(b, barrel_end + brake - 0.01, 0.040, 0.0112)
+    else:
+        b.prism("metal", [(-0.12, 0.062), (0.0, 0.074), (0.22, 0.062), (0.22, 0.067), (0.0, 0.080), (-0.12, 0.067)], -0.014, 0.014)
     rear_sight(b, 0.18, 0.074, xh=0.011, h=0.016)
     front_sight(b, 0.515, 0.088, h=0.018, xh=0.009)
     vents(b, 0.235, 0.22 + hg_len - 0.045, 0.026, 0.036, 0.0235, n=5)                                              # handguard slots
@@ -225,11 +362,47 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
     mz = 0.062 + 0.0
     magwell_mag(b, [(mz - 0.005, -0.046), (mz + 0.006, -0.046 - mag_len * 0.55), (mz + 0.018, -0.046 - mag_len)], 0.027, 0.0135)
     b.cyl("metal", "z", (0, 0.030, -0.22), stock_len, 0.0165, segs=12)
-    b.prism("body", [(-0.15, 0.056), (-0.15 - stock_len * 0.62, 0.044), (-0.15 - stock_len * 0.62, -0.05), (-0.15, -0.012)], -0.0185, 0.0185)
-    b.box("accent", -0.152 - stock_len * 0.62, -0.146 - stock_len * 0.62, -0.052, 0.046, 0.02)
-    b.cyl("body", "z", (0, 0.040, 0.22 + hg_len / 2), hg_len, 0.0255, segs=12)
+    back = -0.15 - stock_len * 0.62
+    if b.hi:  # collapsible stock: cheek piece, sloped toe and ribbed rubber pad
+        b.prism("body", [(-0.150, 0.058), (back, 0.047), (back, 0.010), (-0.150, 0.008)], -0.0185, 0.0185)
+        b.prism("body", [(back, 0.014), (back + stock_len * 0.36, 0.012), (back + stock_len * 0.13, -0.052), (back, -0.052)], -0.0165, 0.0165)
+        b.box("dark", back - 0.009, back + 0.001, -0.054, 0.049, 0.0198)
+        for k in range(7):
+            y = -0.046 + k * 0.013
+            b.box("dark", back - 0.0115, back - 0.0085, y, y + 0.006, 0.0185)
+        slot(b, back + 0.020, back + 0.062, -0.002, 0.008, -0.0185)
+        b.box("metal", back + 0.045, back + 0.095, -0.014, -0.006, 0.006)                                # release lever
+        for z in (-0.165, -0.150):
+            b.cyl("metal", "z", (0, 0.030, z), 0.006, 0.0192, segs=14)                                  # castle nut
+        sling_loop(b, back + 0.035, -0.030, -0.010)
+    else:
+        b.prism("body", [(-0.15, 0.056), (back, 0.044), (back, -0.05), (-0.15, -0.012)], -0.0185, 0.0185)
+        b.box("accent", back - 0.002, back + 0.004, -0.052, 0.046, 0.02)
+    if b.hi:  # free float handguard: flat sided, full top rail, slots on three faces
+        end = 0.22 + hg_len
+        b.prism_z("body", [(-0.014, 0.012), (0.014, 0.012), (0.0245, 0.025), (0.0245, 0.058), (0.0165, 0.078), (-0.0165, 0.078),
+                           (-0.0245, 0.058), (-0.0245, 0.025)], 0.232, end)
+        b.octagon("metal", 0.215, 0.234, 0.045, 0.0252, 0.034)
+        rail(b, 0.272, end, 0.078)
+        count = max(2, int((end - 0.27) / 0.052))
+        step = (end - 0.265) / count
+        for k in range(count):
+            z = 0.262 + k * step
+            slot(b, z, z + step * 0.68, 0.036, 0.047, -0.0245)
+            slot(b, z, z + step * 0.68, 0.036, 0.047, 0.0245)
+            b.box("dark", z, z + step * 0.68, 0.0113, 0.0128, 0.0042)
+        screws(b, [(0.245, 0.030, -0.0252), (0.245, 0.056, -0.0252), (end - 0.012, 0.030, -0.0247)])
+    else:
+        b.cyl("body", "z", (0, 0.040, 0.22 + hg_len / 2), hg_len, 0.0255, segs=12)
     b.cyl("metal", "z", (0, 0.040, (0.20 + barrel_end) / 2), barrel_end - 0.20, 0.0085, segs=12)
-    b.box("metal", barrel_end - 0.22, barrel_end - 0.20, 0.032, 0.100, 0.0085)
+    if b.hi:  # A-frame front sight tower and bayonet lug
+        f = barrel_end - 0.21
+        b.prism("metal", [(f - 0.026, 0.047), (f + 0.022, 0.047), (f + 0.006, 0.101), (f - 0.006, 0.101)], -0.0075, 0.0075)
+        b.box("dark", f - 0.006, f + 0.004, 0.058, 0.076, 0.0079)
+        b.box("metal", f - 0.022, f + 0.016, 0.022, 0.034, 0.0055)
+        sling_loop(b, f, 0.024, -0.009)
+    else:
+        b.box("metal", barrel_end - 0.22, barrel_end - 0.20, 0.032, 0.100, 0.0085)
     b.box("accent", barrel_end - 0.214, barrel_end - 0.208, 0.100, 0.112, 0.0022)
     mend = barrel_end
     if supp:
@@ -238,6 +411,13 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
     else:
         b.cyl("accent", "z", (0, 0.040, barrel_end + 0.025), 0.06, 0.0115, segs=12)
         mend = barrel_end + 0.055
+        if b.hi:  # birdcage flash hider
+            for k in range(3):
+                b.box("dark", barrel_end + 0.012, barrel_end + 0.046, 0.0385 + (k - 1) * 0.0066, 0.0415 + (k - 1) * 0.0066, 0.0006,
+                      xc=-0.0112 + abs(k - 1) * 0.0016)
+            b.box("dark", barrel_end + 0.012, barrel_end + 0.046, 0.0508, 0.0518, 0.003)
+            b.cyl("metal", "z", (0, 0.040, barrel_end - 0.008), 0.008, 0.0105, segs=14)
+            muzzle(b, barrel_end + 0.055, 0.040, 0.0108)
     b.box("metal", -0.045, -0.025, 0.082, 0.104, 0.007)
     if optic == "reddot":
         b.prism("body", [(-0.01, 0.082), (0.075, 0.082), (0.075, 0.128), (-0.01, 0.128)], -0.0175, 0.0175)
@@ -247,7 +427,23 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
     with moving(b, SLIDE):
         b.box("metal", 0.04, 0.07, 0.044, 0.054, 0.0055, xc=-0.024)
     ejection_port(b, -0.005, 0.075, 0.040, 0.066, 0.0165)                                                          # port with dust cover
-    b.box("metal", -0.10, -0.098, 0.032, 0.078, 0.0172)                                                            # upper/lower split line
+    b.box("dark", -0.10, 0.128, 0.0305, 0.0335, 0.0167)                                                            # upper/lower split line
+    if b.hi:
+        with moving(b, SLIDE):
+            b.box("metal", 0.000, 0.070, 0.045, 0.061, 0.0006, xc=-0.0181)                                      # bolt carrier in the port
+            for k in range(3):
+                b.box("dark", 0.040 + k * 0.007, 0.043 + k * 0.007, 0.048, 0.058, 0.0004, xc=-0.0189)
+        b.strip("body", [(-0.004, 0.034), (0.074, 0.034)], 0.010, 0.0012, xc=-0.0195)                           # open dust cover
+        b.cyl("metal", "z", (-0.0192, 0.0388, 0.035), 0.078, 0.0018, segs=8)
+        b.prism("metal", [(-0.020, 0.040), (-0.004, 0.040), (-0.004, 0.064), (-0.012, 0.064)], -0.0225, -0.0162)  # brass deflector
+        for z, y in ((-0.092, -0.004), (0.116, -0.008)):
+            pin(b, z, y, 0.0165, 0.0038)
+        b.strip("metal", [(-0.030, 0.006), (-0.008, -0.002)], 0.0062, 0.0013, xc=-0.0184)                      # selector
+        b.cyl("metal", "x", (-0.0180, 0.006, -0.030), 0.0042, 0.0062, segs=12)
+        for k in range(3):                                                                                    # selector and maker marks
+            b.box("accent", -0.046 + k * 0.007, -0.043 + k * 0.007, 0.018, 0.0196, 0.0003, xc=-0.0168)
+            b.box("accent", 0.056 + k * 0.013, 0.065 + k * 0.013, -0.034, -0.0322, 0.0003, xc=-0.0168)
+        b.strip("metal", [(0.028, -0.046), (0.104, -0.048)], 0.006, 0.0176)                                     # magwell lip
     b.box("accent", -0.095, -0.086, 0.005, 0.030, 0.0172)                                                          # forward assist
     b.box("metal", 0.08, 0.125, 0.010, 0.024, 0.0173)                                                              # magwell flare
     b.box("metal", -0.003, 0.012, -0.004, 0.012, 0.0042, xc=-0.0185)                                               # mag release button
@@ -281,6 +477,18 @@ def bullpup(name):
     b.box("metal", 0.30, 0.325, 0.092, 0.108, 0.006)
     with moving(b, SLIDE):
         b.box("metal", 0.04, 0.07, 0.052, 0.062, 0.0055, xc=-0.026)
+    if b.hi:
+        muzzle(b, 0.675, 0.040, 0.011)
+        b.lathe("glass", [(0.0172, 0.1372), (0.010, 0.1385), (0, 0.139)], (0, 0.119, 0), "z", segs=16, smooth=True)
+        b.cyl("metal", "x", (-0.022, 0.119, 0.05), 0.007, 0.009, segs=12)
+        b.box("dark", -0.20, -0.11, 0.024, 0.052, 0.0006, xc=-0.0258)                                           # ejection port
+        for k in range(5):
+            slot(b, 0.19 + k * 0.028, 0.203 + k * 0.028, -0.014, 0.018, -0.0275)
+            b.box("dark", 0.648 + k * 0.004, 0.650 + k * 0.004, 0.0505, 0.052, 0.004)
+        slot(b, -0.28, -0.20, -0.012, -0.004, -0.0255)
+        for z, y in ((-0.255, 0.034), (-0.05, -0.014), (0.10, 0.050), (0.30, 0.052)):
+            pin(b, z, y, 0.0255, 0.0038)
+        sling_loop(b, -0.26, -0.040, -0.016)
     return finish(b, 0.675, 0.040, (-0.027, 0.060, 0.08))
 
 
@@ -299,6 +507,14 @@ def smg_hornet(name):
     b.cyl("accent", "z", (0, 0.034, 0.415), 0.02, 0.0145, segs=12)
     b.box("accent", 0.385, 0.395, 0.044, 0.062, 0.003)
     b.cyl("accent", "z", (0, 0.070, -0.12), 0.025, 0.014, segs=10)
+    if b.hi:
+        muzzle(b, 0.425, 0.034, 0.0138)
+        b.box("dark", 0.02, 0.115, 0.030, 0.052, 0.0006, xc=-0.0214)
+        for k in range(5):
+            slot(b, 0.115 + k * 0.031, 0.132 + k * 0.031, 0.004, 0.030, -0.0255)
+        for z, y in ((-0.12, 0.012), (0.085, 0.012), (0.16, 0.052)):
+            pin(b, z, y, 0.021)
+        sling_loop(b, -0.27, -0.040, -0.012)
     with moving(b, SLIDE):
         b.box("metal", 0.03, 0.058, 0.040, 0.050, 0.0055, xc=-0.024)
     return finish(b, 0.425, 0.034, (-0.022, 0.050, 0.02))
@@ -318,6 +534,14 @@ def smg_wasp(name):
     b.box("accent", -0.322, -0.314, 0.0, 0.088, 0.021)
     b.box("accent", 0.255, 0.265, 0.066, 0.082, 0.003)
     b.box("accent", -0.054, -0.044, 0.066, 0.078, 0.008)
+    if b.hi:
+        muzzle(b, 0.325, 0.034, 0.0118)
+        b.cyl("dark", "z", (0, 0.034, 0.236), 0.012, 0.016, segs=14)
+        b.box("dark", 0.04, 0.12, 0.030, 0.052, 0.0006, xc=-0.0214)
+        with moving(b, SLIDE):
+            b.cyl("metal", "y", (0, 0.073, 0.14), 0.008, 0.008, segs=12)
+        for z, y in ((-0.03, 0.014), (0.19, 0.014), (0.19, 0.052)):
+            pin(b, z, y, 0.021)
     return finish(b, 0.325, 0.034, (-0.022, 0.05, 0.02))
 
 
@@ -333,6 +557,13 @@ def smg_badger(name):
     b.cyl("metal", "z", (0, 0.036, 0.31), 0.18, 0.0105, segs=12)
     b.cyl("accent", "z", (0, 0.036, 0.405), 0.018, 0.0125, segs=12)
     b.box("accent", 0.10, 0.108, 0.078, 0.090, 0.006)
+    if b.hi:
+        muzzle(b, 0.414, 0.036, 0.012)
+        b.box("dark", -0.02, 0.06, 0.040, 0.060, 0.0006, xc=-0.0248)
+        for k in range(4):
+            slot(b, 0.09 + k * 0.03, 0.105 + k * 0.03, 0.006, 0.050, -0.0245)
+        for z, y in ((-0.16, 0.02), (-0.02, -0.012), (0.19, 0.0)):
+            pin(b, z, y, 0.0245)
     with moving(b, SLIDE):
         b.box("metal", 0.0, 0.03, 0.044, 0.054, 0.0055, xc=-0.026)
     return finish(b, 0.414, 0.036, (-0.025, 0.056, 0.0))
@@ -349,6 +580,13 @@ def smg_lynx(name):
     b.cyl("metal", "z", (0, 0.040, 0.36), 0.12, 0.0085, segs=10)
     b.cyl("accent", "z", (0, 0.040, 0.425), 0.016, 0.011, segs=10)
     b.box("accent", -0.135, -0.13, -0.036, 0.072, 0.0305)
+    if b.hi:
+        muzzle(b, 0.433, 0.040, 0.0105)
+        b.box("dark", -0.02, 0.07, 0.048, 0.072, 0.0006, xc=-0.0303)
+        for k in range(5):
+            slot(b, 0.12 + k * 0.032, 0.136 + k * 0.032, 0.020, 0.052, -0.030)
+        for z, y in ((-0.10, 0.02), (0.02, -0.02), (0.26, 0.02)):
+            pin(b, z, y, 0.030)
     with moving(b, SLIDE):
         b.box("metal", -0.01, 0.02, 0.060, 0.070, 0.005, xc=-0.03)
     return finish(b, 0.433, 0.040, (-0.031, 0.065, 0.0))
@@ -368,6 +606,12 @@ def smg_mantis(name):
     magwell_mag(b, [(0.068, -0.006), (0.072, -0.09), (0.082, -0.155)], 0.028, 0.0125)
     b.cyl("metal", "z", (0, 0.036, 0.34), 0.20, 0.0095, segs=10)
     suppressor(b, 0.34, 0.036, length=0.17, r=0.0195)
+    if b.hi:
+        b.box("dark", 0.02, 0.11, 0.030, 0.052, 0.0006, xc=-0.0198)
+        for k in range(5):
+            slot(b, 0.135 + k * 0.032, 0.152 + k * 0.032, 0.004, 0.034, -0.0235)
+        for z, y in ((-0.07, 0.014), (0.09, 0.012), (0.20, 0.052)):
+            pin(b, z, y, 0.0195)
     return finish(b, 0.51, 0.036, (-0.021, 0.056, 0.02))
 
 
@@ -385,7 +629,22 @@ def longbow(name):
     with moving(b, SLIDE):
         b.cyl("metal", "x", (-0.040, 0.045, -0.002), 0.050, 0.0042, segs=8)
     with moving(b, SLIDE):
-        b.cyl("accent", "x", (-0.068, 0.045, -0.002), 0.014, 0.0095, segs=10)
+        if b.hi:
+            b.ball("metal", (-0.070, 0.045, -0.002), 0.0105)
+        else:
+            b.cyl("accent", "x", (-0.068, 0.045, -0.002), 0.014, 0.0095, segs=10)
+    if b.hi:
+        muzzle(b, 1.0, 0.040, 0.0102)
+        b.box("dark", -0.01, 0.075, 0.040, 0.056, 0.0006, xc=-0.0168)                                          # loading port
+        with moving(b, SLIDE):
+            b.cyl("metal", "z", (-0.0158, 0.048, 0.045), 0.085, 0.0055, segs=10)
+        bipod(b, 0.47, -0.030)
+        sling_loop(b, -0.27, -0.062, -0.012)
+        b.box("dark", -0.395, -0.385, -0.076, 0.035, 0.0215)
+        for k in range(8):
+            slot(b, 0.20 + k * 0.035, 0.215 + k * 0.035, -0.012, 0.010, -0.0195, "body")
+        for z, y in ((-0.02, 0.028), (0.10, 0.028), (0.19, 0.028)):
+            pin(b, z, y, 0.0165)
     trigger_group(b, 0.010, -0.0, length=0.05, drop=0.046)
     with moving(b, MAG):
         b.box("metal", 0.04, 0.12, -0.048, -0.002, 0.012)
@@ -410,6 +669,22 @@ def osprey(name):
     b.cyl("metal", "z", (0, 0.045, 0.68), 0.70, 0.0165, 0.0135, segs=14)
     b.cyl("accent", "z", (0, 0.045, 1.075), 0.11, 0.0235, segs=14)
     b.box("accent", 1.03, 1.12, 0.042, 0.050, 0.030)
+    if b.hi:
+        muzzle(b, 1.13, 0.045, 0.0215, bore=0.36)
+        for z in (1.045, 1.075):
+            slot(b, z, z + 0.018, 0.034, 0.042, -0.0232)
+        for k in range(3):  # flutes down the barrel
+            slot(b, 0.46, 0.98, 0.0405 + (k - 1) * 0.0085, 0.0435 + (k - 1) * 0.0085, -0.0142 + abs(k - 1) * 0.0024)
+        b.box("body", -0.34, -0.16, 0.052, 0.078, 0.020)                                                       # cheek rest
+        for z in (-0.30, -0.20):
+            b.cyl("metal", "y", (0, 0.055, z), 0.02, 0.004, segs=8)
+        for k in range(6):
+            slot(b, 0.38 + k * 0.065, 0.42 + k * 0.065, -0.008, 0.010, -0.0225)
+        b.box("dark", -0.445, -0.427, -0.088, 0.040, 0.026)
+        with moving(b, SLIDE):
+            b.ball("metal", (-0.096, 0.058, 0.02), 0.012)
+        for z, y in ((0.02, 0.01), (0.16, 0.01), (0.30, 0.01), (0.30, 0.055)):
+            pin(b, z, y, 0.021)
     b.box("body", 0.34, 0.80, -0.030, 0.030, 0.0225)
     with moving(b, SLIDE):
         b.cyl("metal", "x", (-0.046, 0.058, 0.02), 0.07, 0.0052, segs=8)
@@ -438,7 +713,22 @@ def shotgun_pump(name):
         serrations(b, 0.235, 0.425, 0.004, 0.030, 0.0265, n=8)
     b.cyl("accent", "z", (0, 0.016, 0.64), 0.012, 0.0125, segs=10)
     b.box("accent", 0.80, 0.806, 0.058, 0.068, 0.003)
-    b.cyl("accent", "z", (0, 0.046, 0.835), 0.04, 0.0140, segs=12)
+    b.cyl("metal", "z", (0, 0.046, 0.835), 0.04, 0.0140, segs=12)
+    if b.hi:
+        muzzle(b, 0.855, 0.046, 0.0135, bore=0.7)
+        b.box("dark", 0.015, 0.105, 0.028, 0.050, 0.0006, xc=-0.0198)                                          # ejection port
+        b.box("dark", 0.03, 0.14, -0.0215, -0.020, 0.012)                                                      # loading gate
+        for k in range(5):                                                                                     # side saddle shells
+            z = -0.035 + k * 0.026
+            b.cyl("accent", "y", (-0.0268, 0.018, z), 0.052, 0.0095, segs=10)
+            b.cyl("metal", "y", (-0.0268, -0.012, z), 0.012, 0.0102, segs=10)
+        b.box("dark", -0.040, 0.100, 0.002, 0.014, 0.0012, xc=-0.0372)
+        b.ball("accent", (0, 0.068, 0.79), 0.004, segs=8)
+        for z in (0.56, 0.62):
+            b.octagon("metal", z, z + 0.012, 0.031, 0.016, 0.032)                                             # barrel clamps
+        sling_loop(b, -0.28, -0.052, -0.010)
+        for z, y in ((-0.02, 0.045), (0.14, 0.0)):
+            pin(b, z, y, 0.0195)
     with moving(b, SLIDE):
         b.box("metal", 0.01, 0.04, 0.045, 0.055, 0.0055, xc=-0.021)
     return finish(b, 0.855, 0.046, (-0.022, 0.044, 0.05))
@@ -458,6 +748,15 @@ def shotgun_auto(name):
     b.cyl("accent", "z", (0, 0.020, 0.625), 0.012, 0.0128, segs=10)
     b.cyl("accent", "z", (0, 0.046, 0.77), 0.05, 0.0145, segs=12)
     b.box("accent", 0.70, 0.706, 0.058, 0.068, 0.003)
+    if b.hi:
+        muzzle(b, 0.795, 0.046, 0.014, bore=0.68)
+        b.box("dark", 0.03, 0.13, 0.034, 0.056, 0.0006, xc=-0.0219)
+        for k in range(5):
+            slot(b, 0.28 + k * 0.035, 0.30 + k * 0.035, 0.008, 0.030, -0.0265)
+        for k in range(3):
+            b.box("dark", 0.755 + k * 0.012, 0.761 + k * 0.012, 0.058, 0.0605, 0.006)
+        for z, y in ((-0.02, 0.01), (0.22, 0.01)):
+            pin(b, z, y, 0.0215)
     with moving(b, SLIDE):
         b.box("metal", 0.05, 0.085, 0.048, 0.058, 0.0055, xc=-0.024)
     return finish(b, 0.795, 0.046, (-0.023, 0.055, 0.1))
@@ -477,6 +776,14 @@ def shotgun_double(name):
     b.prism("body", [(0.12, 0.0), (0.30, 0.0), (0.30, 0.030), (0.12, 0.030)], -0.0275, 0.0275)
     b.box("accent", 0.495, 0.50, 0.054, 0.062, 0.003)
     b.box("metal", -0.03, 0.0, 0.052, 0.060, 0.008)
+    if b.hi:
+        for sx in (-0.0135, 0.0135):
+            muzzle(b, 0.51, 0.040, 0.0132, x=sx, bore=0.72)
+        b.ball("accent", (0, 0.062, 0.497), 0.0038, segs=8)
+        b.strip("metal", [(-0.005, 0.054), (-0.035, 0.056)], 0.005, 0.004)                                     # opening lever
+        for z in (0.0, 0.075):
+            pin(b, z, 0.006, 0.0215, 0.004)
+        slot(b, 0.0, 0.10, 0.024, 0.028, -0.0215, "accent")
     return finish(b, 0.51, 0.040, (-0.021, 0.05, 0.05))
 
 
@@ -504,6 +811,20 @@ def lmg(name):
         b.strip("metal", [(0.52, -0.01), (0.62, -0.03)], 0.008, 0.004, xc=sx)
     b.box("accent", 0.52, 0.535, 0.078, 0.096, 0.0025)
     b.box("accent", 0.06, 0.09, 0.104, 0.112, 0.012)
+    if b.hi:
+        muzzle(b, 0.845, 0.046, 0.0145)
+        for k in range(7):  # heat shield holes
+            slot(b, 0.315 + k * 0.034, 0.332 + k * 0.034, 0.038, 0.054, -0.0243)
+        with moving(b, MAG):
+            for k in range(9):  # belt climbing into the feed tray
+                y = -0.020 + k * 0.0125
+                b.cyl("accent", "z", (-0.034 - 0.004 * min(k, 4) / 4, y, 0.13), 0.062, 0.0048, segs=8)
+                b.cyl("metal", "z", (-0.034 - 0.004 * min(k, 4) / 4, y, 0.168), 0.016, 0.0028, segs=8)
+        bipod(b, 0.58, 0.032, length=0.13)
+        b.box("dark", -0.03, 0.09, 0.040, 0.060, 0.0006, xc=-0.0288)
+        for z, y in ((-0.11, 0.0), (0.02, 0.07), (0.28, 0.0), (0.28, 0.07)):
+            pin(b, z, y, 0.0285, 0.0042)
+        sling_loop(b, -0.28, -0.055, -0.012)
     return finish(b, 0.845, 0.046, (-0.029, 0.06, 0.1))
 
 
@@ -517,6 +838,15 @@ def knife(name):
     b.prism("body", [(-0.118, -0.019), (-0.118, 0.021), (-0.004, 0.022), (-0.004, -0.021)], -0.0125, 0.0125)
     b.box("accent", -0.128, -0.118, -0.023, 0.025, 0.0135)
     b.box("accent", -0.09, -0.07, -0.021, -0.017, 0.0135)
+    if b.hi:
+        for k in range(7):  # saw back
+            z = 0.018 + k * 0.011
+            b.prism("metal", [(z, 0.019), (z + 0.011, 0.019), (z + 0.002, 0.027)], -0.0016, 0.0016)
+        for k in range(5):  # grip rings
+            z = -0.108 + k * 0.021
+            b.box("dark", z, z + 0.006, -0.022, 0.0245, 0.0133)
+        b.cyl("metal", "x", (0, 0.001, -0.114), 0.029, 0.0055, segs=10)
+        b.cyl("dark", "x", (0, 0.001, -0.114), 0.030, 0.0028, segs=8)
     return b
 
 
@@ -643,7 +973,7 @@ PALETTES = {
     "longbow":      ((0.13, 0.14, 0.15), (0.40, 0.25, 0.12), (0.30, 0.30, 0.31)),
     "marksman_sd":  ((0.12, 0.12, 0.13), (0.07, 0.07, 0.08), (0.50, 0.50, 0.52)),
     "osprey":       ((0.15, 0.16, 0.15), (0.17, 0.23, 0.13), (0.55, 0.50, 0.30)),
-    "breaker_pump": ((0.14, 0.15, 0.17), (0.30, 0.17, 0.08), (0.55, 0.55, 0.56)),
+    "breaker_pump": ((0.14, 0.15, 0.17), (0.30, 0.17, 0.08), (0.56, 0.09, 0.07)),
     "breaker_auto": ((0.20, 0.21, 0.22), (0.07, 0.07, 0.08), (0.75, 0.30, 0.10)),
     "thumper":      ((0.62, 0.63, 0.65), (0.38, 0.23, 0.11), (0.72, 0.58, 0.22)),
     "anvil":        ((0.13, 0.14, 0.14), (0.20, 0.25, 0.15), (0.70, 0.35, 0.10)),
@@ -691,6 +1021,11 @@ def main():
         path = os.path.join(out_dir, f"{wid}.glb")
         size = export_glb(path, b, extras={"class": cls, "weapon_id": wid})
         export_wmesh(os.path.join(runtime_dir, f"{wid}.wmesh"), b)
+        Builder.default_hi = False  # plain version for the guns other characters carry
+        low = build(wid)
+        apply_palette(low, wid)
+        export_wmesh(os.path.join(runtime_dir, f"{wid}_lo.wmesh"), low)
+        Builder.default_hi = True
         info = validate_glb(path)
         length = float(info["max"][2] - info["min"][2]) if cls not in ("grenade",) else float(info["max"][1] - info["min"][1])
         total_tris += info["triangles"]

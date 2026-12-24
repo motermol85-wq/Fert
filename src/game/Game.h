@@ -357,8 +357,11 @@ private:
         float foreZ = 0.25f, foreBottom = -0.04f;
         float minY = -0.1f;
         int part[3] = {-1, -1, -1};  // magazine, slide / bolt, pump: drawn separately so they can move
+        int low = -1;                 // plain version of the whole gun for other characters and the floor
         Float3 magPos{};              // centre of the magazine, weapon space
     };
+    // Draws somebody else's gun: the plain model unless it is right in front of the camera.
+    void DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) const;
     struct StaticBatch {
         int handle = -1;
         Float3 color{};
@@ -548,6 +551,7 @@ private:
     std::vector<SoundEvent> sounds_;
 
     std::vector<MeshInfo> meshes_;
+    int limbMesh_ = -1, palmMesh_ = -1;  // rounded shapes of the first person hands
     std::vector<StaticBatch> batches_;
     int botGunMesh_[2] = {-1, -1};
     InputState lastIn_;

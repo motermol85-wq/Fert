@@ -204,8 +204,7 @@ void Game::DrawWorld(render::IRenderer& r) {
         Probe(r, {p.pos.x, p.pos.y + 0.15f, p.pos.z});
         if (mi && mi->handle >= 0) {
             r.SetSurface(render::kSurfWeapon);
-            r.DrawMesh(mi->handle, world, mi->colors);
-            for (int h : mi->part) if (h >= 0) r.DrawMesh(h, world, mi->colors);
+            DrawGun(r, *mi, world);
             r.SetSurface(render::kSurfPlain);
         } else {
             r.DrawBox(gm::Mul(gm::Scaling(0.5f, 0.1f, 0.15f), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z)), {0.3f, 0.3f, 0.3f});
@@ -344,8 +343,7 @@ void Game::DrawBots(render::IRenderer& r) {
         if (!(b.severed & kCutArmR) && !(!b.alive && b.dropped) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(gi)];
             r.SetSurface(render::kSurfWeapon);
-            r.DrawMesh(mi.handle, gunWorld, mi.colors);
-            for (int h : mi.part) if (h >= 0) r.DrawMesh(h, gunWorld, mi.colors);
+            DrawGun(r, mi, gunWorld);
             r.SetSurface(render::kSurfPlain);
             if (b.alive && b.flash > 0.0f) {
                 const Float3 tip = gm::TransformPoint(gunWorld, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.05f});
@@ -468,11 +466,22 @@ void Game::DrawGibs(render::IRenderer& r) {
         if (g.hasGun && g.gunMesh >= 0 && static_cast<size_t>(g.gunMesh) < meshes_.size() && meshes_[static_cast<size_t>(g.gunMesh)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(g.gunMesh)];
             r.SetSurface(render::kSurfWeapon);
-            r.DrawMesh(mi.handle, gm::Mul(g.gunLocal, gw), mi.colors);
-            for (int h : mi.part) if (h >= 0) r.DrawMesh(h, gm::Mul(g.gunLocal, gw), mi.colors);
+            DrawGun(r, mi, gm::Mul(g.gunLocal, gw));
             r.SetSurface(render::kSurfPlain);
         }
     }
+}
+
+void Game::DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) const {
+    const Float3 eye = CamEye();
+    const float dx = world.m[12] - eye.x, dy = world.m[13] - eye.y, dz = world.m[14] - eye.z;
+    if (mi.low >= 0 && dx * dx + dy * dy + dz * dz > 2.5f * 2.5f) {
+        r.DrawMesh(mi.low, world, mi.colors);
+        return;
+    }
+    r.DrawMesh(mi.handle, world, mi.colors);
+    for (int h : mi.part)
+        if (h >= 0) r.DrawMesh(h, world, mi.colors);
 }
 
 void Game::DrawViewmodel(render::IRenderer& r) {
@@ -488,7 +497,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float spr = SmoothStep(sprintT_);
     const float shake = cfg_.shake;
 
-    const Float3 hip = st.slot == 1 ? Float3{0.11f, -0.125f, 0.42f} : (st.slot == 2 ? Float3{0.17f, -0.18f, 0.44f} : Float3{0.14f, -0.15f, 0.51f});
+    const Float3 hip = st.slot == 1 ? Float3{0.092f, -0.112f, 0.37f} : (st.slot == 2 ? Float3{0.17f, -0.18f, 0.44f} : Float3{0.118f, -0.138f, 0.47f});
     const Float3 lift{0.0f, reloading_ ? 0.035f : 0.0f, 0.0f};  // the gun comes up into view to be worked on
     const Float3 sight{0.0f, -mi.sightY, (st.slot == 1 ? 0.34f : 0.30f) - mi.sightZ};
     const Float3 off = Lerp3(hip, sight, ads);
@@ -576,11 +585,16 @@ void Game::DrawViewmodel(render::IRenderer& r) {
 
     // ---- hands: palms, jointed fingers, sleeves ----
     const Float3 sleeve{0.21f, 0.23f, 0.16f}, cuff{0.12f, 0.13f, 0.09f}, glove{0.33f, 0.26f, 0.17f}, pad{0.13f, 0.11f, 0.09f};  // coyote gloves
+    auto shape = [&](int mesh, const Mat4& m, Float3 col) {
+        const Float3 cols[3] = {col, col, col};
+        if (mesh >= 0) r.DrawMesh(mesh, m, cols);
+        else r.DrawBox(m, col);
+    };
     auto box = [&](Float3 c, Float3 s, Float3 col) {
-        r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(s.x, s.y, s.z), gm::Translation(c.x, c.y, c.z)), world), col);
+        shape(palmMesh_, gm::Mul(gm::Mul(gm::Scaling(s.x * 1.08f, s.y * 1.08f, s.z * 1.08f), gm::Translation(c.x, c.y, c.z)), world), col);
     };
     auto limb = [&](Float3 p0, Float3 p1, float wd, float dp, Float3 col) {
-        r.DrawBox(gm::Mul(LimbMatrix(p0, p1, wd, dp, {0, 1, 0}), world), col);
+        shape(limbMesh_, gm::Mul(LimbMatrix(p0, p1, wd * 1.08f, dp * 1.08f, {0, 1, 0}), world), col);
     };
     auto finger = [&](Float3 a, Float3 b, Float3 c, Float3 d, float wd) {  // three phalanges and a knuckle pad
         limb(a, b, wd, wd, glove);
@@ -644,6 +658,14 @@ void Game::DrawViewmodel(render::IRenderer& r) {
             finger(L(-0.026f, 0.000f, -0.028f), L(-0.040f, 0.022f, -0.006f), L(-0.038f, 0.036f, 0.020f), L(-0.032f, 0.042f, 0.040f), 0.021f);
         }
         arm(L(-0.030f, -0.020f, -0.040f), L(-0.19f, -0.25f, -0.52f));
+        {  // wrist watch with a glass face
+            const Float3 w0 = L(-0.030f, -0.020f, -0.040f), w1 = L(-0.19f, -0.25f, -0.52f);
+            auto on = [&](float k) { return Float3{w0.x + (w1.x - w0.x) * k, w0.y + (w1.y - w0.y) * k, w0.z + (w1.z - w0.z) * k}; };
+            limb(on(0.098f), on(0.122f), 0.083f, 0.073f, {0.06f, 0.06f, 0.065f});  // strap
+            const Float3 face = on(0.110f);
+            box({face.x, face.y + 0.040f, face.z}, {0.040f, 0.016f, 0.040f}, {0.09f, 0.09f, 0.10f});
+            box({face.x, face.y + 0.049f, face.z}, {0.030f, 0.004f, 0.030f}, {0.16f, 0.30f, 0.34f});
+        }
         if (reloading_ && !hasMag && shell > 0.1f) box(L(0.006f, 0.030f, 0.010f), {0.022f, 0.022f, 0.062f}, {0.55f, 0.10f, 0.08f});  // a shell
     }
 

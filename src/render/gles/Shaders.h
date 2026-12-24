@@ -35,7 +35,8 @@ void main() {
     } else {
         vLm = vec2(0.0);
         int k = int(aMat + 0.5);
-        c = uColors[k];
+        // weapon materials 3 and 4 are fixed: the dark of a bore or slot, and lens glass
+        c = k == 3 ? vec3(0.035, 0.035, 0.038) : (k == 4 ? vec3(0.07, 0.13, 0.20) : uColors[min(k, 2)]);
         vPart = k;
     }
     vAlbedo = c * c;  // sRGB -> linear (gamma 2.0 is close enough and much cheaper than pow)
@@ -227,13 +228,17 @@ void main() {
     } else if (uSurf == 10) {  // weapons: wood grain, brushed and worn steel, stippled polymer
         vec3 l = vLocal;
         bool wood = vPart == 1 && vAlbedo.r > vAlbedo.g * 2.0;
-        if (wood) {
+        if (vPart == 3) {
+            spec = 0.02; gloss = 8.0;
+        } else if (vPart == 4) {  // coated lens: mirrors the sky with a warm reflex
+            spec = 1.0; gloss = 120.0; metal = 0.9;
+        } else if (wood) {
             float warp = vnoise(vec2(l.z * 9.0, l.y * 40.0)) * 7.0;
             float grain = vnoise(vec2(l.z * 16.0, (l.y * 260.0 + l.x * 210.0) + warp));
             float ring = sin(l.y * 520.0 + l.x * 300.0 + warp * 2.4);
-            albedo *= (0.55 + 1.00 * grain) * (1.0 + 0.20 * ring);
-            albedo *= 0.80 + 0.45 * vnoise(vec2(l.z * 7.0, l.y * 11.0));
-            spec = 0.34; gloss = 44.0;
+            albedo *= (0.52 + 0.60 * grain) * (1.0 + 0.09 * ring);
+            albedo *= 0.80 + 0.40 * vnoise(vec2(l.z * 7.0, l.y * 11.0));
+            spec = 0.22; gloss = 40.0;
         } else if (vPart == 1) {
             float st = hash(floor(vec2(l.z + l.x, l.y) * 620.0));
             albedo *= 0.82 + 0.36 * st;
@@ -243,8 +248,8 @@ void main() {
             float brush = vnoise(vec2(l.z * 34.0, (l.x + l.y) * 1100.0));
             albedo *= 0.82 + 0.36 * brush;
             float wear = smoothstep(0.70, 0.86, vnoise(l.zy * 48.0) * 0.7 + vnoise(l.zx * 130.0) * 0.3);
-            albedo = mix(albedo, vec3(0.34, 0.33, 0.32), wear * (vPart == 0 ? 0.55 : 0.30));
-            spec = vPart == 0 ? 0.85 : 0.50; gloss = 52.0; metal = vPart == 0 ? 0.75 : 0.45;
+            albedo = mix(albedo * 0.72, vec3(0.16, 0.155, 0.15), wear * (vPart == 0 ? 0.55 : 0.25));  // gunmetal, bare where rubbed
+            spec = vPart == 0 ? 0.36 : 0.24; gloss = 46.0; metal = vPart == 0 ? 0.34 : 0.20;
         }
     } else if (uSurf == 11) {  // buildings far outside the yard: rows of windows
         vec2 cell = vec2(floor(uv.x / 1.7), floor(uv.y / 1.5));

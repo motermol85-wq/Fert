@@ -12,12 +12,12 @@ def load(path):
     d = open(path, "rb").read()
     nv, ni, ns = struct.unpack_from("<III", d, 4)
     off = 16
-    cols = np.frombuffer(d, "<f4", 9, off).reshape(3, 3)
+    cols = np.vstack([np.frombuffer(d, "<f4", 9, off).reshape(3, 3), [[0.03, 0.03, 0.03], [0.07, 0.13, 0.2]]])
     off += 36
     v = np.frombuffer(d, "<f4", nv * 7, off).reshape(nv, 7)
     off += nv * 28
     idx = np.frombuffer(d, "<u4", ni, off).reshape(-1, 3)
-    return v[:, :3], v[:, 3:6], v[:, 6].astype(int), idx, cols
+    return v[:, :3], v[:, 3:6], v[:, 6].astype(int) % 8, idx, cols
 
 
 def render(path, W=900, H=300, view="side"):
