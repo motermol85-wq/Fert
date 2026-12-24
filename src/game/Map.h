@@ -14,6 +14,16 @@ struct MapBox {
     bool solid = true;   // false: flat marker painted on the floor
     bool grid = false;   // panel lines and grit in the shader
     bool detail = false; // decoration only: no collision, not on the minimap
+    int surface = 0;     // render::Surface: which procedural material the shader draws
+    bool glow = false;   // lamp glass: lights itself and casts no shadow
+    bool invisible = false;  // collision only, never drawn
+};
+
+// A baked point light (wall lamps, warehouse ceiling).
+struct Lamp {
+    Float3 pos;
+    float radius;
+    float power;
 };
 
 // A sun beam through a roof gap: a sheet `sheetLen` long (along X) and `width` wide, starting at `top`.
@@ -36,6 +46,7 @@ struct Map {
     std::vector<Float3> pickupSpots;
     std::vector<PatrolPath> patrols;
     std::vector<Shaft> shafts;
+    std::vector<Lamp> lamps;
     std::vector<std::array<float, 4>> interiors;  // roofed regions: minX, minZ, maxX, maxZ
     Float3 siteA{-26, 0, 18}, siteB{28, 0, 18};
     float minX = -41, maxX = 41, minZ = -31, maxZ = 31;
@@ -48,5 +59,8 @@ struct Map {
 };
 
 Map BuildHarborYard();
+
+// Decoration pass (MapDetail.cpp): pipes, wire, shelves, debris, the skyline, and the surface of every box.
+void DressYard(Map& m);
 
 }  // namespace game

@@ -22,9 +22,13 @@ add_library(gamedata STATIC
     src/game/GameFx.cpp
     src/game/GameRender.cpp
     src/game/Hud.cpp
+    src/game/LevelGeometry.cpp
     src/game/Map.cpp
+    src/game/MapDetail.cpp
 )
 target_include_directories(gamedata PUBLIC src)
+find_package(Threads REQUIRED)  # the lightmap is baked on all cores
+target_link_libraries(gamedata PUBLIC Threads::Threads)
 
 if(NOT ANDROID)
     add_executable(content_dump tools/content_dump.cpp)

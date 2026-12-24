@@ -324,7 +324,7 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         auto my = [&](float wz) { return y0 + S * 0.5f - wz * scale; };
         ui.Rect(x0, y0, S, S, 0.0f, 0.0f, 0.0f, 0.45f);
         for (const MapBox& b : m.boxes) {
-            if (!b.b.y1 || b.b.x1 - b.b.x0 > 100.0f) continue;
+            if (b.detail || !b.b.y1 || b.b.x1 - b.b.x0 > 100.0f) continue;
             const bool tall = b.b.y1 > 2.5f;
             const float a = !b.solid ? 0.35f : (tall ? 0.85f : 0.45f);
             const float gray = tall ? 0.75f : 0.5f;
@@ -502,7 +502,8 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
 
     // ---- bodycam overlay ----
     if (cfg.bodycam > 0 && g.Alive() && !g.Scoped() && g.Screen() < 3) {
-        Vignette(ui, W, H, 0.0f, 0.0f, 0.0f, 0.75f);
+        const bool drawn = !g.PostActive();  // the renderer's own lens replaces the painted-on imitation
+        if (drawn) Vignette(ui, W, H, 0.0f, 0.0f, 0.0f, 0.75f);
         const bool blink = std::fmod(g.Time(), 1.2f) < 0.7f;
         const float bx = margin, by = H - 0.115f * u;
         if (blink) ui.Disc(bx + 0.012f * u, by + 0.014f * u, 0.011f * u, 0.95f, 0.1f, 0.1f, 0.95f);
@@ -524,46 +525,48 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
                 ui.Rect(tx - 0.07f * u + static_cast<float>(i) * 0.012f * u, ty + 0.032f * u - hgt, 0.008f * u, hgt, 1, 1, 1, i < 3 ? 0.8f : 0.3f);
             }
             Text(ui, "TACTICAL UNIT 7", W - margin, H - 0.115f * u, 0.0030f * u, 2, 0.9f, 0.9f, 0.9f, 0.8f);
-            Text(ui, "2026-12-19  HD 30FPS", W - margin, H - 0.082f * u, 0.0026f * u, 2, 0.8f, 0.8f, 0.8f, 0.7f);
+            Text(ui, "2026-12-24  HD 30FPS", W - margin, H - 0.082f * u, 0.0026f * u, 2, 0.8f, 0.8f, 0.8f, 0.7f);
 
-            // scanlines
-            const float step = std::max(5.0f, 0.0065f * u);
-            for (float y = 0; y < H; y += step) ui.Rect(0, y, W, step * 0.35f, 0, 0, 0, 0.10f);
+            if (drawn) {
+                // scanlines
+                const float step = std::max(5.0f, 0.0065f * u);
+                for (float y = 0; y < H; y += step) ui.Rect(0, y, W, step * 0.35f, 0, 0, 0, 0.10f);
 
-            // film grain: bright and dark specks that change ~12 times a second
-            const unsigned seed = static_cast<unsigned>(g.Time() * 12.0f);
-            unsigned hsh = seed * 2654435761u + 12345u;
-            for (int i = 0; i < 70; ++i) {
-                hsh = hsh * 1664525u + 1013904223u;
-                const float gx = static_cast<float>((hsh >> 8) & 0xFFFF) / 65535.0f * W;
-                hsh = hsh * 1664525u + 1013904223u;
-                const float gy = static_cast<float>((hsh >> 8) & 0xFFFF) / 65535.0f * H;
-                const float sz = (0.0025f + 0.003f * static_cast<float>((hsh >> 3) & 3)) * u;
-                const float v = (hsh & 1) ? 1.0f : 0.0f;
-                ui.Rect(gx, gy, sz, sz * 0.7f, v, v, v, 0.10f);
-            }
+                // film grain: bright and dark specks that change ~12 times a second
+                const unsigned seed = static_cast<unsigned>(g.Time() * 12.0f);
+                unsigned hsh = seed * 2654435761u + 12345u;
+                for (int i = 0; i < 70; ++i) {
+                    hsh = hsh * 1664525u + 1013904223u;
+                    const float gx = static_cast<float>((hsh >> 8) & 0xFFFF) / 65535.0f * W;
+                    hsh = hsh * 1664525u + 1013904223u;
+                    const float gy = static_cast<float>((hsh >> 8) & 0xFFFF) / 65535.0f * H;
+                    const float sz = (0.0025f + 0.003f * static_cast<float>((hsh >> 3) & 3)) * u;
+                    const float v = (hsh & 1) ? 1.0f : 0.0f;
+                    ui.Rect(gx, gy, sz, sz * 0.7f, v, v, v, 0.10f);
+                }
 
-            // slow rolling brightness band
-            const float bandY = std::fmod(g.Time() * 0.06f, 1.4f) * H - 0.2f * H;
-            ui.Rect(0, bandY, W, 0.10f * H, 1, 1, 1, 0.025f);
+                // slow rolling brightness band
+                const float bandY = std::fmod(g.Time() * 0.06f, 1.4f) * H - 0.2f * H;
+                ui.Rect(0, bandY, W, 0.10f * H, 1, 1, 1, 0.025f);
 
-            // colour fringing at the edges, like a cheap wide lens
-            const float fw = 0.035f * u;
-            ui.Rect(0, 0, fw, H, 1.0f, 0.1f, 0.1f, 0.06f);
-            ui.Rect(W - fw, 0, fw, H, 0.1f, 0.3f, 1.0f, 0.06f);
+                // colour fringing at the edges, like a cheap wide lens
+                const float fw = 0.035f * u;
+                ui.Rect(0, 0, fw, H, 1.0f, 0.1f, 0.1f, 0.06f);
+                ui.Rect(W - fw, 0, fw, H, 0.1f, 0.3f, 1.0f, 0.06f);
 
-            // signal glitch right after being hit, or while badly hurt
-            const float glitch = std::max(g.HurtFlash(), g.Health() < 30 ? 0.5f * (0.5f + 0.5f * std::sin(g.Time() * 23.0f)) * (std::fmod(g.Time(), 2.3f) < 0.35f ? 1.0f : 0.0f) : 0.0f);
-            if (glitch > 0.15f) {
-                unsigned gh = seed * 747796405u + 2891336453u;
-                for (int i = 0; i < 5; ++i) {
-                    gh = gh * 1664525u + 1013904223u;
-                    const float gy = static_cast<float>((gh >> 8) & 0xFFFF) / 65535.0f * H;
-                    gh = gh * 1664525u + 1013904223u;
-                    const float gh2 = (0.01f + 0.04f * static_cast<float>((gh >> 8) & 0xFF) / 255.0f) * u;
-                    const float off = (static_cast<float>((gh >> 4) & 0xFF) / 255.0f - 0.5f) * 0.06f * u;
-                    ui.Rect(off, gy, W, gh2, 1.0f, 1.0f, 1.0f, 0.07f * std::min(1.0f, glitch * 2.0f));
-                    ui.Rect(off * 1.7f, gy + gh2 * 0.4f, W, gh2 * 0.3f, 1.0f, 0.1f, 0.2f, 0.10f * std::min(1.0f, glitch * 2.0f));
+                // signal glitch right after being hit, or while badly hurt
+                const float glitch = std::max(g.HurtFlash(), g.Health() < 30 ? 0.5f * (0.5f + 0.5f * std::sin(g.Time() * 23.0f)) * (std::fmod(g.Time(), 2.3f) < 0.35f ? 1.0f : 0.0f) : 0.0f);
+                if (glitch > 0.15f) {
+                    unsigned gh = seed * 747796405u + 2891336453u;
+                    for (int i = 0; i < 5; ++i) {
+                        gh = gh * 1664525u + 1013904223u;
+                        const float gy = static_cast<float>((gh >> 8) & 0xFFFF) / 65535.0f * H;
+                        gh = gh * 1664525u + 1013904223u;
+                        const float gh2 = (0.01f + 0.04f * static_cast<float>((gh >> 8) & 0xFF) / 255.0f) * u;
+                        const float off = (static_cast<float>((gh >> 4) & 0xFF) / 255.0f - 0.5f) * 0.06f * u;
+                        ui.Rect(off, gy, W, gh2, 1.0f, 1.0f, 1.0f, 0.07f * std::min(1.0f, glitch * 2.0f));
+                        ui.Rect(off * 1.7f, gy + gh2 * 0.4f, W, gh2 * 0.3f, 1.0f, 0.1f, 0.2f, 0.10f * std::min(1.0f, glitch * 2.0f));
+                    }
                 }
             }
         }

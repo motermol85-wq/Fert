@@ -1,0 +1,652 @@
+// The decoration pass over the yard: wall fittings, barbed wire, warehouse shelving, the sheds over
+// the armory, litter and weeds, and the town behind the walls. It also gives every box its surface material.
+// The play space only changes by a few invisible collision blocks under the new furniture.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "game/Map.h"
+#include "render/IRenderer.h"
+
+namespace game {
+
+namespace {
+
+// deterministic scatter: the yard looks the same every launch
+struct Rng {
+    uint32_t s = 0x2545F491u;
+    float Next() {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return static_cast<float>(s & 0xFFFFFFu) / 16777216.0f;
+    }
+    float Range(float a, float b) { return a + (b - a) * Next(); }
+    int Int(int n) { return std::min(n - 1, static_cast<int>(Next() * static_cast<float>(n))); }
+};
+
+const Float3 kWallTone{0.62f, 0.60f, 0.56f};
+const Float3 kDarkTone{0.40f, 0.42f, 0.46f};
+const Float3 kConcrete{0.54f, 0.54f, 0.56f};
+const Float3 kSill{0.64f, 0.63f, 0.60f};
+const Float3 kSteel{0.30f, 0.32f, 0.35f};
+const Float3 kZinc{0.42f, 0.44f, 0.46f};
+const Float3 kBlack{0.07f, 0.07f, 0.08f};
+const Float3 kWood{0.55f, 0.42f, 0.26f};
+const Float3 kYellow{0.92f, 0.70f, 0.08f};
+const Float3 kOrange{0.90f, 0.36f, 0.06f};
+const Float3 kWhite{0.82f, 0.83f, 0.82f};
+const Float3 kRed{0.62f, 0.10f, 0.08f};
+const Float3 kLamp{1.0f, 0.93f, 0.72f};
+
+// A wall face seen from inside the yard: `u` runs along it, `d` sticks out of it.
+struct Side {
+    bool alongX;
+    float face;
+    float in;
+};
+
+struct Builder {
+    Map& m;
+
+    void Deco(float x0, float y0, float z0, float x1, float y1, float z1, Float3 c, int surface = 0) {
+        MapBox b{{x0, y0, z0, x1, y1, z1}, c, false, false, true};
+        b.surface = surface;
+        m.boxes.push_back(b);
+    }
+    // collision that is never drawn (the drawing is made of the pieces inside it)
+    void Block(float x0, float y0, float z0, float x1, float y1, float z1) {
+        MapBox b{{x0, y0, z0, x1, y1, z1}, kSteel, true, false, false};
+        b.invisible = true;
+        m.boxes.push_back(b);
+    }
+    void On(const Side& w, float u0, float u1, float y0, float y1, float d0, float d1, Float3 c, int surface = 0) {
+        const float a = w.face + w.in * d0, b = w.face + w.in * d1;
+        if (w.alongX)
+            Deco(u0, y0, std::min(a, b), u1, y1, std::max(a, b), c, surface);
+        else
+            Deco(std::min(a, b), y0, u0, std::max(a, b), y1, u1, c, surface);
+    }
+    // a point `d` metres in front of the wall
+    Float3 At(const Side& w, float u, float y, float d) {
+        const float f = w.face + w.in * d;
+        return w.alongX ? Float3{u, y, f} : Float3{f, y, u};
+    }
+
+    void WallLamp(const Side& w, float u, float d, float radius, float power) {
+        On(w, u - 0.07f, u + 0.07f, 3.40f, 3.72f, d, d + 0.04f, kSteel);
+        On(w, u - 0.18f, u + 0.18f, 3.36f, 3.48f, d, d + 0.26f, kBlack);
+        On(w, u - 0.14f, u + 0.14f, 3.28f, 3.36f, d + 0.05f, d + 0.22f, kLamp);
+        m.lamps.push_back({At(w, u, 3.18f, d + 0.36f), radius, power});
+    }
+};
+
+void Windows(Builder& b, const Side& w, float first, int count) {
+    const Float3 frame{0.13f, 0.14f, 0.15f};
+    for (int i = 0; i < count; ++i) {
+        const float a = first + 8.0f * static_cast<float>(i) + 1.2f, e = a + 5.6f;
+        b.On(w, a - 0.15f, e + 0.15f, 3.76f, 3.90f, 0.0f, 0.17f, kSill);
+        b.On(w, a - 0.15f, e + 0.15f, 5.30f, 5.46f, 0.0f, 0.13f, kSill);
+        b.On(w, a - 0.10f, a, 3.90f, 5.30f, 0.0f, 0.10f, kSill);
+        b.On(w, e, e + 0.10f, 3.90f, 5.30f, 0.0f, 0.10f, kSill);
+        for (int k = 1; k <= 4; ++k) {
+            const float u = a + 1.12f * static_cast<float>(k);
+            b.On(w, u - 0.03f, u + 0.03f, 3.90f, 5.30f, 0.06f, 0.09f, frame);
+        }
+        b.On(w, a, e, 4.58f, 4.64f, 0.06f, 0.095f, frame);
+    }
+}
+
+void DrainPipe(Builder& b, const Side& w, float u) {
+    b.On(w, u - 0.07f, u + 0.07f, 0.32f, 5.92f, 0.04f, 0.18f, kZinc);
+    for (float y : {1.0f, 2.6f, 4.2f, 5.5f}) b.On(w, u - 0.10f, u + 0.10f, y, y + 0.06f, 0.0f, 0.20f, kSteel);
+    b.On(w, u - 0.07f, u + 0.07f, 0.18f, 0.32f, 0.04f, 0.34f, kZinc);
+    b.On(w, u - 0.15f, u + 0.15f, 5.92f, 6.02f, 0.0f, 0.26f, kZinc);
+}
+
+void AirConditioner(Builder& b, const Side& w, float u, float y) {
+    const Float3 body{0.74f, 0.75f, 0.73f}, grille{0.15f, 0.16f, 0.17f};
+    b.On(w, u - 0.35f, u - 0.30f, y - 0.05f, y, 0.0f, 0.30f, kSteel);
+    b.On(w, u + 0.30f, u + 0.35f, y - 0.05f, y, 0.0f, 0.30f, kSteel);
+    b.On(w, u - 0.46f, u + 0.46f, y, y + 0.62f, 0.02f, 0.34f, body);
+    b.On(w, u - 0.38f, u + 0.14f, y + 0.07f, y + 0.55f, 0.34f, 0.355f, grille);
+    for (int k = 0; k < 4; ++k) {
+        const float h = y + 0.13f + 0.11f * static_cast<float>(k);
+        b.On(w, u - 0.38f, u + 0.14f, h, h + 0.02f, 0.355f, 0.37f, body);
+    }
+    b.On(w, u + 0.22f, u + 0.40f, y + 0.10f, y + 0.50f, 0.34f, 0.35f, kZinc);
+    b.On(w, u + 0.38f, u + 0.42f, y - 1.1f, y, 0.02f, 0.06f, kBlack);  // drain hose
+}
+
+void Cabinet(Builder& b, const Side& w, float u) {
+    const Float3 body{0.50f, 0.52f, 0.50f};
+    b.On(w, u - 0.34f, u + 0.34f, 0.75f, 1.85f, 0.0f, 0.22f, body);
+    b.On(w, u - 0.008f, u + 0.008f, 0.80f, 1.80f, 0.22f, 0.226f, kBlack);
+    b.On(w, u + 0.06f, u + 0.09f, 1.22f, 1.38f, 0.22f, 0.25f, kBlack);
+    b.On(w, u - 0.24f, u - 0.08f, 1.45f, 1.61f, 0.22f, 0.228f, kYellow);
+    b.On(w, u - 0.17f, u - 0.15f, 1.48f, 1.58f, 0.228f, 0.232f, kBlack);
+    b.On(w, u - 0.20f, u - 0.17f, 1.85f, 3.9f, 0.02f, 0.07f, kBlack);
+    b.On(w, u + 0.14f, u + 0.17f, 1.85f, 3.0f, 0.02f, 0.07f, kBlack);
+}
+
+void DangerSign(Builder& b, const Side& w, float u) {
+    b.On(w, u - 0.52f, u + 0.52f, 1.88f, 2.52f, 0.0f, 0.02f, kBlack);
+    b.On(w, u - 0.48f, u + 0.48f, 1.92f, 2.48f, 0.02f, 0.026f, kYellow);
+    b.On(w, u - 0.40f, u + 0.40f, 2.30f, 2.40f, 0.026f, 0.03f, kBlack);
+    float x = u - 0.38f;
+    for (int i = 0; i < 6; ++i) {  // lettering too small to read at a glance
+        const float wd = 0.07f + 0.02f * static_cast<float>(i % 3);
+        b.On(w, x, x + wd, 2.12f, 2.22f, 0.026f, 0.03f, kBlack);
+        x += wd + 0.05f;
+    }
+    b.On(w, u - 0.30f, u + 0.30f, 2.00f, 2.04f, 0.026f, 0.03f, kBlack);
+}
+
+void OuterWalls(Builder& b) {
+    const Side north{true, 30.0f, -1.0f}, south{true, -30.0f, 1.0f}, west{false, -40.0f, 1.0f}, east{false, 40.0f, -1.0f};
+    Windows(b, north, -36.0f, 9);
+    Windows(b, south, -36.0f, 9);
+    Windows(b, west, -24.0f, 6);
+    Windows(b, east, -24.0f, 6);
+
+    for (const Side& w : {north, south}) {
+        for (float u : {-35.4f, -19.4f, -3.4f, 12.6f, 28.6f}) DrainPipe(b, w, u);
+        b.On(w, -40.0f, 40.0f, 0.35f, 0.40f, 0.0f, 0.08f, kConcrete);
+    }
+    for (const Side& w : {west, east}) {
+        for (float u : {-23.4f, -7.4f, 8.6f, 24.6f}) DrainPipe(b, w, u);
+        b.On(w, -30.0f, 30.0f, 0.0f, 0.35f, 0.0f, 0.05f, kDarkTone);
+        b.On(w, -30.0f, 30.0f, 0.35f, 0.40f, 0.0f, 0.08f, kConcrete);
+    }
+
+    // barbed wire along the top
+    const Float3 wire{0.20f, 0.20f, 0.21f};
+    for (const Side& w : {north, south, west, east}) {
+        const float half = w.alongX ? 40.0f : 30.0f;
+        for (float u = -half; u <= half + 0.1f; u += 4.0f) b.On(w, u - 0.03f, u + 0.03f, 6.25f, 6.92f, -0.55f, -0.49f, kSteel);
+        for (int s = 0; s < 2; ++s) {
+            const float y = 6.52f + 0.30f * static_cast<float>(s);
+            b.On(w, -half, half, y, y + 0.016f, -0.528f, -0.512f, wire);
+            for (float u = -half + 0.5f + 0.6f * static_cast<float>(s); u < half; u += 1.2f) {
+                b.On(w, u, u + 0.018f, y - 0.05f, y + 0.066f, -0.529f, -0.511f, wire);
+                b.On(w, u - 0.045f, u + 0.063f, y - 0.001f, y + 0.017f, -0.529f, -0.511f, wire);
+            }
+        }
+    }
+
+    AirConditioner(b, north, -10.5f, 2.5f);
+    AirConditioner(b, north, 22.0f, 2.7f);
+    AirConditioner(b, south, -30.0f, 2.6f);
+    AirConditioner(b, south, 26.0f, 2.5f);
+    AirConditioner(b, west, -12.0f, 2.6f);
+    AirConditioner(b, east, -20.0f, 2.4f);
+    AirConditioner(b, east, 12.0f, 2.7f);
+    Cabinet(b, north, -33.0f);
+    Cabinet(b, south, 7.0f);
+    Cabinet(b, west, 13.0f);
+    Cabinet(b, east, -17.0f);
+    DangerSign(b, north, 0.0f);
+    DangerSign(b, south, -11.0f);
+    DangerSign(b, south, 18.0f);
+    DangerSign(b, west, -4.0f);
+    DangerSign(b, east, -4.0f);
+
+    for (float u : {-24.0f, -8.0f, 8.0f, 24.0f}) {
+        b.WallLamp(north, u, 0.0f, 4.5f, 0.6f);
+        b.WallLamp(south, u, 0.0f, 4.5f, 0.6f);
+        b.WallLamp(west, u, 0.38f, 4.5f, 0.6f);  // on the buttresses
+        b.WallLamp(east, u, 0.38f, 4.5f, 0.6f);
+    }
+}
+
+// The wall between the spawn yard and midfield.
+void Divider(Builder& b) {
+    const Side spawnSide{true, -16.0f, -1.0f}, midSide{true, -15.0f, 1.0f};
+    const float seg[4][2] = {{-40.0f, -24.0f}, {-19.0f, -3.0f}, {3.0f, 19.0f}, {24.0f, 40.0f}};
+    for (const Side& w : {spawnSide, midSide}) {
+        for (float x : {-34.0f, -28.0f, -13.0f, -8.0f, 8.0f, 13.0f, 28.0f, 34.0f}) {
+            b.On(w, x - 0.26f, x + 0.26f, 0.0f, 4.0f, 0.0f, 0.15f, kConcrete);
+            b.On(w, x - 0.32f, x + 0.32f, 0.0f, 0.34f, 0.0f, 0.21f, kDarkTone);
+        }
+        for (const auto& s : seg) b.On(w, s[0], s[1], 0.0f, 0.28f, 0.0f, 0.06f, kDarkTone);
+        for (float cx : {-21.5f, 0.0f, 21.5f}) {
+            b.On(w, cx - 0.2f, cx + 0.2f, 3.52f, 3.66f, 0.0f, 0.26f, kBlack);
+            b.On(w, cx - 0.16f, cx + 0.16f, 3.44f, 3.52f, 0.04f, 0.22f, kLamp);
+            b.m.lamps.push_back({b.At(w, cx, 3.3f, 0.42f), 4.0f, 0.55f});
+        }
+    }
+    for (float cx : {-21.5f, 0.0f, 21.5f}) b.Deco(cx - 2.35f, 3.62f, -16.0f, cx + 2.35f, 4.0f, -15.0f, kConcrete);
+
+    // painted directions on the spawn side
+    auto bar = [&](float u0, float u1, float y0, float y1) { b.On(spawnSide, u0, u1, y0, y1, 0.0f, 0.012f, kWhite); };
+    const float a = -10.4f;  // "A"
+    bar(a, a + 0.28f, 1.8f, 3.0f);
+    bar(a + 1.12f, a + 1.4f, 1.8f, 3.0f);
+    bar(a + 0.28f, a + 1.12f, 2.72f, 3.0f);
+    bar(a + 0.28f, a + 1.12f, 2.20f, 2.45f);
+    const float c = 9.0f;  // "B"
+    bar(c, c + 0.28f, 1.8f, 3.0f);
+    bar(c + 0.28f, c + 1.2f, 2.74f, 3.0f);
+    bar(c + 0.28f, c + 1.2f, 2.28f, 2.52f);
+    bar(c + 0.28f, c + 1.2f, 1.80f, 2.06f);
+    bar(c + 1.12f, c + 1.4f, 2.52f, 2.74f);
+    bar(c + 1.12f, c + 1.4f, 2.06f, 2.28f);
+    bar(-12.0f, -11.0f, 2.30f, 2.50f);  // arrows
+    bar(11.0f, 12.0f, 2.30f, 2.50f);
+    for (int k = 0; k < 4; ++k) {
+        const float o = 0.11f * static_cast<float>(k), h = 0.09f * static_cast<float>(k + 1);
+        bar(-12.44f + o, -12.33f + o, 2.4f - h, 2.4f + h);
+        bar(12.33f - o, 12.44f - o, 2.4f - h, 2.4f + h);
+    }
+    // torn posters
+    const float posterX[5] = {-31.0f, -16.5f, -5.6f, 15.5f, 31.5f};
+    const Float3 poster[5] = {{0.72f, 0.66f, 0.50f}, {0.56f, 0.20f, 0.16f}, {0.75f, 0.74f, 0.70f}, {0.20f, 0.36f, 0.48f}, {0.80f, 0.62f, 0.20f}};
+    for (int i = 0; i < 5; ++i) {
+        const float x = posterX[i];
+        bar(x - 0.02f, x - 0.01f, 1.0f, 1.01f);
+        b.On(spawnSide, x, x + 0.75f, 1.25f, 2.3f, 0.0f, 0.008f, poster[i]);
+        b.On(spawnSide, x + 0.08f, x + 0.67f, 2.02f, 2.18f, 0.008f, 0.01f, kBlack);
+        for (int k = 0; k < 4; ++k)
+            b.On(spawnSide, x + 0.1f, x + 0.45f + 0.05f * static_cast<float>((i + k) % 4), 1.42f + 0.13f * static_cast<float>(k),
+                 1.47f + 0.13f * static_cast<float>(k), 0.008f, 0.01f, kBlack);
+    }
+}
+
+void Warehouse(Builder& b, Rng& rng) {
+    const Float3 upright{0.18f, 0.26f, 0.44f}, shelf{0.42f, 0.44f, 0.46f}, tape{0.34f, 0.26f, 0.14f};
+    const Float3 card[3] = {{0.56f, 0.42f, 0.25f}, {0.48f, 0.36f, 0.22f}, {0.62f, 0.50f, 0.32f}};
+
+    // racks with cardboard along both side walls
+    for (int side = 0; side < 2; ++side) {
+        const float x0 = side == 0 ? -11.4f : 10.7f, x1 = x0 + 0.7f;
+        for (float z : {16.8f, 18.68f, 20.56f})
+            for (float x : {x0, x1 - 0.05f}) b.Deco(x, 0.0f, z, x + 0.05f, 2.2f, z + 0.05f, upright);
+        const float level[4] = {0.0f, 0.62f, 1.36f, 2.08f};
+        for (int l = 1; l < 4; ++l) b.Deco(x0, level[l] - 0.04f, 16.8f, x1, level[l], 20.61f, shelf);
+        for (int l = 0; l < 3; ++l) {
+            float z = 16.9f;
+            while (z < 20.1f) {
+                const float len = rng.Range(0.34f, 0.62f), h = rng.Range(0.24f, 0.54f), in = rng.Range(0.02f, 0.12f);
+                const float ze = std::min(z + len, 20.54f);
+                const Float3 c = card[rng.Int(3)];
+                if (rng.Next() > 0.14f) {
+                    b.Deco(x0 + in, level[l], z, x1 - in, level[l] + h, ze, c, render::kSurfCloth);
+                    const float mid = 0.5f * (z + ze);
+                    b.Deco(x0 + in - 0.006f, level[l] + h - 0.14f, mid - 0.04f, x1 - in + 0.006f, level[l] + h + 0.006f, mid + 0.04f, tape);
+                }
+                z = ze + rng.Range(0.03f, 0.16f);
+            }
+        }
+        b.Block(x0, 0.0f, 16.8f, x1, 2.1f, 20.6f);
+    }
+
+    // workbench with a tool board
+    b.Deco(4.0f, 0.84f, 16.62f, 6.6f, 0.92f, 17.35f, kWood);
+    for (float x : {4.05f, 6.47f})
+        for (float z : {16.66f, 17.23f}) b.Deco(x, 0.0f, z, x + 0.08f, 0.84f, z + 0.08f, kSteel);
+    b.Deco(5.6f, 0.45f, 16.66f, 6.45f, 0.84f, 17.28f, {0.24f, 0.30f, 0.40f});
+    b.Deco(5.7f, 0.68f, 17.28f, 6.35f, 0.71f, 17.31f, kZinc);
+    b.Deco(4.15f, 0.92f, 16.75f, 4.75f, 1.14f, 17.05f, kRed);
+    b.Deco(4.3f, 1.14f, 16.88f, 4.6f, 1.19f, 16.92f, kBlack);
+    b.Deco(5.0f, 0.92f, 16.9f, 5.5f, 0.95f, 16.97f, kZinc);
+    b.Deco(5.9f, 0.92f, 16.8f, 6.1f, 1.08f, 17.0f, kZinc);
+    b.Deco(4.2f, 1.35f, 16.60f, 6.4f, 2.25f, 16.63f, {0.30f, 0.22f, 0.14f}, render::kSurfWood);
+    for (int i = 0; i < 9; ++i) {
+        const float x = 4.34f + 0.23f * static_cast<float>(i), len = 0.28f + 0.09f * static_cast<float>((i * 3) % 4);
+        b.Deco(x, 2.06f - len, 16.63f, x + 0.05f, 2.06f, 16.66f, kZinc);
+        b.Deco(x - 0.025f, 2.02f, 16.63f, x + 0.075f, 2.10f, 16.665f, kBlack);
+    }
+    b.Block(4.0f, 0.0f, 16.62f, 6.6f, 0.92f, 17.35f);
+
+    // cable trays, the ventilation duct, extinguishers
+    b.Deco(-11.4f, 3.05f, 27.74f, 11.4f, 3.11f, 28.0f, kSteel);
+    b.Deco(11.14f, 3.05f, 16.6f, 11.4f, 3.11f, 27.74f, kSteel);
+    b.Deco(-11.4f, 3.11f, 27.80f, 11.4f, 3.16f, 27.86f, kBlack);
+    b.Deco(11.22f, 3.11f, 16.6f, 11.28f, 3.16f, 27.74f, kBlack);
+    b.Deco(-9.5f, 3.02f, 16.6f, -8.9f, 3.46f, 24.8f, {0.55f, 0.57f, 0.58f});
+    for (float z = 17.6f; z < 24.6f; z += 1.4f) {
+        b.Deco(-9.54f, 2.98f, z, -8.86f, 3.50f, z + 0.07f, kZinc);
+        b.Deco(-9.22f, 3.46f, z + 0.01f, -9.18f, 4.0f, z + 0.05f, kBlack);
+    }
+    for (const Float3& p : {Float3{-11.4f, 0.0f, 20.72f}, Float3{11.24f, 0.0f, 25.2f}}) {
+        b.Deco(p.x, 0.85f, p.z, p.x + 0.16f, 1.38f, p.z + 0.16f, kRed);
+        b.Deco(p.x + 0.05f, 1.38f, p.z + 0.05f, p.x + 0.11f, 1.47f, p.z + 0.11f, kBlack);
+        b.Deco(p.x + 0.02f, 1.47f, p.z + 0.03f, p.x + 0.14f, 1.50f, p.z + 0.07f, kBlack);
+    }
+
+    // the baked light of the ceiling lamps, plus one more under the mezzanine
+    for (int i = 0; i < 3; ++i) {
+        const float z = 19.0f + 3.5f * static_cast<float>(i) + 0.15f;
+        for (float x : {-6.0f, 0.0f, 6.0f}) b.m.lamps.push_back({{x, 3.18f, z}, 6.0f, 0.5f});
+    }
+    b.Deco(-0.5f, 2.18f, 26.28f, 0.5f, 2.25f, 26.52f, kBlack);
+    b.Deco(-0.45f, 2.14f, 26.31f, 0.45f, 2.18f, 26.49f, kLamp);
+    b.m.lamps.push_back({{0.0f, 2.0f, 26.4f}, 5.0f, 0.5f});
+
+    // outside of the front wall: roller shutter box, door frame, hall number
+    const Side front{true, 16.0f, -1.0f};
+    b.On(front, -2.3f, 2.3f, 3.30f, 3.78f, 0.0f, 0.30f, kZinc, render::kSurfRibbed);
+    b.On(front, -2.18f, -2.0f, 0.0f, 3.30f, 0.0f, 0.08f, kYellow);
+    b.On(front, 2.0f, 2.18f, 0.0f, 3.30f, 0.0f, 0.08f, kYellow);
+    for (float u : {-11.9f, 11.6f}) b.On(front, u, u + 0.3f, 0.0f, 4.0f, 0.0f, 0.14f, kConcrete);
+    auto digit = [&](float u0, float u1, float y0, float y1) { b.On(front, u0, u1, y0, y1, 0.0f, 0.012f, kWhite); };
+    // "03"
+    digit(-7.6f, -7.42f, 1.7f, 2.9f);
+    digit(-6.98f, -6.8f, 1.7f, 2.9f);
+    digit(-7.42f, -6.98f, 2.72f, 2.9f);
+    digit(-7.42f, -6.98f, 1.7f, 1.88f);
+    digit(-5.9f, -5.72f, 1.7f, 2.9f);
+    digit(-6.55f, -5.9f, 2.72f, 2.9f);
+    digit(-6.45f, -5.9f, 2.22f, 2.38f);
+    digit(-6.55f, -5.9f, 1.7f, 1.88f);
+    b.WallLamp(front, -3.2f, 0.0f, 3.5f, 0.45f);
+    b.WallLamp(front, 3.2f, 0.0f, 3.5f, 0.45f);
+}
+
+// Corrugated range sheds over the armory tables, with lamps hanging under the roof.
+void Sheds(Builder& b) {
+    const Float3 sheet{0.40f, 0.45f, 0.42f}, rust{0.44f, 0.30f, 0.22f};
+    for (float side : {-1.0f, 1.0f}) {
+        const float x0 = side < 0 ? -11.2f : 4.8f, x1 = x0 + 6.4f;
+        for (float x : {x0 + 0.15f, x1 - 0.15f})
+            for (float z : {-28.7f, -23.9f, -19.1f}) {
+                MapBox post{{x - 0.07f, 0.0f, z - 0.07f, x + 0.07f, 3.10f, z + 0.07f}, kSteel, true, false, false};
+                b.m.boxes.push_back(post);
+                b.Deco(x - 0.18f, 0.0f, z - 0.18f, x + 0.18f, 0.08f, z + 0.18f, kConcrete);
+            }
+        for (float x : {x0 + 0.15f, x1 - 0.15f}) b.Deco(x - 0.06f, 3.10f, -28.9f, x + 0.06f, 3.22f, -18.9f, kSteel);
+        for (float z = -28.7f; z < -19.0f; z += 1.6f) b.Deco(x0, 3.22f, z - 0.05f, x1, 3.30f, z + 0.05f, kSteel);
+        int i = 0;
+        for (float z = -29.0f; z < -18.9f; z += 1.26f, ++i) {  // roofing sheets, one patched with a rusty one
+            const bool odd = (i == 3 && side < 0) || (i == 5 && side > 0);
+            const float lift = (i % 2) * 0.012f;
+            b.Deco(x0 - 0.25f, 3.30f + lift, z, x1 + 0.25f, 3.335f + lift, std::min(z + 1.30f, -18.7f), odd ? rust : sheet, render::kSurfRibbed);
+        }
+        const float cx = 0.5f * (x0 + x1);
+        for (float z : {-27.0f, -21.0f}) {
+            b.Deco(cx - 0.015f, 2.86f, z - 0.015f, cx + 0.015f, 3.22f, z + 0.015f, kBlack);
+            b.Deco(cx - 0.45f, 2.78f, z - 0.11f, cx + 0.45f, 2.86f, z + 0.11f, kBlack);
+            b.Deco(cx - 0.40f, 2.745f, z - 0.08f, cx + 0.40f, 2.78f, z + 0.08f, kLamp);
+            b.m.lamps.push_back({{cx, 2.62f, z}, 4.6f, 0.55f});
+        }
+    }
+}
+
+void ContainerFittings(Builder& b) {
+    const size_t count = b.m.boxes.size();
+    const Float3 casting{0.16f, 0.17f, 0.18f}, id{0.86f, 0.86f, 0.82f};
+    for (size_t n = 0; n < count; ++n) {
+        const MapBox c = b.m.boxes[n];  // a copy: the list grows below
+        if (!c.solid || c.surface != render::kSurfRibbed || c.b.y0 > 0.01f) continue;
+        const Aabb& a = c.b;
+        const bool alongX = a.x1 - a.x0 >= a.z1 - a.z0;
+        const float h = a.y1;
+        for (int k = 0; k < 8; ++k) {
+            const float x = (k & 1) ? a.x1 - 0.13f : a.x0 - 0.05f, z = (k & 2) ? a.z1 - 0.13f : a.z0 - 0.05f;
+            const float y = (k & 4) ? h - 0.16f : 0.0f;
+            b.Deco(x, y, z, x + 0.18f, y + 0.18f, z + 0.18f, casting);
+        }
+        const float len = alongX ? a.x1 - a.x0 : a.z1 - a.z0;
+        const float start = alongX ? a.x0 : a.z0;
+        for (int s = 0; s < 2; ++s) {
+            const Side w{alongX, s == 0 ? (alongX ? a.z0 : a.x0) : (alongX ? a.z1 : a.x1), s == 0 ? -1.0f : 1.0f};
+            b.On(w, start + 0.13f, start + len - 0.13f, 0.0f, 0.13f, 0.0f, 0.03f, casting);
+            for (float f : {0.28f, 0.72f}) b.On(w, start + len * f - 0.24f, start + len * f + 0.24f, 0.02f, 0.11f, 0.03f, 0.036f, kBlack);
+            for (int row = 0; row < 2; ++row) {  // owner code and size code
+                float u = start + (s == 0 ? 0.35f : len - 1.45f);
+                for (int ch = 0; ch < (row == 0 ? 8 : 5); ++ch) {
+                    const float y = h - 0.46f - 0.22f * static_cast<float>(row);
+                    b.On(w, u, u + 0.085f, y, y + 0.035f, 0.0f, 0.008f, id);
+                    b.On(w, u, u + 0.085f, y + 0.11f, y + 0.145f, 0.0f, 0.008f, id);
+                    b.On(w, u + ((ch + row) % 2 ? 0.0f : 0.055f), u + ((ch + row) % 2 ? 0.03f : 0.085f), y, y + 0.145f, 0.0f, 0.008f, id);
+                    u += 0.12f + (ch == 3 ? 0.08f : 0.0f);
+                }
+            }
+        }
+        if (a.x0 == -3.0f && a.z0 == -3.0f) {  // a ladder up the middle container
+            const Side w{false, -3.0f, -1.0f};
+            for (float z : {-0.34f, 0.30f}) b.On(w, z, z + 0.05f, 0.15f, h + 0.45f, 0.07f, 0.12f, kZinc);
+            for (float y = 0.35f; y < h; y += 0.3f) b.On(w, -0.29f, 0.30f, y, y + 0.035f, 0.075f, 0.11f, kZinc);
+        }
+    }
+}
+
+void Weed(Builder& b, Rng& rng, float x, float z) {
+    const Float3 tone = rng.Next() < 0.6f ? Float3{0.22f, 0.32f, 0.12f} : Float3{0.44f, 0.40f, 0.18f};
+    const int blades = 5 + rng.Int(5);
+    for (int i = 0; i < blades; ++i) {
+        const float bx = x + rng.Range(-0.09f, 0.09f), bz = z + rng.Range(-0.09f, 0.09f);
+        const float h = rng.Range(0.09f, 0.27f);
+        b.Deco(bx, 0.0f, bz, bx + 0.011f, h, bz + 0.011f, tone, render::kSurfCloth);
+    }
+}
+
+// One bit of rubbish near a wall.
+void Litter(Builder& b, Rng& rng, float x, float z) {
+    switch (rng.Int(7)) {
+        case 0:
+        case 1: {  // rubble
+            const int n = 2 + rng.Int(4);
+            for (int i = 0; i < n; ++i) {
+                const float px = x + rng.Range(-0.18f, 0.18f), pz = z + rng.Range(-0.18f, 0.18f), s = rng.Range(0.025f, 0.10f);
+                const float g = 0.33f + 0.09f * static_cast<float>(rng.Int(3));  // few shades: few draw calls
+                b.Deco(px, 0.0f, pz, px + s, s * rng.Range(0.4f, 0.9f), pz + s * rng.Range(0.6f, 1.4f), {g, g, g * 0.97f}, render::kSurfConcrete);
+            }
+            break;
+        }
+        case 2:
+        case 3: Weed(b, rng, x, z); break;
+        case 4: {  // paper and card, flat on the ground
+            const float w = rng.Range(0.09f, 0.24f);
+            const Float3 c = rng.Next() < 0.5f ? Float3{0.70f, 0.69f, 0.64f} : Float3{0.44f, 0.34f, 0.20f};
+            const float y = 0.013f + rng.Range(0.0f, 0.004f);
+            b.Deco(x, 0.0f, z, x + w, y, z + w * rng.Range(0.5f, 0.9f), c, render::kSurfCloth);
+            break;
+        }
+        case 5: {  // a broken brick or two
+            const Float3 c{0.52f, 0.24f, 0.16f};
+            b.Deco(x, 0.0f, z, x + 0.22f, 0.065f, z + 0.10f, c, render::kSurfConcrete);
+            if (rng.Next() < 0.5f) b.Deco(x + 0.04f, 0.065f, z + 0.01f, x + 0.15f, 0.125f, z + 0.11f, c, render::kSurfConcrete);
+            break;
+        }
+        default: {  // tin can
+            b.Deco(x, 0.0f, z, x + 0.07f, 0.11f, z + 0.07f, rng.Next() < 0.5f ? kRed : kZinc);
+            break;
+        }
+    }
+}
+
+void Scatter(Builder& b, Rng& rng) {
+    // along the foot of the outer walls and the divider
+    for (float x = -39.3f; x < 39.0f; x += 1.15f) {
+        if (rng.Next() < 0.75f) Litter(b, rng, x + rng.Range(-0.3f, 0.3f), 29.45f + rng.Range(-0.25f, 0.3f));
+        if (rng.Next() < 0.75f) Litter(b, rng, x + rng.Range(-0.3f, 0.3f), -29.75f + rng.Range(0.0f, 0.4f));
+        const bool door = std::fabs(x) < 3.2f || std::fabs(std::fabs(x) - 21.5f) < 3.2f;
+        if (!door && rng.Next() < 0.5f) Litter(b, rng, x, -16.45f + rng.Range(-0.2f, 0.15f));
+        if (!door && rng.Next() < 0.5f) Litter(b, rng, x, -14.85f + rng.Range(0.0f, 0.3f));
+    }
+    for (float z = -29.3f; z < 29.0f; z += 1.15f) {
+        if (rng.Next() < 0.75f) Litter(b, rng, -39.6f + rng.Range(0.0f, 0.35f), z);
+        if (rng.Next() < 0.75f) Litter(b, rng, 39.3f + rng.Range(0.0f, 0.3f), z);
+    }
+    // round the containers and along the warehouse
+    const size_t count = b.m.boxes.size();
+    for (size_t n = 0; n < count; ++n) {
+        const MapBox c = b.m.boxes[n];
+        if (!c.solid || c.surface != render::kSurfRibbed || c.b.y0 > 0.01f) continue;
+        for (float x = c.b.x0; x < c.b.x1; x += 0.95f) {
+            if (rng.Next() < 0.4f) Litter(b, rng, x, c.b.z0 - 0.3f);
+            if (rng.Next() < 0.4f) Litter(b, rng, x, c.b.z1 + 0.18f);
+        }
+        for (float z = c.b.z0; z < c.b.z1; z += 0.95f) {
+            if (rng.Next() < 0.4f) Litter(b, rng, c.b.x0 - 0.3f, z);
+            if (rng.Next() < 0.4f) Litter(b, rng, c.b.x1 + 0.18f, z);
+        }
+    }
+    for (float x = -11.6f; x < 11.6f; x += 1.0f) {
+        if (std::fabs(x) > 2.3f && rng.Next() < 0.45f) Litter(b, rng, x, 15.65f);
+        if (rng.Next() < 0.45f) Litter(b, rng, x, 28.75f);
+    }
+    // loose stones all over the yard
+    for (int i = 0; i < 160; ++i) {
+        const float x = rng.Range(-38.0f, 38.0f), z = rng.Range(-28.0f, 28.0f), s = rng.Range(0.02f, 0.06f);
+        const float g = 0.33f + 0.09f * static_cast<float>(rng.Int(3));
+        b.Deco(x, 0.0f, z, x + s, s * 0.6f, z + s * rng.Range(0.6f, 1.3f), {g, g, g * 0.96f}, render::kSurfConcrete);
+    }
+}
+
+void Props(Builder& b) {
+    auto cone = [&](float x, float z) {
+        b.Deco(x - 0.21f, 0.0f, z - 0.21f, x + 0.21f, 0.045f, z + 0.21f, kBlack);
+        b.Deco(x - 0.13f, 0.045f, z - 0.13f, x + 0.13f, 0.21f, z + 0.13f, kOrange);
+        b.Deco(x - 0.10f, 0.21f, z - 0.10f, x + 0.10f, 0.34f, z + 0.10f, kWhite);
+        b.Deco(x - 0.073f, 0.34f, z - 0.073f, x + 0.073f, 0.48f, z + 0.073f, kOrange);
+        b.Deco(x - 0.045f, 0.48f, z - 0.045f, x + 0.045f, 0.62f, z + 0.045f, kOrange);
+    };
+    cone(-28.6f, 8.8f);
+    cone(-31.2f, 8.5f);
+    cone(29.3f, -11.2f);
+    cone(29.3f, -9.0f);
+    cone(-18.3f, 13.9f);
+    cone(34.8f, -10.6f);
+
+    auto spool = [&](float x, float z) {  // a cable drum standing on its rims
+        for (float o : {-0.46f, 0.38f}) {
+            b.Deco(x - 0.52f, 0.24f, z + o, x + 0.52f, 0.80f, z + o + 0.08f, kWood);
+            b.Deco(x - 0.28f, 0.0f, z + o + 0.002f, x + 0.28f, 1.04f, z + o + 0.078f, kWood);
+            b.Deco(x - 0.42f, 0.10f, z + o + 0.001f, x + 0.42f, 0.94f, z + o + 0.079f, kWood);
+            b.Deco(x - 0.07f, 0.45f, z + o - 0.015f, x + 0.07f, 0.59f, z + o + 0.095f, kSteel);
+        }
+        b.Deco(x - 0.30f, 0.22f, z - 0.38f, x + 0.30f, 0.82f, z + 0.38f, kBlack);
+        b.Block(x - 0.52f, 0.0f, z - 0.46f, x + 0.52f, 1.0f, z + 0.46f);
+    };
+    spool(-17.0f, 28.0f);
+    spool(21.0f, 29.0f);
+
+    // tarpaulin thrown over the big crate on site A
+    const Float3 tarp{0.20f, 0.32f, 0.42f};
+    b.Deco(-34.12f, 1.50f, 11.88f, -31.7f, 1.56f, 15.12f, tarp, render::kSurfCloth);
+    b.Deco(-34.12f, 0.75f, 11.88f, -34.04f, 1.50f, 13.5f, tarp, render::kSurfCloth);
+    b.Deco(-34.12f, 1.15f, 13.5f, -34.04f, 1.50f, 15.12f, tarp, render::kSurfCloth);
+    b.Deco(-34.04f, 1.05f, 11.88f, -32.6f, 1.50f, 11.96f, tarp, render::kSurfCloth);
+    b.Deco(-32.6f, 1.25f, 11.88f, -31.7f, 1.50f, 11.96f, tarp, render::kSurfCloth);
+}
+
+// The town behind the walls.
+void Backdrop(Builder& b, Rng& rng) {
+    const Float3 facade[5] = {{0.62f, 0.54f, 0.46f}, {0.46f, 0.49f, 0.55f}, {0.56f, 0.38f, 0.30f}, {0.66f, 0.62f, 0.52f}, {0.40f, 0.44f, 0.44f}};
+    const Float3 roof{0.22f, 0.22f, 0.24f};
+    for (int side = 0; side < 4; ++side) {
+        const bool alongX = side < 2;
+        const float near = side == 0 ? 60.0f : (side == 1 ? -60.0f : (side == 2 ? 68.0f : -68.0f));
+        const float dir = (side % 2 == 0) ? 1.0f : -1.0f;
+        const float half = alongX ? 76.0f : 56.0f;
+        float u = -half;
+        while (u < half) {
+            const float w = rng.Range(8.0f, 17.0f), h = rng.Range(7.0f, 19.0f), back = rng.Range(0.0f, 6.0f), depth = rng.Range(7.0f, 11.0f);
+            const float a = near + dir * back, e = a + dir * depth;
+            const float lo = std::min(a, e), hi = std::max(a, e);
+            const Float3 c = facade[rng.Int(5)];
+            auto put = [&](float u0, float u1, float y0, float y1, float v0, float v1, Float3 col, int surf) {
+                if (alongX)
+                    b.Deco(u0, y0, v0, u1, y1, v1, col, surf);
+                else
+                    b.Deco(v0, y0, u0, v1, y1, u1, col, surf);
+            };
+            put(u, u + w, 0.0f, h, lo, hi, c, render::kSurfFacade);
+            put(u - 0.25f, u + w + 0.25f, h, h + 0.45f, lo - 0.25f, hi + 0.25f, roof, render::kSurfConcrete);
+            const float ux = u + rng.Range(1.0f, w - 3.5f), vz = lo + rng.Range(1.0f, depth - 3.0f);
+            put(ux, ux + 2.4f, h + 0.45f, h + 1.8f, vz, vz + 1.8f, kZinc, render::kSurfPaint);
+            put(ux + 3.0f, ux + 3.08f, h + 0.45f, h + rng.Range(2.6f, 4.8f), vz, vz + 0.08f, kBlack, render::kSurfPaint);
+            u += w + rng.Range(0.6f, 3.0f);
+        }
+    }
+    auto chimney = [&](float x, float z, float h) {
+        for (int i = 0; i * 4.0f < h; ++i) {
+            const float y = 4.0f * static_cast<float>(i), r = 1.5f - 0.05f * static_cast<float>(i);
+            b.Deco(x - r, y, z - r, x + r, y + 4.0f, z + r, i % 2 ? Float3{0.80f, 0.79f, 0.76f} : Float3{0.58f, 0.18f, 0.14f}, render::kSurfConcrete);
+        }
+    };
+    chimney(-31.0f, 80.0f, 36.0f);
+    chimney(46.0f, -84.0f, 30.0f);
+
+    // water tower between the east wall and the houses
+    for (float x : {53.0f, 57.0f})
+        for (float z : {34.0f, 38.0f}) b.Deco(x - 0.2f, 0.0f, z - 0.2f, x + 0.2f, 11.0f, z + 0.2f, kSteel);
+    for (float y : {4.0f, 8.0f}) {
+        b.Deco(53.0f, y, 33.9f, 57.0f, y + 0.18f, 34.1f, kSteel);
+        b.Deco(53.0f, y, 37.9f, 57.0f, y + 0.18f, 38.1f, kSteel);
+    }
+    b.Deco(52.2f, 11.0f, 33.2f, 57.8f, 14.6f, 38.8f, {0.52f, 0.54f, 0.52f}, render::kSurfRibbed);
+    b.Deco(52.8f, 14.6f, 33.8f, 57.2f, 15.4f, 38.2f, roof);
+
+    // power poles and sagging-free wires along both sides
+    for (float x : {-44.0f, 44.0f}) {
+        for (float z = -32.0f; z <= 32.1f; z += 16.0f) {
+            b.Deco(x - 0.14f, 0.0f, z - 0.14f, x + 0.14f, 9.4f, z + 0.14f, {0.28f, 0.20f, 0.13f}, render::kSurfWood);
+            b.Deco(x - 0.9f, 8.8f, z - 0.07f, x + 0.9f, 8.95f, z + 0.07f, {0.28f, 0.20f, 0.13f}, render::kSurfWood);
+        }
+        for (float o : {-0.75f, 0.0f, 0.75f}) b.Deco(x + o, 9.0f, -32.0f, x + o + 0.035f, 9.035f, 32.0f, kBlack);
+    }
+}
+
+bool Near(const Float3& a, const Float3& b) {
+    return std::fabs(a.x - b.x) < 0.006f && std::fabs(a.y - b.y) < 0.006f && std::fabs(a.z - b.z) < 0.006f;
+}
+
+Float3 Scale(const Float3& c, float k) { return {c.x * k, c.y * k, c.z * k}; }
+
+// Boxes without an explicit material get one from their colour.
+int SurfaceFor(const Float3& c) {
+    const Float3 table{0.36f, 0.30f, 0.24f}, sand{0.66f, 0.58f, 0.40f};
+    const Float3 concrete[] = {kWallTone, Scale(kWallTone, 0.86f), kDarkTone, Scale(kDarkTone, 1.3f), kConcrete, Scale(kConcrete, 0.8f),
+                               Scale(kConcrete, 0.85f), kSill, {0.58f, 0.58f, 0.57f}, {0.46f, 0.48f, 0.44f}};
+    const Float3 brick[] = {{0.55f, 0.30f, 0.22f}, {0.58f, 0.36f, 0.27f}};
+    const Float3 wood[] = {kWood, Scale(kWood, 0.62f), Scale(kWood, 0.9f), {0.58f, 0.50f, 0.36f}, table, Scale(table, 1.35f),
+                           {0.28f, 0.20f, 0.12f}};
+    const Float3 cloth[] = {sand, Scale(sand, 0.72f), {0.08f, 0.08f, 0.09f}};
+    const Float3 glass[] = {{0.10f, 0.15f, 0.22f}, {0.12f, 0.17f, 0.24f}, {0.10f, 0.14f, 0.19f}, {0.25f, 0.38f, 0.50f}};
+    for (const Float3& k : concrete)
+        if (Near(c, k)) return render::kSurfConcrete;
+    for (const Float3& k : brick)
+        if (Near(c, k)) return render::kSurfBrick;
+    for (const Float3& k : wood)
+        if (Near(c, k)) return render::kSurfWood;
+    for (const Float3& k : cloth)
+        if (Near(c, k)) return render::kSurfCloth;
+    for (const Float3& k : glass)
+        if (Near(c, k)) return render::kSurfGlass;
+    return render::kSurfPaint;
+}
+
+void Classify(Map& m) {
+    for (MapBox& b : m.boxes) {
+        if (Near(b.color, kLamp) || Near(b.color, {1.0f, 0.95f, 0.78f})) {
+            b.surface = render::kSurfGlow;
+            b.glow = true;
+            continue;
+        }
+        if (b.surface) continue;
+        const bool ground = b.b.x1 - b.b.x0 > 100.0f && b.b.y1 <= 0.001f;
+        const bool mark = b.b.y1 <= 0.055f && b.b.y0 >= -0.001f;
+        b.surface = (ground || mark) ? render::kSurfGround : SurfaceFor(b.color);
+    }
+}
+
+}  // namespace
+
+void DressYard(Map& m) {
+    Builder b{m};
+    Rng rng;
+    OuterWalls(b);
+    Divider(b);
+    Warehouse(b, rng);
+    Sheds(b);
+    ContainerFittings(b);
+    Scatter(b, rng);
+    Props(b);
+    Backdrop(b, rng);
+    Classify(m);
+}
+
+}  // namespace game

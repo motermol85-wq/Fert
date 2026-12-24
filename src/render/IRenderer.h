@@ -35,6 +35,28 @@ struct MeshVertex {
     float mat;
 };
 
+// Procedural look of a surface (the shader draws joints, bricks, ribs, grain...).
+enum Surface : int {
+    kSurfPlain = 0, kSurfConcrete = 1, kSurfBrick = 2, kSurfRibbed = 3, kSurfWood = 4, kSurfGround = 5,
+    kSurfPaint = 6, kSurfCloth = 7, kSurfGlass = 8, kSurfGlow = 9, kSurfWeapon = 10, kSurfFacade = 11
+};
+
+// Full screen "body camera" processing of the 3D picture (the HUD is drawn on top, untouched).
+struct PostFx {
+    bool enabled = false;
+    float sceneScale = 1.0f;  // 3D resolution relative to the surface
+    float time = 0.0f;
+    float distortion = 0.0f;  // wide-angle barrel distortion
+    float chroma = 0.0f;      // colour fringing toward the edges
+    float grain = 0.0f;       // sensor noise
+    float vignette = 0.0f;
+    float scan = 0.0f;        // scan lines
+    float bloom = 0.0f;
+    float hurt = 0.0f;        // signal tearing after a hit
+    float skew = 0.0f;        // rolling shutter lean while turning
+    float motionX = 0.0f, motionY = 0.0f;  // motion blur, in screen widths / heights
+};
+
 // HWND on Windows, ANativeWindow* on Android.
 struct NativeWindow {
     void* handle = nullptr;
@@ -104,6 +126,28 @@ public:
         (void)view; (void)proj; (void)eye;
     }
     virtual void ClearDepth() {}
+    // Post processing for the frame that is about to begin. False: not supported (draw overlays by hand).
+    virtual bool SetPostFx(const PostFx& fx) { (void)fx; return false; }
+    // Applies the post processing; everything drawn afterwards goes straight to the screen.
+    virtual void EndScene() {}
+    // A full procedural sky (gradient, sun, clouds) behind everything already drawn. False: not supported.
+    virtual bool DrawSkyDome(const Float3& forward, const Float3& right, const Float3& up, float tanX, float tanY, float time) {
+        (void)forward; (void)right; (void)up; (void)tanX; (void)tanY; (void)time;
+        return false;
+    }
+    virtual bool HasSkyDome() const { return false; }
+    // Baked lighting of the static level: RGBA8, R = sun visibility, G = ambient occlusion, B = lamp light.
+    // Meshes drawn with `lit` carry their texel position in MeshVertex::mat as u + 2048 * v.
+    virtual bool SetLightmap(const uint8_t* rgba, int width, int height) {
+        (void)rgba; (void)width; (void)height;
+        return false;
+    }
+    virtual void SetBakedShadows(bool enabled) { (void)enabled; }
+    virtual void SetSurface(int surface, bool lit = false) { (void)surface; (void)lit; }
+    // Light reaching a moving object: sun visibility 0..1 and ambient factor.
+    virtual void SetProbe(float sun, float ambient) { (void)sun; (void)ambient; }
+    // A short lived point light (muzzle flash, explosion). radius 0 switches it off.
+    virtual void SetFlashLight(const Float3& pos, const Float3& color, float radius) { (void)pos; (void)color; (void)radius; }
     virtual int Width() const { return 0; }
     virtual int Height() const { return 0; }
 };

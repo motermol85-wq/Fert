@@ -11,6 +11,7 @@ void* lib() { static void* l = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL); re
 template <class F> F fn(const char* n) { return reinterpret_cast<F>(dlsym(lib(), n)); }
 }
 extern "C" {
+void* shim_eglGetProcAddress(const char* n) { return reinterpret_cast<void*>(fn<void* (*)(const char*)>("eglGetProcAddress")(n)); }
 H shim_eglGetDisplay(H) {
     auto gp = fn<void* (*)(const char*)>("eglGetProcAddress");
     auto g = reinterpret_cast<H (*)(U, void*, const I*)>(gp("eglGetPlatformDisplayEXT"));

@@ -35,11 +35,20 @@ public:
     bool fxSurf_ = false;
     void SetOccluders(const float (*boxes)[6], int count) override;
     void SetBrightness(float b) override;
-    void SetInteriors(const float (*regions)[4], int count) override;
+    bool SetPostFx(const PostFx& fx) override;
+    void EndScene() override;
+    bool HasSkyDome() const override { return progSky_ != 0; }
+    bool DrawSkyDome(const Float3& forward, const Float3& right, const Float3& up, float tanX, float tanY, float time) override;
+    bool SetLightmap(const uint8_t* rgba, int width, int height) override;
+    void SetBakedShadows(bool enabled) override;
+    void SetSurface(int surface, bool lit = false) override;
+    void SetProbe(float sun, float ambient) override;
+    void SetFlashLight(const Float3& pos, const Float3& color, float radius) override;
     void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) override;
     void ClearDepth() override;
-    int Width() const override { return width_; }
-    int Height() const override { return height_; }
+    // size of whatever is being drawn into right now (the offscreen scene, then the screen)
+    int Width() const override { return sceneActive_ ? sceneW_ : width_; }
+    int Height() const override { return sceneActive_ ? sceneH_ : height_; }
 
 private:
     void Shutdown();
@@ -51,6 +60,24 @@ private:
     void EnterBlend(Blend mode);
     void FlushRects();
     void DrawIndexed(const Mat4& world, const Float3 colors[3]);
+    void UploadSurface(bool force);
+    bool EnsureScene(int w, int h);
+    void DropScene();
+
+    // offscreen scene for the body camera processing
+    PostFx postFx_{};
+    GLuint progPost_ = 0, progSky_ = 0, fbo_ = 0, sceneTex_ = 0, sceneDepth_ = 0, lmTex_ = 0;
+    int sceneW_ = 0, sceneH_ = 0, lmW_ = 0, lmH_ = 0;
+    bool sceneActive_ = false, postBroken_ = false, baked_ = true;
+    static constexpr int kPostUniforms = 14;
+    GLint post_[kPostUniforms] = {};
+    GLint skyF_ = -1, skyR_ = -1, skyU_ = -1, skyTan_ = -1, skyTime_ = -1, skyExp_ = -1, skyDepth_ = -1;
+    GLint uLit_ = -1, uSurf_ = -1, uBaked_ = -1, uProbe_ = -1, uLmInv_ = -1, uFlashPos_ = -1, uFlashCol_ = -1, uFlashR_ = -1;
+    int surf_ = 0, surfSent_ = -1, litSent_ = -1;
+    bool lit_ = false;
+    float probe_[2] = {1.0f, 1.0f}, probeSent_[2] = {-1.0f, -1.0f};
+    Float3 flashPos_{0, 0, 0}, flashCol_{0, 0, 0};
+    float flashR_ = 0.0f;
 
     void* window_ = nullptr;
     EGLDisplay display_ = EGL_NO_DISPLAY;
@@ -71,7 +98,6 @@ private:
     Float3 camRight_{1, 0, 0}, camUp_{0, 1, 0};
     int fxBlend_ = -1;
     GLint uBMin_ = -1, uBMax_ = -1, uBoxN_ = -1, uExposure_ = -1;
-    float shade_[8] = {1, 1, -1, -1, 1, 1, -1, -1};  // two interior regions; empty by default
 
     struct GpuMesh {
         GLuint vao = 0, vbo = 0, ibo = 0;
@@ -82,8 +108,8 @@ private:
     GLuint vbo2d_ = 0;
 
     GLuint prog3d_ = 0, prog2d_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0, vao2d_ = 0;
-    GLint uWorld_ = -1, uVP_ = -1, uNormal_ = -1, uColor_ = -1, uGrid_ = -1, uEye_ = -1;
-    GLint uUnlit_ = -1, uAlpha_ = -1, uShade_ = -1;
+    GLint uWorld_ = -1, uVP_ = -1, uNormal_ = -1, uColor_ = -1, uEye_ = -1;
+    GLint uUnlit_ = -1, uAlpha_ = -1;
     GLint uScreen_ = -1;
     Mat4 viewProj_{};
     Float3 eye_{0, 0, 0};

@@ -40,7 +40,34 @@ typedef unsigned char GLboolean; typedef char GLchar; typedef ptrdiff_t GLsizeip
 #define GL_ONE 1
 #define GL_KEEP 0x1E00
 #define GL_INCR 0x1E02
+#define GL_TEXTURE_2D 0x0DE1
+#define GL_TEXTURE0 0x84C0
+#define GL_TEXTURE_MIN_FILTER 0x2801
+#define GL_TEXTURE_MAG_FILTER 0x2800
+#define GL_TEXTURE_WRAP_S 0x2802
+#define GL_TEXTURE_WRAP_T 0x2803
+#define GL_CLAMP_TO_EDGE 0x812F
+#define GL_LINEAR 0x2601
+#define GL_LINEAR_MIPMAP_NEAREST 0x2701
+#define GL_RGBA8 0x8058
+#define GL_FRAMEBUFFER 0x8D40
+#define GL_RENDERBUFFER 0x8D41
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
+#define GL_DEPTH24_STENCIL8 0x88F0
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#define GL_MAX_SAMPLES 0x8D57
+#define GL_EXTENSIONS 0x1F03
 extern "C" {
+void glGenTextures(GLsizei, GLuint*); void glBindTexture(GLenum, GLuint); void glActiveTexture(GLenum);
+void glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*); void glTexParameteri(GLenum, GLenum, GLint);
+void glGenerateMipmap(GLenum); void glDeleteTextures(GLsizei, const GLuint*);
+void glGenFramebuffers(GLsizei, GLuint*); void glBindFramebuffer(GLenum, GLuint); void glDeleteFramebuffers(GLsizei, const GLuint*);
+void glFramebufferTexture2D(GLenum, GLenum, GLenum, GLuint, GLint); GLenum glCheckFramebufferStatus(GLenum);
+void glGenRenderbuffers(GLsizei, GLuint*); void glBindRenderbuffer(GLenum, GLuint); void glDeleteRenderbuffers(GLsizei, const GLuint*);
+void glRenderbufferStorage(GLenum, GLenum, GLsizei, GLsizei); void glFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint);
+void glInvalidateFramebuffer(GLenum, GLsizei, const GLenum*); void glGetIntegerv(GLenum, GLint*);
 void glAttachShader(GLuint, GLuint); void glBindBuffer(GLenum, GLuint); void glBindVertexArray(GLuint);
 void glBlendFunc(GLenum, GLenum); void glBufferData(GLenum, GLsizeiptr, const void*, GLenum); void glClear(GLbitfield);
 void glClearColor(GLfloat, GLfloat, GLfloat, GLfloat); void glClearDepthf(GLfloat); void glClearStencil(GLint);

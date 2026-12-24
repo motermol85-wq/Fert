@@ -38,6 +38,7 @@ typedef void* EGLNativeDisplayType; typedef int EGLint; typedef unsigned EGLBool
 #define eglSwapInterval shim_eglSwapInterval
 #define eglTerminate shim_eglTerminate
 #define eglGetError shim_eglGetError
+#define eglGetProcAddress shim_eglGetProcAddress
 extern "C" {
 EGLBoolean eglChooseConfig(EGLDisplay, const EGLint*, EGLConfig*, EGLint, EGLint*);
 EGLContext eglCreateContext(EGLDisplay, EGLConfig, EGLContext, const EGLint*);
@@ -47,4 +48,6 @@ EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint, EGLint*); EGLDispla
 EGLBoolean eglInitialize(EGLDisplay, EGLint*, EGLint*); EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
 EGLBoolean eglQuerySurface(EGLDisplay, EGLSurface, EGLint, EGLint*); EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
 EGLBoolean eglSwapInterval(EGLDisplay, EGLint); EGLBoolean eglTerminate(EGLDisplay); EGLint eglGetError();
+typedef void (*__eglMustCastToProperFunctionPointerType)(void);
+__eglMustCastToProperFunctionPointerType eglGetProcAddress(const char*);
 }

@@ -1,5 +1,7 @@
 #include "game/Map.h"
 
+#include "render/IRenderer.h"
+
 namespace game {
 
 namespace {
@@ -30,23 +32,11 @@ Map BuildHarborYard() {
     };
     auto paint = [&](float x0, float z0, float x1, float z1, Float3 c) { deco(x0, 0.0f, z0, x1, 0.02f, z1, c); };
 
-    // shipping container with corrugation ribs, door end and roof rim
+    // shipping container: ribbed steel walls (drawn by the material), door end and roof rim
     auto container = [&](float x0, float z0, float x1, float z1, float h, Float3 c) {
         box(x0, z0, x1, z1, h, c);
-        const Float3 rib = Mul(c, 0.78f);
+        m.boxes.back().surface = render::kSurfRibbed;
         const bool alongX = (x1 - x0) >= (z1 - z0);
-        const float len = alongX ? x1 - x0 : z1 - z0;
-        const int n = static_cast<int>(len / 0.5f);
-        for (int i = 1; i < n; ++i) {
-            const float t = 0.5f * static_cast<float>(i);
-            if (alongX) {
-                deco(x0 + t, 0.12f, z0 - 0.045f, x0 + t + 0.07f, h - 0.1f, z0, rib);
-                deco(x0 + t, 0.12f, z1, x0 + t + 0.07f, h - 0.1f, z1 + 0.045f, rib);
-            } else {
-                deco(x0 - 0.045f, 0.12f, z0 + t, x0, h - 0.1f, z0 + t + 0.07f, rib);
-                deco(x1, 0.12f, z0 + t, x1 + 0.045f, h - 0.1f, z0 + t + 0.07f, rib);
-            }
-        }
         deco(x0 - 0.03f, h - 0.1f, z0 - 0.03f, x1 + 0.03f, h + 0.06f, z1 + 0.03f, Mul(c, 0.6f));  // roof rim
         // door end with two locking bars
         if (alongX) {
@@ -118,17 +108,21 @@ Map BuildHarborYard() {
     deco(-41, 0.0f, -30.03f, 41, 0.35f, -29.95f, dark);  // dado stripe
     deco(-41, 0.0f, 29.95f, 41, 0.35f, 30.03f, dark);
     const Float3 stackC[5] = {red, blue, green, yellow, {0.45f, 0.45f, 0.48f}};
+    auto stack = [&](float x0, float y0, float z0, float x1, float y1, float z1, Float3 c) {
+        deco(x0, y0, z0, x1, y1, z1, c);
+        m.boxes.back().surface = render::kSurfRibbed;
+    };
     for (int i = 0; i < 7; ++i) {  // container stacks outside (backdrop)
         const float x = -38.0f + 12.0f * static_cast<float>(i);
-        deco(x, 0.0f, 36.0f, x + 6.0f, 2.6f, 38.5f, stackC[i % 5]);
-        deco(x + 1.0f, 2.6f, 36.0f, x + 7.0f, 5.2f, 38.5f, stackC[(i + 2) % 5]);
-        deco(x, 0.0f, -40.0f, x + 6.0f, 2.6f, -37.5f, stackC[(i + 1) % 5]);
-        deco(x + 2.0f, 2.6f, -40.0f, x + 8.0f, 5.2f, -37.5f, stackC[(i + 3) % 5]);
+        stack(x, 0.0f, 36.0f, x + 6.0f, 2.6f, 38.5f, stackC[i % 5]);
+        stack(x + 1.0f, 2.6f, 36.0f, x + 7.0f, 5.2f, 38.5f, stackC[(i + 2) % 5]);
+        stack(x, 0.0f, -40.0f, x + 6.0f, 2.6f, -37.5f, stackC[(i + 1) % 5]);
+        stack(x + 2.0f, 2.6f, -40.0f, x + 8.0f, 5.2f, -37.5f, stackC[(i + 3) % 5]);
     }
     for (int i = 0; i < 5; ++i) {
         const float z = -28.0f + 14.0f * static_cast<float>(i);
-        deco(46.0f, 0.0f, z, 48.5f, 2.6f, z + 6.0f, stackC[i % 5]);
-        deco(-48.5f, 0.0f, z + 2.0f, -46.0f, 2.6f, z + 8.0f, stackC[(i + 2) % 5]);
+        stack(46.0f, 0.0f, z, 48.5f, 2.6f, z + 6.0f, stackC[i % 5]);
+        stack(-48.5f, 0.0f, z + 2.0f, -46.0f, 2.6f, z + 8.0f, stackC[(i + 2) % 5]);
     }
     // gantry crane behind the east wall
     deco(52.0f, 0.0f, -14.0f, 53.2f, 26.0f, -12.8f, steel);
@@ -137,10 +131,11 @@ Map BuildHarborYard() {
     deco(49.0f, 22.5f, -3.0f, 56.0f, 26.0f, 3.0f, {0.85f, 0.55f, 0.15f});
 
     // ---------------- spawn / midfield divider with three doorways
-    box(-40, -16, -24, -15, 4, dark, 0.0f, true);
-    box(-19, -16, -3, -15, 4, dark, 0.0f, true);
-    box(3, -16, 19, -15, 4, dark, 0.0f, true);
-    box(24, -16, 40, -15, 4, dark, 0.0f, true);
+    const Float3 brick{0.55f, 0.30f, 0.22f};
+    box(-40, -16, -24, -15, 4, brick, 0.0f, true);
+    box(-19, -16, -3, -15, 4, brick, 0.0f, true);
+    box(3, -16, 19, -15, 4, brick, 0.0f, true);
+    box(24, -16, 40, -15, 4, brick, 0.0f, true);
     for (int i = 0; i < 4; ++i) {  // door frames
         const float xs[4] = {-24.0f, -19.0f, -3.0f, 3.0f};
         deco(xs[i] - 0.15f, 0.0f, -16.15f, xs[i] + 0.15f, 4.0f, -14.85f, steel);
@@ -155,9 +150,18 @@ Map BuildHarborYard() {
     for (float tz : tableZ)
         for (float tx : tableX) {
             box(tx - 2.1f, tz - 0.7f, tx + 2.1f, tz + 0.7f, 0.9f, table);
-            deco(tx - 2.2f, 0.88f, tz - 0.8f, tx + 2.2f, 0.94f, tz + 0.8f, Mul(table, 1.35f));  // table top
-            deco(tx - 2.0f, 0.0f, tz - 0.6f, tx - 1.9f, 0.88f, tz - 0.5f, steel);
-            deco(tx + 1.9f, 0.0f, tz + 0.5f, tx + 2.0f, 0.88f, tz + 0.6f, steel);
+            m.boxes.back().invisible = true;
+            deco(tx - 2.2f, 0.84f, tz - 0.8f, tx + 2.2f, 0.94f, tz + 0.8f, Mul(table, 1.35f));  // table top
+            deco(tx - 2.05f, 0.24f, tz - 0.62f, tx + 2.05f, 0.28f, tz + 0.62f, table);          // lower shelf
+            for (float lx : {-2.02f, 0.0f, 1.94f})
+                for (float lz : {-0.66f, 0.58f}) deco(tx + lx, 0.0f, tz + lz, tx + lx + 0.08f, 0.84f, tz + lz + 0.08f, steel);
+            const Float3 ammo{0.22f, 0.28f, 0.16f};
+            for (int k = 0; k < 4; ++k) {  // ammunition cans on the lower shelf
+                const float ax = tx - 1.75f + 1.05f * static_cast<float>(k);
+                deco(ax, 0.28f, tz - 0.28f, ax + 0.42f, 0.56f, tz + 0.02f, ammo);
+                deco(ax + 0.12f, 0.56f, tz - 0.16f, ax + 0.30f, 0.60f, tz - 0.10f, black);
+                deco(ax + 0.04f, 0.38f, tz - 0.30f, ax + 0.38f, 0.45f, tz - 0.28f, {0.76f, 0.63f, 0.20f});
+            }
             for (int k = 0; k < 6; ++k) m.pickupSpots.push_back({tx - 1.65f + 0.66f * static_cast<float>(k), 1.2f, tz - 0.3f});
         }
     // spawn yard dressing
@@ -224,7 +228,7 @@ Map BuildHarborYard() {
     deco(30, 2.2f, -8.05f, 38, 2.3f, -7.75f, black);
 
     // ---------------- site A (west)
-    m.boxes.push_back({{-30, 0.0f, 16, -22, 0.03f, 24}, {0.75f, 0.25f, 0.20f}, false, false, false});
+    m.boxes.push_back({{-30, 0.0f, 16, -22, 0.03f, 24}, {0.56f, 0.24f, 0.19f}, false, false, false});
     box(-38, 10, -30, 10.6f, 3, wall, 0.0f, true);
     box(-34, 12, -31, 15, 1.5f, wood);
     deco(-34.03f, 0.7f, 11.97f, -30.97f, 0.8f, 15.03f, Mul(wood, 0.62f));
@@ -237,7 +241,7 @@ Map BuildHarborYard() {
     pole(-30, 27);
 
     // ---------------- site B (east)
-    m.boxes.push_back({{22, 0.0f, 16, 30, 0.03f, 24}, {0.75f, 0.25f, 0.20f}, false, false, false});
+    m.boxes.push_back({{22, 0.0f, 16, 30, 0.03f, 24}, {0.56f, 0.24f, 0.19f}, false, false, false});
     box(26, 10, 38, 10.6f, 3, wall, 0.0f, true);
     box(31, 13, 34, 16, 1.5f, wood);
     deco(30.97f, 0.7f, 12.97f, 34.03f, 0.8f, 16.03f, Mul(wood, 0.62f));
@@ -252,20 +256,24 @@ Map BuildHarborYard() {
     pole(34, 25);
 
     // ---------------- warehouse in the middle-north, roofed, with a mezzanine
-    box(-12, 16, -2, 16.6f, 4, wall, 0.0f, true);
-    box(2, 16, 12, 16.6f, 4, wall, 0.0f, true);
-    box(-12, 16, -11.4f, 21, 4, wall, 0.0f, true);
-    box(-12, 25, -11.4f, 28, 4, wall, 0.0f, true);
-    box(11.4f, 16, 12, 21, 4, wall, 0.0f, true);
-    box(11.4f, 25, 12, 28, 4, wall, 0.0f, true);
-    box(-12, 28, 12, 28.6f, 4, wall, 0.0f, true);
+    const Float3 depot{0.58f, 0.36f, 0.27f};
+    box(-12, 16, -2, 16.6f, 4, depot, 0.0f, true);
+    box(2, 16, 12, 16.6f, 4, depot, 0.0f, true);
+    box(-12, 16, -11.4f, 21, 4, depot, 0.0f, true);
+    box(-12, 25, -11.4f, 28, 4, depot, 0.0f, true);
+    box(11.4f, 16, 12, 21, 4, depot, 0.0f, true);
+    box(11.4f, 25, 12, 28, 4, depot, 0.0f, true);
+    box(-12, 28, 12, 28.6f, 4, depot, 0.0f, true);
     box(-6, 21, -5, 22, 4, dark, 0.0f, true);
     box(5, 21, 6, 22, 4, dark, 0.0f, true);
     box(-3, 22, 3, 24, 1.0f, wood);
     deco(-3.03f, 0.45f, 21.97f, 3.03f, 0.55f, 24.03f, Mul(wood, 0.62f));
     // roof strips with skylight gaps (the sun comes through as visible beams)
     const float roofZ[8] = {16.0f, 18.5f, 19.5f, 22.5f, 23.5f, 26.5f, 27.5f, 28.6f};
-    for (int i = 0; i < 8; i += 2) box(-12.0f, roofZ[i], 12.0f, roofZ[i + 1], 4.3f, steel, 4.0f);
+    for (int i = 0; i < 8; i += 2) {
+        box(-12.0f, roofZ[i], 12.0f, roofZ[i + 1], 4.3f, steel, 4.0f);
+        m.boxes.back().surface = render::kSurfRibbed;
+    }
     for (int i = 0; i < 3; ++i) {
         const float gz = 0.5f * (roofZ[1 + 2 * i] + roofZ[2 + 2 * i]);
         m.shafts.push_back({{0.0f, 4.0f, gz}, 22.0f, 1.0f});
@@ -356,6 +364,7 @@ Map BuildHarborYard() {
     // guard booths (solid, with windows and a door on the face towards the middle)
     auto booth = [&](float x0, float z0, float x1, float z1, Float3 c) {
         box(x0, z0, x1, z1, 2.7f, c, 0.0f, true);
+        m.boxes.back().surface = render::kSurfRibbed;  // a site cabin
         deco(x0 - 0.15f, 2.7f, z0 - 0.15f, x1 + 0.15f, 2.9f, z1 + 0.15f, Mul(c, 0.55f));       // roof slab
         deco(x0 + 0.5f, 1.2f, z0 - 0.04f, x1 - 1.6f, 2.2f, z0, {0.12f, 0.17f, 0.24f});          // window
         deco(x1 - 1.3f, 0.0f, z0 - 0.04f, x1 - 0.4f, 2.1f, z0, {0.28f, 0.20f, 0.12f});          // door
@@ -537,6 +546,8 @@ Map BuildHarborYard() {
     }
 
     // ---------------- patrol routes
+    DressYard(m);
+
     m.patrols = {
         {{{-20, 0, -9}, {-6, 0, -12}, {-20, 0, -4}}},
         {{{20, 0, -10}, {8, 0, -12}, {20, 0, -6}}},

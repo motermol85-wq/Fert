@@ -104,61 +104,59 @@ void Game::DrawSky(render::IRenderer& r, float W, float H) {
     }
 }
 
-// Ray traced shadows: the nearest solids are handed to the pixel shader, which traces the sun ray against them.
-// Those solids are skipped by the projected (stencil) shadows so nothing is darkened twice.
+// The level's shadows are baked; what moves gets its own. The closest characters are ray traced per pixel
+// (legs, torso and head as boxes), the others use the projected (stencil) shadow.
 void Game::SelectOccluders(render::IRenderer& r) {
-    rtChosen_.assign(map_.solids.size(), 0);
-    const int maxN = cfg_.rt == 0 || !cfg_.shadows ? 0 : (cfg_.rt == 1 ? 6 : 12);
-    if (maxN == 0) {
-        r.SetOccluders(nullptr, 0);
-        return;
-    }
-    const Float3 e = Eye();
-    struct Cand { float d; size_t i; };
-    std::vector<Cand> cand;
-    for (size_t i = 0; i < map_.solids.size(); ++i) {
-        const Aabb& a = map_.solids[i];
-        if (a.y1 - a.y0 < 0.3f || a.y0 >= 3.9f) continue;
-        const float cx = std::clamp(e.x, a.x0, a.x1), cz = std::clamp(e.z, a.z0, a.z1);
-        const float dx = cx - e.x, dz = cz - e.z;
-        const float d = dx * dx + dz * dz;
-        if (d < 26.0f * 26.0f) cand.push_back({d, i});
-    }
-    std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
+    rtChosen_.assign(bots_.size(), 0);
     float boxes[12][6];
     int n = 0;
-    for (const Cand& c : cand) {
-        if (n >= maxN) break;
-        const Aabb& a = map_.solids[c.i];
-        boxes[n][0] = a.x0; boxes[n][1] = a.y0; boxes[n][2] = a.z0;
-        boxes[n][3] = a.x1; boxes[n][4] = a.y1; boxes[n][5] = a.z1;
-        rtChosen_[c.i] = 1;
-        ++n;
+    const int maxBots = !lightmapped_ || !cfg_.shadows ? 0 : (cfg_.rt == 0 ? 0 : (cfg_.rt == 1 ? 2 : 4));
+    if (maxBots > 0) {
+        const Float3 e = Eye();
+        std::vector<std::pair<float, size_t>> near;
+        for (size_t i = 0; i < bots_.size(); ++i) {
+            const Bot& b = bots_[i];
+            const float d = (b.x - e.x) * (b.x - e.x) + (b.z - e.z) * (b.z - e.z);
+            if (b.alive && d < 26.0f * 26.0f) near.push_back({d, i});
+        }
+        std::sort(near.begin(), near.end());
+        for (size_t k = 0; k < near.size() && static_cast<int>(k) < maxBots; ++k) {
+            const Bot& b = bots_[near[k].second];
+            const float h = 1.0f - 0.32f * b.crouchT;
+            const float part[3][4] = {{0.15f, 0.12f, 0.0f, 0.88f}, {0.25f, 0.17f, 0.88f, 1.50f}, {0.11f, 0.11f, 1.50f, 1.76f}};
+            for (const auto& q : part) {
+                const float box[6] = {b.x - q[0], q[2] * h, b.z - q[1], b.x + q[0], q[3] * h, b.z + q[1]};
+                std::copy(box, box + 6, boxes[n]);
+                ++n;
+            }
+            rtChosen_[near[k].second] = 1;
+        }
     }
-    r.SetOccluders(boxes, n);
+    r.SetOccluders(n ? boxes : nullptr, n);
 }
 
 void Game::DrawShadows(render::IRenderer& r) {
     if (!cfg_.shadows) return;
     const Float3 e = Eye();
-    int drawn = 0;
-    for (size_t si = 0; si < map_.solids.size(); ++si) {
-        const Aabb& a = map_.solids[si];
-        if (si < rtChosen_.size() && rtChosen_[si]) continue;
-        if (a.y1 - a.y0 < 0.3f || a.y0 >= 3.9f) continue;
-        const Float3 c{(a.x0 + a.x1) * 0.5f, (a.y0 + a.y1) * 0.5f, (a.z0 + a.z1) * 0.5f};
-        const float rad = 0.5f * std::max({a.x1 - a.x0, a.z1 - a.z0, a.y1 - a.y0}) + 2.5f;
-        const float dx = c.x - e.x, dz = c.z - e.z;
-        if (dx * dx + dz * dz > (rad + 42.0f) * (rad + 42.0f)) continue;
-        if (!InView(c, rad)) continue;
-        r.DrawBoxBlend(ShadowMatrix(a), {0.01f, 0.015f, 0.03f}, 0.58f, Blend::Shadow);
-        if (++drawn >= 60) break;
+    if (!lightmapped_) {  // no baked light on this backend: project the level too
+        int drawn = 0;
+        for (const Aabb& a : map_.solids) {
+            if (a.y1 - a.y0 < 0.3f || a.y0 >= 3.9f) continue;
+            const Float3 c{(a.x0 + a.x1) * 0.5f, (a.y0 + a.y1) * 0.5f, (a.z0 + a.z1) * 0.5f};
+            const float rad = 0.5f * std::max({a.x1 - a.x0, a.z1 - a.z0, a.y1 - a.y0}) + 2.5f;
+            const float dx = c.x - e.x, dz = c.z - e.z;
+            if (dx * dx + dz * dz > (rad + 42.0f) * (rad + 42.0f) || !InView(c, rad)) continue;
+            r.DrawBoxBlend(ShadowMatrix(a), {0.01f, 0.015f, 0.03f}, 0.58f, Blend::Shadow);
+            if (++drawn >= 60) break;
+        }
     }
-    for (const Bot& b : bots_) {
-        if (!b.alive) continue;
+    for (size_t i = 0; i < bots_.size(); ++i) {
+        const Bot& b = bots_[i];
+        if (!b.alive || (i < rtChosen_.size() && rtChosen_[i])) continue;
         const float dx = b.x - e.x, dz = b.z - e.z;
         if (dx * dx + dz * dz > 40.0f * 40.0f || !InView({b.x, 1.0f, b.z}, 1.5f)) continue;
-        r.DrawBoxBlend(ShadowMatrix({b.x - 0.28f, 0.0f, b.z - 0.22f, b.x + 0.28f, 1.75f, b.z + 0.22f}), {0.01f, 0.015f, 0.03f}, 0.58f,
+        if (lightmapped_ && SunAt({b.x, 0.9f, b.z}) < 0.5f) continue;  // already standing in shade
+        r.DrawBoxBlend(ShadowMatrix({b.x - 0.24f, 0.0f, b.z - 0.18f, b.x + 0.24f, 1.7f, b.z + 0.18f}), {0.01f, 0.015f, 0.03f}, 0.48f,
                        Blend::Shadow);
     }
 }
@@ -168,11 +166,17 @@ void Game::DrawWorld(render::IRenderer& r) {
         const Mat4 id = gm::Identity();
         for (const StaticBatch& b : batches_) {
             const Float3 cols[3] = {b.color, b.color, b.color};
-            r.DrawMesh(b.handle, id, cols, b.grid);
+            r.SetSurface(b.surface, b.lit);
+            r.DrawMesh(b.handle, id, cols);
         }
     } else {
-        for (const MapBox& m : map_.boxes) r.DrawBox(BoxWorld(m.b), m.color, m.grid);
+        for (const MapBox& m : map_.boxes) {
+            if (m.invisible) continue;
+            r.SetSurface(m.surface);
+            r.DrawBox(BoxWorld(m.b), m.color, m.grid);
+        }
     }
+    r.SetSurface(render::kSurfPlain);
 
     const Float3 eye = Eye();
     for (const Decal& d : decals_) {
@@ -183,6 +187,9 @@ void Game::DrawWorld(render::IRenderer& r) {
         s[d.axis] = 0.012f;
         float c[3] = {d.pos.x, d.pos.y, d.pos.z};
         c[d.axis] += d.sign * 0.006f;
+        float n[3] = {c[0], c[1], c[2]};
+        n[d.axis] += d.sign * 0.04f;
+        Probe(r, {n[0], n[1], n[2]});
         r.DrawBox(gm::Mul(gm::Scaling(s[0], s[1], s[2]), gm::Translation(c[0], c[1], c[2])), {0.06f, 0.06f, 0.06f});
     }
 
@@ -194,9 +201,12 @@ void Game::DrawWorld(render::IRenderer& r) {
         const MeshInfo* mi = static_cast<size_t>(StatsIndex(p.w.st)) < meshes_.size() ? &meshes_[static_cast<size_t>(StatsIndex(p.w.st))] : nullptr;
         const Mat4 world = p.dropped ? gm::Mul(gm::RotationY(p.yaw), gm::Translation(p.pos.x, p.pos.y, p.pos.z))
                                      : gm::Mul(gm::Scaling(1, 1, 1), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z));
+        Probe(r, {p.pos.x, p.pos.y + 0.15f, p.pos.z});
         if (mi && mi->handle >= 0) {
+            r.SetSurface(render::kSurfWeapon);
             r.DrawMesh(mi->handle, world, mi->colors);
             for (int h : mi->part) if (h >= 0) r.DrawMesh(h, world, mi->colors);
+            r.SetSurface(render::kSurfPlain);
         } else {
             r.DrawBox(gm::Mul(gm::Scaling(0.5f, 0.1f, 0.15f), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z)), {0.3f, 0.3f, 0.3f});
         }
@@ -230,10 +240,13 @@ void Game::DrawBots(render::IRenderer& r) {
 
         BotRigOf(b, dist > 26.0f, rig);
         const Mat4 place = BotPlace(b);
+        Probe(r, {b.x, b.alive ? 1.2f : 0.35f, b.z});
+        r.SetSurface(render::kSurfCloth);
         for (const BotBox& bx : rig.boxes) {
             if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
             r.DrawBox(gm::Mul(bx.world, place), bx.color);
         }
+        r.SetSurface(render::kSurfPlain);
         if (b.spine) {  // the back laid open: torn muscle, rib stumps, vertebrae and the marrow inside them
             auto piece = [&](float x, float y, float z, float w, float h, float d, Float3 col, float tilt = 0.0f) {
                 r.DrawBox(gm::Mul(gm::Mul(gm::Mul(gm::Scaling(w, h, d), gm::RotationZ(tilt)), gm::Translation(x, y, z)), gm::Mul(rig.neck, place)), col);
@@ -330,8 +343,10 @@ void Game::DrawBots(render::IRenderer& r) {
         const Mat4 gunWorld = gm::Mul(rig.gun, place);
         if (!(b.severed & kCutArmR) && !(!b.alive && b.dropped) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(gi)];
+            r.SetSurface(render::kSurfWeapon);
             r.DrawMesh(mi.handle, gunWorld, mi.colors);
             for (int h : mi.part) if (h >= 0) r.DrawMesh(h, gunWorld, mi.colors);
+            r.SetSurface(render::kSurfPlain);
             if (b.alive && b.flash > 0.0f) {
                 const Float3 tip = gm::TransformPoint(gunWorld, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.05f});
                 const float k = std::clamp(b.flash / 0.06f, 0.0f, 1.0f);
@@ -408,6 +423,7 @@ void Game::DrawBlood(render::IRenderer& r) {
     // flying drops, streaked along their velocity; chunks are small lumps
     const Float3 vd = ViewDir();
     const Float3 right = gm::Normalize(gm::Cross({0, 1, 0}, vd)), up = gm::Cross(vd, right);
+    if (!drops_.empty()) Probe(r, drops_.back().p);
     for (const BloodDrop& d : drops_) {
         const float dx = d.p.x - eye.x, dz = d.p.z - eye.z;
         if (dx * dx + dz * dz > 40.0f * 40.0f) continue;
@@ -446,11 +462,15 @@ void Game::DrawGibs(render::IRenderer& r) {
         if (dx * dx + dz * dz > 60.0f * 60.0f || !InView(g.p, 1.0f)) continue;
         const float s = g.life > 15.2f ? std::max(0.0f, (16.0f - g.life) / 0.8f) : 1.0f;
         const Mat4 gw = gm::Mul(gm::Mul(gm::Scaling(s, s, s), g.rot), gm::Translation(g.p.x, g.p.y, g.p.z));
+        Probe(r, {g.p.x, g.p.y + 0.15f, g.p.z});
+        r.SetSurface(render::kSurfPlain);
         for (const GibBox& bx : g.boxes) r.DrawBox(gm::Mul(bx.local, gw), bx.color);
         if (g.hasGun && g.gunMesh >= 0 && static_cast<size_t>(g.gunMesh) < meshes_.size() && meshes_[static_cast<size_t>(g.gunMesh)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(g.gunMesh)];
+            r.SetSurface(render::kSurfWeapon);
             r.DrawMesh(mi.handle, gm::Mul(g.gunLocal, gw), mi.colors);
             for (int h : mi.part) if (h >= 0) r.DrawMesh(h, gm::Mul(g.gunLocal, gw), mi.colors);
+            r.SetSurface(render::kSurfPlain);
         }
     }
 }
@@ -543,6 +563,8 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const Float3 upRoll{upV.x * std::cos(camRoll_) + rightV.x * std::sin(camRoll_), upV.y * std::cos(camRoll_) + rightV.y * std::sin(camRoll_),
                         upV.z * std::cos(camRoll_) + rightV.z * std::sin(camRoll_)};
     const Mat4 world = gm::Mul(local, gm::CameraToWorld(CamEye(), viewDir, upRoll));
+    r.SetProbe(camSun_, AmbientAt(Eye()) * 1.05f);
+    r.SetSurface(render::kSurfWeapon);
     r.DrawMesh(mi.handle, world, mi.colors);
     auto part = [&](int k, Float3 o) {
         if (mi.part[k] >= 0) r.DrawMesh(mi.part[k], gm::Mul(gm::Translation(o.x, o.y, o.z), world), mi.colors);
@@ -550,6 +572,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     part(0, magOff);
     part(1, {0.0f, 0.0f, -slide});
     part(2, {0.0f, 0.0f, pumpZ});
+    r.SetSurface(render::kSurfCloth);
 
     // ---- hands: palms, jointed fingers, sleeves ----
     const Float3 sleeve{0.21f, 0.23f, 0.16f}, cuff{0.12f, 0.13f, 0.09f}, glove{0.33f, 0.26f, 0.17f}, pad{0.13f, 0.11f, 0.09f};  // coyote gloves
@@ -624,6 +647,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
         if (reloading_ && !hasMag && shell > 0.1f) box(L(0.006f, 0.030f, 0.010f), {0.022f, 0.022f, 0.062f}, {0.55f, 0.10f, 0.08f});  // a shell
     }
 
+    r.SetSurface(render::kSurfPlain);
     if (flash_ > 0.0f && !st.melee) {
         const Float3 tip = gm::TransformPoint(world, {mi.muzzle.x, mi.muzzle.y, mi.muzzle.z + 0.04f});
         muzzleWorld_ = tip;
@@ -643,17 +667,63 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     }
 }
 
+// Camera settings of the frame: exposure, the muzzle flash light and the body camera processing.
+void Game::SetupView(render::IRenderer& r) {
+    const int cam = cfg_.bodycam;
+    // auto exposure: the camera opens up indoors and takes a moment to settle again outside
+    r.SetBrightness(cfg_.brightness * (1.0f + (cam > 0 ? 0.20f : 0.10f) * camRoofed_));
+    r.SetBakedShadows(cfg_.shadows);
+
+    Float3 pos{}, col{};
+    float radius = 0.0f;
+    const WeaponStats* st = slots_[cur_].st;
+    if (flash_ > 0.0f && st && !st->melee && screen_ < 3) {  // the shot lights up the surroundings
+        const Float3 e = CamEye(), f = ViewDir();
+        pos = {e.x + f.x * 0.9f, e.y + f.y * 0.9f - 0.1f, e.z + f.z * 0.9f};
+        const float k = std::clamp(flash_ / 0.06f, 0.0f, 1.0f) * 2.4f;
+        col = {k, 0.62f * k, 0.28f * k};
+        radius = 7.5f;
+    }
+    if (blastFlash_ > 0.05f) {
+        pos = blastPos_;
+        col = {7.0f * blastFlash_, 3.8f * blastFlash_, 1.5f * blastFlash_};
+        radius = 17.0f;
+    }
+    r.SetFlashLight(pos, col, radius);
+
+    render::PostFx fx;
+    fx.enabled = cam > 0;
+    if (fx.enabled) {
+        const bool full = cam >= 2;
+        fx.sceneScale = full ? 0.85f : 0.92f;
+        fx.time = time_;
+        // the wide lens flattens out while aiming down the sights
+        fx.distortion = (full ? 0.17f : 0.07f) * (scoped_ > 0.85f ? 0.0f : 1.0f - 0.6f * SmoothStep(adsT_));
+        fx.chroma = full ? 0.0060f : 0.0025f;
+        fx.grain = full ? 0.075f : 0.035f;
+        fx.vignette = full ? 0.50f : 0.28f;
+        fx.scan = full ? 0.055f : 0.0f;
+        fx.bloom = full ? 0.75f : 0.45f;
+        if (cfg_.quality == 0) fx.bloom = 0.0f;  // weak phones: skip the mip chain
+        float hurt = std::clamp(hurt_ / 0.6f, 0.0f, 1.0f);
+        if (hp_ < 30 && alive_ && std::fmod(time_, 2.3f) < 0.3f) hurt = std::max(hurt, 0.5f);
+        if (!alive_) hurt = std::max(hurt, 1.0f - deadT_);
+        fx.hurt = full ? hurt : hurt * 0.4f;
+        if (full && screen_ == 0) {  // rolling shutter and motion blur while the camera swings
+            fx.skew = std::clamp(-turnX_ * 0.0055f, -0.030f, 0.030f);
+            fx.motionX = std::clamp(turnX_ * 0.0095f, -0.028f, 0.028f);
+            fx.motionY = std::clamp(turnY_ * 0.0095f, -0.028f, 0.028f);
+        }
+    }
+    postActive_ = r.SetPostFx(fx) && fx.enabled;
+}
+
 void Game::Render(render::IRenderer& r, float W, float H) {
     screenW_ = W;
     screenH_ = H;
     const float aspect = r.Aspect();
 
-    float regs[2][4] = {};
-    const int nreg = static_cast<int>(std::min<size_t>(2, map_.interiors.size()));
-    for (int i = 0; i < nreg; ++i)
-        for (int k = 0; k < 4; ++k) regs[i][k] = map_.interiors[static_cast<size_t>(i)][static_cast<size_t>(k)];
-    r.SetInteriors(regs, nreg);
-    r.SetBrightness(cfg_.brightness);
+    SetupView(r);
     SelectOccluders(r);
 
     const Float3 eye = CamEye();
@@ -664,10 +734,15 @@ void Game::Render(render::IRenderer& r, float W, float H) {
                         upV.z * std::cos(camRoll_) + rightV.z * std::sin(camRoll_)};
     const Mat4 view = gm::LookToLH(eye, dir, upRoll);
     const float vfov = WorldVfov();
+    const bool dome = r.HasSkyDome();
     r.BeginFrame(view, gm::ProjectionV(vfov, aspect, 0.05f, 300.0f), eye);
-    DrawSky(r, W, H);
+    if (!dome) DrawSky(r, W, H);
     DrawWorld(r);
     DrawBots(r);
+    if (dome) {  // only the pixels the world left empty
+        const float tanY = std::tan(vfov * kDeg * 0.5f);
+        r.DrawSkyDome(dir, gm::Normalize(gm::Cross(upRoll, dir)), upRoll, tanY * aspect, tanY, time_);
+    }
 
     // translucent things last: shadows, blood, light shafts
     DrawShadows(r);
@@ -730,6 +805,7 @@ void Game::Render(render::IRenderer& r, float W, float H) {
             DrawViewmodel(r);
         }
     }
+    r.EndScene();  // the body camera only processes the world, the HUD stays crisp
     DrawHud(r, *this, W, H);
     r.EndFrame();
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 #include "content/Content.h"
 #include "game/Hud.h"
@@ -50,6 +51,7 @@ float Noise(float t, float seed) {
 
 Game::Game() {
     map_ = BuildHarborYard();
+    sunBlockers_ = SunBlockers(map_);
     Reset();
 }
 
@@ -140,6 +142,8 @@ void Game::Respawn() {
     sinceShot_ = 10;
     kickZ_ = 0;
     camRoll_ = camYaw_ = camPitch_ = camX_ = camY_ = 0;
+    viewYawPrev_ = yaw_;
+    viewPitchPrev_ = turnX_ = turnY_ = 0;
     splats_.clear();
     const WeaponStats* pistol = FindWeaponStats("sentinel_9");
     const WeaponStats* knife = FindWeaponStats("combat_knife");
@@ -218,67 +222,51 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
     botGunMesh_[0] = t ? StatsIndex(t) : -1;
     botGunMesh_[1] = sf ? StatsIndex(sf) : -1;
 
-    // Merge the level into a few meshes (one per colour): a handful of draw calls instead of hundreds.
-    struct Key {
-        Float3 c;
-        bool grid;
-    };
-    std::vector<Key> keys;
-    std::vector<std::vector<render::MeshVertex>> verts;
-    std::vector<std::vector<uint32_t>> idxs;
-    static const float nrm[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    for (const MapBox& mb : map_.boxes) {
-        size_t k = 0;
-        for (; k < keys.size(); ++k)
-            if (keys[k].grid == mb.grid && std::fabs(keys[k].c.x - mb.color.x) < 0.004f && std::fabs(keys[k].c.y - mb.color.y) < 0.004f &&
-                std::fabs(keys[k].c.z - mb.color.z) < 0.004f)
-                break;
-        if (k == keys.size() || verts[k].size() > 60000) {
-            if (k == keys.size()) {
-                keys.push_back({mb.color, mb.grid});
-                verts.emplace_back();
-                idxs.emplace_back();
-            } else {  // this batch is full: start another one with the same colour
-                k = keys.size();
-                keys.push_back({mb.color, mb.grid});
-                verts.emplace_back();
-                idxs.emplace_back();
-            }
-        }
-        const Aabb& a = mb.b;
-        const float lo[3] = {a.x0, a.y0, a.z0}, hi[3] = {a.x1, a.y1, a.z1};
-        for (int f = 0; f < 6; ++f) {
-            const int axis = f / 2;
-            const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
-            const float sgn = nrm[f][axis];
-            const uint32_t base = static_cast<uint32_t>(verts[k].size());
-            const float u[4] = {0, 1, 1, 0}, w[4] = {0, 0, 1, 1};
-            for (int c = 0; c < 4; ++c) {
-                render::MeshVertex v{};
-                v.p[axis] = sgn > 0 ? hi[axis] : lo[axis];
-                v.p[a1] = lo[a1] + (hi[a1] - lo[a1]) * u[c];
-                v.p[a2] = lo[a2] + (hi[a2] - lo[a2]) * w[c];
-                v.n[0] = nrm[f][0];
-                v.n[1] = nrm[f][1];
-                v.n[2] = nrm[f][2];
-                v.mat = 0.0f;
-                verts[k].push_back(v);
-            }
-            const uint32_t q[6] = {0, 1, 2, 0, 2, 3};
-            for (uint32_t qi : q) idxs[k].push_back(base + qi);
-        }
-    }
-    for (size_t k = 0; k < keys.size(); ++k) {
+    BakeLevel(r);
+}
+
+// The level is a few merged meshes (one per colour and material) with one lightmap: sun shadows, ambient
+// occlusion and lamps are ray traced once on the CPU, so they cost nothing while playing.
+void Game::BakeLevel(render::IRenderer& r) {
+    if (!level_) level_ = std::make_unique<LevelGeometry>(BuildLevelGeometry(map_));
+    lightmapped_ = r.SetLightmap(level_->lightmap.data(), level_->width, level_->height);
+    for (const LevelBatch& b : level_->batches) {
         StaticBatch sb;
-        sb.handle = r.CreateMesh(verts[k].data(), verts[k].size(), idxs[k].data(), idxs[k].size());
-        sb.color = keys[k].c;
-        sb.grid = keys[k].grid;
+        if (lightmapped_) {
+            sb.handle = r.CreateMesh(b.vertices.data(), b.vertices.size(), b.indices.data(), b.indices.size());
+        } else {  // without a lightmap `mat` selects a colour again
+            std::vector<render::MeshVertex> plain = b.vertices;
+            for (render::MeshVertex& v : plain) v.mat = 0.0f;
+            sb.handle = r.CreateMesh(plain.data(), plain.size(), b.indices.data(), b.indices.size());
+        }
+        sb.color = b.color;
+        sb.surface = b.surface;
+        sb.lit = lightmapped_;
         if (sb.handle < 0) {  // backend without mesh support: draw the boxes one by one
             batches_.clear();
+            lightmapped_ = false;
             break;
         }
         batches_.push_back(sb);
     }
+}
+
+float Game::SunAt(const Float3& p) const { return SunVisibility(sunBlockers_, p); }
+
+// Indoors there is less sky light, lamps make up part of it.
+float Game::AmbientAt(const Float3& p) const {
+    float a = 1.0f;
+    for (const auto& r : map_.interiors)
+        if (p.x > r[0] && p.z > r[1] && p.x < r[2] && p.z < r[3] && p.y < 4.0f) a = 0.62f;
+    float lamp = 0.0f;
+    for (const Lamp& l : map_.lamps) {
+        const float dx = l.pos.x - p.x, dy = l.pos.y - p.y, dz = l.pos.z - p.z;
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= l.radius * l.radius) continue;
+        const float k = 1.0f - std::sqrt(d2) / l.radius;
+        lamp += l.power * k * k;
+    }
+    return a + std::min(0.6f, lamp);
 }
 
 void Game::Look(float dyaw, float dpitch) {
@@ -1855,6 +1843,24 @@ void Game::UpdateCamera(float dt, float stepSpeed) {
     camYaw_ = yawOff;
     camPitch_ = pitchOff;
     camRoll_ = roll;
+
+    // how fast the view turns (motion blur and rolling shutter of the body camera)
+    const float vy = yaw_ + punchYaw_ + camYaw_, vp = pitch_ + punch_ + camPitch_;
+    float dy = vy - viewYawPrev_;
+    while (dy > gm::kPi) dy -= 2.0f * gm::kPi;
+    while (dy < -gm::kPi) dy += 2.0f * gm::kPi;
+    const float inv = dt > 1e-4f ? 1.0f / dt : 0.0f, blend = std::min(1.0f, dt * 18.0f);
+    turnX_ += (dy * inv - turnX_) * blend;
+    turnY_ += ((vp - viewPitchPrev_) * inv - turnY_) * blend;
+    viewYawPrev_ = vy;
+    viewPitchPrev_ = vp;
+
+    const Float3 e = Eye();
+    float roofed = 0.0f;
+    for (const auto& r : map_.interiors)
+        if (e.x > r[0] && e.z > r[1] && e.x < r[2] && e.z < r[3] && e.y < 4.0f) roofed = 1.0f;
+    camSun_ += (SunAt({e.x, e.y - 0.25f, e.z}) - camSun_) * std::min(1.0f, dt * 7.0f);
+    camRoofed_ += (roofed - camRoofed_) * std::min(1.0f, dt * 1.6f);  // the camera's slow auto exposure
 }
 
 Float3 Game::CamEye() const {
@@ -1883,6 +1889,7 @@ void Game::Update(float dt, InputState& in) {
     }
     if (screen_ != 0) {
         menuT_ += dt;
+        turnX_ = turnY_ = 0.0f;
         if (screen_ == 3 || screen_ == 4 || (screen_ == 2 && menuBack_ == 3)) {
             yaw_ = 0.5f + menuT_ * 0.10f;
             pitch_ = -0.04f;

@@ -319,6 +319,7 @@ void Game::Explode(Float3 c) {
     Emit(Snd::Boom, std::clamp(1.25f - pd / 50.0f, 0.3f, 1.0f));
     trauma_ = std::min(1.0f, trauma_ + 1.1f * std::clamp(1.0f - pd / 24.0f, 0.0f, 1.0f));
     blastFlash_ = std::max(blastFlash_, std::clamp(1.2f - pd / 14.0f, 0.0f, 1.0f));
+    blastPos_ = {c.x, c.y + 0.6f, c.z};
 
     // the blast hurts the player...
     if (alive_ && !fly_ && pd < 8.0f && LineOfSight(map_.solids, c, {e.x, e.y - 0.2f, e.z})) {
@@ -454,6 +455,8 @@ void Game::DrawSupplies(render::IRenderer& r) {
         const float bob = 0.08f + 0.04f * std::sin(time_ * 2.0f + s.pos.x);
         const float rot = time_ * 0.9f;
         const Float3 p{s.pos.x, s.pos.y + 0.35f + bob, s.pos.z};
+        Probe(r, p);
+        r.SetSurface(render::kSurfPaint);
         if (s.kind == 0) {
             box(p, {0.46f, 0.30f, 0.20f}, {0.92f, 0.92f, 0.90f}, rot);
             box({p.x, p.y, p.z}, {0.30f, 0.09f, 0.21f}, {0.85f, 0.08f, 0.08f}, rot);
@@ -468,10 +471,12 @@ void Game::DrawSupplies(render::IRenderer& r) {
         const float col[4] = {s.kind == 0 ? 0.9f : 0.9f, s.kind == 0 ? 0.25f : 0.75f, s.kind == 0 ? 0.25f : 0.2f, 0.16f};
         r.DrawSprite({p.x, p.y, p.z}, 0.75f, col, 1.0f, 1, Blend::Add);
     }
+    r.SetSurface(render::kSurfPlain);
 }
 
 void Game::DrawGrenades(render::IRenderer& r) {
     for (const Grenade& g : thrown_) {
+        Probe(r, g.p);
         const Mat4 rot = gm::Mul(gm::RotationX(g.spin), gm::RotationZ(g.spin * 0.7f));
         auto part = [&](Float3 off, Float3 s, Float3 col) {
             r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(s.x, s.y, s.z), gm::Translation(off.x, off.y, off.z)), gm::Mul(rot, gm::Translation(g.p.x, g.p.y, g.p.z))), col);

@@ -2,6 +2,7 @@
 // Game rules and state: movement, weapons, pickups, bots, blood, rendering of the world and the weapon model.
 // Platform independent; the Android entry point feeds it touch input.
 #include <array>
+#include <memory>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -9,6 +10,7 @@
 
 #include "game/Audio.h"
 #include "game/BotModel.h"
+#include "game/LevelGeometry.h"
 #include "game/Map.h"
 #include "game/Physics.h"
 #include "game/Settings.h"
@@ -257,6 +259,7 @@ public:
     int Deaths() const { return deaths_; }
     bool Alive() const { return alive_; }
     float HurtFlash() const { return hurt_; }
+    bool PostActive() const { return postActive_; }
     float HitMarker() const { return hitMarker_; }
     bool LastHitKill() const { return lastKill_; }
     float SpreadDeg() const { return spreadNow_; }
@@ -359,8 +362,15 @@ private:
     struct StaticBatch {
         int handle = -1;
         Float3 color{};
-        bool grid = false;
+        int surface = 0;
+        bool lit = false;
     };
+    // light reaching moving things, matched to the baked yard
+    float SunAt(const Float3& p) const;
+    float AmbientAt(const Float3& p) const;
+    void Probe(render::IRenderer& r, const Float3& p) const { r.SetProbe(SunAt(p), AmbientAt(p)); }
+    void BakeLevel(render::IRenderer& r);
+    void SetupView(render::IRenderer& r);
 
     float Rand();
     Float3 Eye() const { return {body_.x, eyeY_, body_.z}; }
@@ -487,7 +497,13 @@ private:
     std::vector<Grenade> thrown_;
     std::vector<Puff> puffs_;
     std::vector<Casing> casings_;
-    Float3 muzzleWorld_{};
+    Float3 muzzleWorld_{}, blastPos_{};
+    std::unique_ptr<LevelGeometry> level_;  // baked once, re-uploaded after the surface is recreated
+    std::vector<Aabb> sunBlockers_;
+    bool lightmapped_ = false;
+    float camSun_ = 1.0f, camRoofed_ = 0.0f;           // smoothed: sun on the player, standing under the roof
+    bool postActive_ = false;                            // the renderer applies the body camera itself
+    float viewYawPrev_ = 0, viewPitchPrev_ = 0, turnX_ = 0, turnY_ = 0;  // camera turn rate, rad / s
     bool muzzleSmoke_ = false;
     float jitX_ = 0, jitY_ = 0, blastFlash_ = 0;
     std::vector<uint8_t> rtChosen_;
