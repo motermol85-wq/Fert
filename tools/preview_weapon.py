@@ -12,7 +12,7 @@ def load(path):
     d = open(path, "rb").read()
     nv, ni, ns = struct.unpack_from("<III", d, 4)
     off = 16
-    cols = np.vstack([np.frombuffer(d, "<f4", 9, off).reshape(3, 3), [[0.03, 0.03, 0.03], [0.07, 0.13, 0.2]]])
+    cols = np.vstack([np.frombuffer(d, "<f4", 9, off).reshape(3, 3), [[0.03, 0.03, 0.03], [0.07, 0.13, 0.2], [0.8, 0.62, 0.26], [0.62, 0.06, 0.05], [0.72, 0.38, 0.22]]])
     off += 36
     v = np.frombuffer(d, "<f4", nv * 7, off).reshape(nv, 7)
     off += nv * 28

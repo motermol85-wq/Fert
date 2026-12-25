@@ -167,7 +167,7 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         WeaponMesh wm;
         if (!ParseWeaponMesh(bytes.data(), bytes.size(), wm)) continue;
         MeshInfo& mi = meshes_[i];
-        {  // split by moving part (mat = material + 8 * part)
+        {  // split by moving part (mat = material + 8 * part + 32 * bevel)
             std::vector<render::MeshVertex> verts[4];
             std::vector<uint32_t> inds[4];
             std::vector<uint32_t> remap(wm.vertices.size(), 0);
@@ -175,8 +175,8 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
             for (size_t v = 0; v < wm.vertices.size(); ++v) {
                 render::MeshVertex mv = wm.vertices[v];
                 const int code = static_cast<int>(mv.mat + 0.5f);
-                const int part = std::clamp(code / 8, 0, 3);
-                mv.mat = static_cast<float>(code % 8);
+                const int part = (code / 8) % 4;
+                mv.mat = static_cast<float>(code % 8 + (code >= 32 ? 8 : 0));
                 partOf[v] = static_cast<uint8_t>(part);
                 remap[v] = static_cast<uint32_t>(verts[part].size());
                 verts[part].push_back(mv);

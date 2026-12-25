@@ -21,9 +21,12 @@ import struct
 
 import numpy as np
 
-MAT_ORDER = ["metal", "body", "accent", "dark", "glass"]
-SKIN_MATS = 3  # colours stored per weapon; dark and glass are fixed in the shader
+MAT_ORDER = ["metal", "body", "accent", "dark", "glass", "brass", "shell", "copper"]
+SKIN_MATS = 3  # colours stored per weapon; the rest are fixed in the shader
 MATERIAL_DEFAULTS = {
+    "brass": {"color": (0.72, 0.56, 0.22, 1.0), "metallic": 1.0, "roughness": 0.3},
+    "shell": {"color": (0.55, 0.05, 0.04, 1.0), "metallic": 0.0, "roughness": 0.45},
+    "copper": {"color": (0.62, 0.31, 0.17, 1.0), "metallic": 1.0, "roughness": 0.35},
     "metal": {"color": (0.42, 0.43, 0.45, 1.0), "metallic": 0.9, "roughness": 0.35},
     "body": {"color": (0.10, 0.10, 0.11, 1.0), "metallic": 0.0, "roughness": 0.65},
     "accent": {"color": (0.78, 0.36, 0.12, 1.0), "metallic": 0.2, "roughness": 0.5},
@@ -124,6 +127,7 @@ class Builder:
         self.hi = Builder.default_hi if hi is None else hi
         self.d = {m: {"p": [], "n": [], "i": [], "t": []} for m in MAT_ORDER}
         self.part = 0  # moving part being built: 0 frame, 1 magazine, 2 slide / bolt, 3 pump
+        self.edge = False  # bevels: the shader rubs them bright
         self.sockets = {}
         self.materials = {m: dict(v) for m, v in MATERIAL_DEFAULTS.items()}
         if body_color is not None:
@@ -136,7 +140,7 @@ class Builder:
         pos = np.asarray(pos, float)
         nrm = np.asarray(nrm, float)
         d["p"].extend(pos.tolist())
-        d["t"].extend([self.part] * len(pos))
+        d["t"].extend([self.part + (4 if self.edge else 0)] * len(pos))
         d["n"].extend(nrm.tolist())
         for a, b, c in tris:
             g = np.cross(pos[b] - pos[a], pos[c] - pos[a])
@@ -212,7 +216,18 @@ class Builder:
             for x, xs, side in ((x1, x1 - b, 1.0), (x0, x0 + b, -1.0)):
                 (ia, iya), (ib, iyb) = inner[i], inner[j]
                 e = tr(side, 0.0, 0.0)
+                self.edge = True
                 self._add(mat, [tr(xs, za, ya), tr(x, ia, iya), tr(x, ib, iyb), tr(xs, zb, yb)], [va, e, e, vb], quad)
+                self.edge = False
+
+    def cartridge(self, x, y, z, r=0.0047, length=0.046):
+        """A live round lying along the barrel, rim at the back, centred on z."""
+        a = z - length / 2
+        self.lathe("brass", [(0.0, 0.0), (r, 0.0), (r, 0.0022), (r * 0.82, 0.0028), (r * 0.82, 0.0038), (r * 0.96, 0.0048),
+                             (r * 0.94, length * 0.58), (r * 0.72, length * 0.66), (r * 0.72, length * 0.70)],
+                   (x, y, a), "z", segs=10)
+        self.lathe("copper", [(r * 0.68, length * 0.70), (r * 0.62, length * 0.84), (r * 0.38, length * 0.95), (0.0, length)],
+                   (x, y, a), "z", segs=10, smooth=True)
 
     def box(self, mat, z0, z1, y0, y1, xh, xc=0.0):
         self.prism(mat, [(z0, y0), (z1, y0), (z1, y1), (z0, y1)], xc - xh, xc + xh)
@@ -301,7 +316,9 @@ class Builder:
             for x, xs, s in ((x1, x1 - b, 1.0), (x0, x0 + b, -1.0)):
                 ia, ic = inner[i], inner[j]
                 e = (s, 0, 0)
+                self.edge = True
                 self._add(mat, [(xs, a[1], a[0]), (x, ia[1], ia[0]), (x, ic[1], ic[0]), (xs, c[1], c[0])], [va, e, e, vb], quad)
+                self.edge = False
 
     def lathe(self, mat, profile, center=(0.0, 0.0, 0.0), axis="z", segs=14, smooth=False):
         """Surface of revolution. profile = [(radius, height), ...] from one end cap to the other,
@@ -543,7 +560,7 @@ def validate_glb(path):
 def export_wmesh(path, b):
     """Compact runtime format read by src/game/WeaponMesh.h (little endian):
     'WMS2', u32 nverts, u32 nidx, u32 nsock, float colors[3][3] (sRGB metal, body, accent),
-    nverts * {float pos[3], float nrm[3], float mat = material + 8 * part}, nidx * u32,
+    nverts * {float pos[3], float nrm[3], float mat = material + 8 * part + 32 * bevel}, nidx * u32,
     nsock * {char name[8], float pos[3]}."""
     import struct
     verts, idx = [], []

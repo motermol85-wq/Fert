@@ -53,8 +53,11 @@ void main() {
     } else {
         vLm = vec2(0.0);
         int k = int(aMat + 0.5);
-        // weapon materials 3 and 4 are fixed: the dark of a bore or slot, and lens glass
-        c = k == 3 ? vec3(0.035, 0.035, 0.038) : (k == 4 ? vec3(0.07, 0.13, 0.20) : uColors[min(k, 2)]);
+        // weapon materials 3..7 are fixed: bore dark, lens glass, brass, shotgun shell red, copper.
+        // 8 is added on bevelled edges.
+        int m = k % 8;
+        c = m == 3 ? vec3(0.035, 0.035, 0.038) : (m == 4 ? vec3(0.07, 0.13, 0.20) : (m == 5 ? vec3(0.80, 0.62, 0.26)
+            : (m == 6 ? vec3(0.62, 0.06, 0.05) : (m == 7 ? vec3(0.72, 0.38, 0.22) : uColors[min(m, 2)]))));
         vPart = k;
     }
     vAlbedo = c * c;  // sRGB -> linear (gamma 2.0 is close enough and much cheaper than pow)
@@ -291,31 +294,47 @@ void main() {
             albedo = mix(albedo, vec3(0.19, 0.15, 0.10), dust);
             spec = 0.75 * (1.0 - dust); gloss = 90.0; metal = 0.22 * (1.0 - dust); coat = 1.0 - dust;
         }
-    } else if (uSurf == 10) {  // weapons: wood grain, brushed and worn steel, stippled polymer
+    } else if (uSurf == 10) {  // weapons: wood grain, brushed and worn steel, stippled polymer, brass
         vec3 l = vLocal;
-        bool wood = vPart == 1 && vAlbedo.r > vAlbedo.g * 2.0;
-        if (vPart == 3) {
+        int m = vPart % 8;
+        bool edge = vPart >= 8;
+        bool wood = m == 1 && vAlbedo.r > vAlbedo.g * 2.0;
+        if (m == 3) {
             spec = 0.02; gloss = 8.0;
-        } else if (vPart == 4) {  // coated lens: mirrors the sky with a warm reflex
+        } else if (m == 4) {  // coated lens: mirrors the sky with a warm reflex
             spec = 1.0; gloss = 120.0; metal = 0.9;
+        } else if (m == 5 || m == 7) {  // cartridge brass and copper
+            albedo *= 0.85 + 0.3 * vnoise(l.zy * 420.0);
+            spec = 0.9; gloss = 70.0; metal = 0.55;
+        } else if (m == 6) {
+            spec = 0.35; gloss = 40.0;
         } else if (wood) {
             float warp = vnoise(vec2(l.z * 9.0, l.y * 40.0)) * 7.0;
             float grain = vnoise(vec2(l.z * 16.0, (l.y * 260.0 + l.x * 210.0) + warp));
             float ring = sin(l.y * 520.0 + l.x * 300.0 + warp * 2.4);
             albedo *= (0.52 + 0.60 * grain) * (1.0 + 0.09 * ring);
             albedo *= 0.80 + 0.40 * vnoise(vec2(l.z * 7.0, l.y * 11.0));
-            spec = 0.22; gloss = 40.0;
-        } else if (vPart == 1) {
+            spec = 0.30; gloss = 44.0;
+        } else if (m == 1) {
             float st = hash(floor(vec2(l.z + l.x, l.y) * 620.0));
             albedo *= 0.82 + 0.36 * st;
             albedo *= 0.88 + 0.24 * vnoise(l.zy * 26.0);
-            spec = 0.16; gloss = 18.0;
+            spec = 0.18; gloss = 20.0;
         } else {
             float brush = vnoise(vec2(l.z * 34.0, (l.x + l.y) * 1100.0));
             albedo *= 0.82 + 0.36 * brush;
             float wear = smoothstep(0.70, 0.86, vnoise(l.zy * 48.0) * 0.7 + vnoise(l.zx * 130.0) * 0.3);
-            albedo = mix(albedo * 0.72, vec3(0.16, 0.155, 0.15), wear * (vPart == 0 ? 0.55 : 0.25));  // gunmetal, bare where rubbed
-            spec = vPart == 0 ? 0.36 : 0.24; gloss = 46.0; metal = vPart == 0 ? 0.34 : 0.20;
+            albedo = mix(albedo * 0.62, vec3(0.16, 0.155, 0.15), wear * (m == 0 ? 0.55 : 0.25));  // gunmetal, bare where rubbed
+            // fine scratches along the gun
+            float scratch = smoothstep(0.83, 0.93, vnoise(vec2(l.z * 90.0, (l.y + l.x * 0.7) * 1600.0)));
+            albedo += vec3(0.045, 0.043, 0.040) * scratch;
+            spec = m == 0 ? 0.36 : 0.24; gloss = 52.0; metal = m == 0 ? 0.28 : 0.18;
+        }
+        if (edge && m != 3 && m != 4) {  // edges are where the finish wears off and the light catches
+            float rub = 0.30 + 0.70 * smoothstep(0.30, 0.75, vnoise(l.zy * 75.0 + l.x * 40.0));
+            if (wood) { albedo *= 1.0 + 0.9 * rub; spec = 0.42; }
+            else if (m == 1) { albedo = albedo * (1.0 + 0.5 * rub) + 0.010 * rub; spec = 0.32; gloss = 30.0; }
+            else if (m <= 2) { albedo = mix(albedo, vec3(0.17, 0.16, 0.145), 0.55 * rub); spec = 0.55; gloss = 46.0; metal = 0.34; }
         }
     } else if (uSurf == 11) {  // buildings far outside the yard: rows of windows
         vec2 cell = vec2(floor(uv.x / 1.7), floor(uv.y / 1.5));
@@ -406,6 +425,13 @@ void main() {
         vec3 R = reflect(-V, n);
         vec3 env = mix(groundC * 0.9, skyColor(R), smoothstep(-0.12, 0.18, R.y));
         col += env * (0.045 + 0.55 * fr) * coat * ao * mix(0.55, 1.0, sun);
+    }
+    if (uSurf == 10) {  // a key light that follows the eye: shape and shine even on the shaded side
+        vec3 K = normalize(V * 0.7 + vec3(-0.25, 0.85, -0.20));
+        float kd = max(dot(n, K), 0.0);
+        col += albedo * vec3(0.55, 0.60, 0.70) * kd * 0.16 * ao;
+        col += vec3(0.85, 0.90, 1.0) * spec * pow(max(dot(n, normalize(K + V)), 0.0), gloss * 0.7) * 0.24 * ao;
+        col += skyColor(reflect(-V, n)) * pow(1.0 - ndv, 3.0) * spec * 0.16 * ao;  // rim
     }
     if (glow > 0.0) col = vAlbedo * 3.2;
 
