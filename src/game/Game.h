@@ -362,6 +362,7 @@ private:
     };
     // Draws somebody else's gun: the plain model unless it is right in front of the camera.
     void DrawPosters(render::IRenderer& r) const;
+    void DrawVehicles(render::IRenderer& r) const;
     void DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) const;
     struct StaticBatch {
         int handle = -1;
@@ -553,6 +554,7 @@ private:
 
     std::vector<MeshInfo> meshes_;
     std::vector<int> posterMeshes_;  // one per map_.posters
+    int vehicleMeshes_[4] = {-1, -1, -1, -1};  // by VehicleKind
     std::vector<StaticBatch> batches_;
     int botGunMesh_[2] = {-1, -1};
     InputState lastIn_;

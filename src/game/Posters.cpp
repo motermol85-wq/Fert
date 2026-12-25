@@ -113,7 +113,7 @@ void BuildPoster(const Poster& p, std::vector<render::MeshVertex>& vertices, std
     const float margin = p.w * 0.06f;
     size_t longest = 1;
     for (size_t k = 1; k < lines.size(); ++k) longest = std::max(longest, lines[k].size());
-    const float headPx = std::min((p.w - 2 * margin) / (6.0f * static_cast<float>(std::max<size_t>(1, lines[0].size())) - 1.0f), p.h * 0.030f);
+    const float headPx = std::min((p.w - 2 * margin) / (6.0f * static_cast<float>(std::max<size_t>(1, lines[0].size())) - 1.0f), p.h * (lines.size() > 1 ? 0.030f : 0.095f));
     const float bodyPx = std::min((p.w - 2 * margin) / (6.0f * static_cast<float>(longest) - 1.0f), p.h * 0.0135f);
     const float bodyStep = 11.0f * bodyPx;
     const float total = 7.0f * headPx + (lines.size() > 1 ? 5.0f * bodyPx + static_cast<float>(lines.size() - 1) * bodyStep : 0.0f);
@@ -142,7 +142,7 @@ void BuildPoster(const Poster& p, std::vector<render::MeshVertex>& vertices, std
             }
             u += 6.0f * px;
         }
-        if (k == 0) {
+        if (k == 0 && lines.size() > 1) {
             top -= 7.0f * px + 3.0f * bodyPx;
             const int pieces = 10;  // rule under the headline
             for (int i = 0; i < pieces; ++i) {

@@ -35,7 +35,7 @@ bool IsMark(const MapBox& m) { return m.b.y1 <= 0.055f && m.b.y0 >= -0.001f; }  
 
 // Small stuff (rubble, weeds, wire) would only add noise to the bake if it cast shadows.
 bool CastsNoShadow(const MapBox& m) {
-    if (m.glow || m.invisible) return true;
+    if (m.glow || (m.invisible && !m.shades)) return true;
     float d[3] = {m.b.x1 - m.b.x0, m.b.y1 - m.b.y0, m.b.z1 - m.b.z0};
     std::sort(d, d + 3);
     return d[2] < 0.25f || d[1] < 0.05f;

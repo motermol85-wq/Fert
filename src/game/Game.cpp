@@ -9,6 +9,7 @@
 #include "content/Content.h"
 #include "game/Hud.h"
 #include "game/Posters.h"
+#include "game/Vehicles.h"
 
 namespace game {
 
@@ -231,6 +232,14 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         }
     }
     posterMeshes_.clear();
+    {
+        std::vector<render::MeshVertex> verts;
+        std::vector<uint32_t> inds;
+        for (int k = 0; k < 4; ++k) {
+            BuildVehicle(static_cast<VehicleKind>(k), verts, inds);
+            vehicleMeshes_[k] = r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size());
+        }
+    }
     {
         std::vector<render::MeshVertex> verts;
         std::vector<uint32_t> inds;

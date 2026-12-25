@@ -17,6 +17,7 @@ struct MapBox {
     int surface = 0;     // render::Surface: which procedural material the shader draws
     bool glow = false;   // lamp glass: lights itself and casts no shadow
     bool invisible = false;  // collision only, never drawn
+    bool shades = false;     // invisible, but still throws the baked shadow of what stands there
 };
 
 // A baked point light (wall lamps, warehouse ceiling).
@@ -47,6 +48,16 @@ struct Poster {
     bool loose;        // paper that moves in the wind
 };
 
+enum class VehicleKind { Sedan, Hatchback, Truck, Forklift };
+
+// A parked vehicle: the mesh from Vehicles.cpp; its collision is in Map::boxes.
+struct Vehicle {
+    VehicleKind kind;
+    Float3 pos;  // middle, on the ground
+    float yaw;   // the way its nose points
+    Float3 paint;
+};
+
 struct Map {
     size_t v4Start = 0;  // first box added in the v4 pass (used by the overlap test)
     std::vector<MapBox> boxes;
@@ -58,6 +69,7 @@ struct Map {
     std::vector<Shaft> shafts;
     std::vector<Lamp> lamps;
     std::vector<Poster> posters;
+    std::vector<Vehicle> vehicles;
     std::vector<std::array<float, 4>> interiors;  // roofed regions: minX, minZ, maxX, maxZ
     Float3 siteA{-26, 0, 18}, siteB{28, 0, 18};
     float minX = -41, maxX = 41, minZ = -31, maxZ = 31;

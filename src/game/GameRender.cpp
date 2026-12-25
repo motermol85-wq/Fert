@@ -177,6 +177,7 @@ void Game::DrawWorld(render::IRenderer& r) {
         }
     }
     r.SetSurface(render::kSurfPlain);
+    DrawVehicles(r);
     DrawPosters(r);
 
     const Float3 eye = Eye();
@@ -471,6 +472,27 @@ void Game::DrawGibs(render::IRenderer& r) {
             r.SetSurface(render::kSurfPlain);
         }
     }
+}
+
+void Game::DrawVehicles(render::IRenderer& r) const {
+    for (const Vehicle& v : map_.vehicles) {
+        const Float3 eye = Eye();
+        const float dx = v.pos.x - eye.x, dz = v.pos.z - eye.z;
+        const bool truck = v.kind == VehicleKind::Truck;
+        if (dx * dx + dz * dz > 75.0f * 75.0f || !InView({v.pos.x, 1.2f, v.pos.z}, truck ? 3.8f : 2.6f)) continue;
+        const int mesh = vehicleMeshes_[static_cast<int>(v.kind)];
+        const Mat4 world = gm::Mul(gm::RotationY(v.yaw), gm::Translation(v.pos.x, v.pos.y, v.pos.z));
+        if (mesh < 0) {  // renderer without mesh support
+            r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(1.8f, 1.1f, truck ? 6.0f : 4.0f), gm::Translation(0.0f, 0.8f, 0.0f)), world), v.paint);
+            continue;
+        }
+        // light taken above the roof, where its own shadow blocks do not reach
+        Probe(r, {v.pos.x, truck ? 3.4f : 2.7f, v.pos.z});
+        r.SetSurface(render::kSurfCar);
+        const Float3 cols[3] = {v.paint, {0.56f, 0.57f, 0.58f}, {0.45f, 0.01f, 0.008f}};
+        r.DrawMesh(mesh, world, cols);
+    }
+    r.SetSurface(render::kSurfPlain);
 }
 
 void Game::DrawPosters(render::IRenderer& r) const {

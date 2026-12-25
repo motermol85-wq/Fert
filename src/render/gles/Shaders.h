@@ -120,7 +120,7 @@ void main() {
     }
     vec3 n = normalize(vN);
     vec3 albedo = vAlbedo;
-    float spec = 0.10, gloss = 24.0, metal = 0.0, glow = 0.0;
+    float spec = 0.10, gloss = 24.0, metal = 0.0, glow = 0.0, coat = 0.0;
 
     // world space surface coordinates: u runs along the face, v up (or along Z on floors)
     vec3 an = abs(n);
@@ -270,6 +270,27 @@ void main() {
         float stain = smoothstep(0.56, 0.86, vnoise(l * 4.3 + uv.x * 0.31));
         albedo = mix(albedo, albedo * vec3(0.72, 0.60, 0.40), stain * 0.55);
         spec = 0.04;
+    } else if (uSurf == 13) {  // vehicles
+        if (vPart == 3) {
+            spec = 0.07; gloss = 10.0;
+        } else if (vPart == 4) {  // glass: near black, mirrors the sky
+            albedo = vec3(0.012, 0.020, 0.028); spec = 1.0; gloss = 160.0; metal = 0.30; coat = 1.3;
+        } else if (vPart == 5) {  // headlamp: a faceted reflector behind a clear lens
+            albedo = vec3(0.55, 0.58, 0.60) * (0.75 + 0.45 * step(0.5, fract((vLocal.x + vLocal.y) * 38.0)));
+            spec = 1.0; gloss = 90.0; metal = 0.45; coat = 1.0;
+        } else if (vPart == 6) {
+            albedo = vec3(0.70, 0.27, 0.01); spec = 0.6; gloss = 60.0; coat = 0.8;
+        } else if (vPart == 2) {
+            spec = 0.6; gloss = 70.0; coat = 0.8;
+        } else if (vPart == 1) {
+            spec = 0.45; gloss = 50.0; metal = 0.40; coat = 0.4;
+        } else {  // lacquered paint with metal flakes and road dust low down
+            albedo *= 0.94 + 0.12 * vnoise(vLocal.xz * 160.0 + vLocal.y * 90.0) * detail + 0.06 * (1.0 - detail);
+            float dust = (1.0 - smoothstep(0.34, 0.82, vWorld.y)) * (0.45 + 0.75 * vnoise(vLocal.zy * 7.0));
+            dust = clamp(dust * 0.6, 0.0, 1.0);
+            albedo = mix(albedo, vec3(0.19, 0.15, 0.10), dust);
+            spec = 0.75 * (1.0 - dust); gloss = 90.0; metal = 0.22 * (1.0 - dust); coat = 1.0 - dust;
+        }
     } else if (uSurf == 10) {  // weapons: wood grain, brushed and worn steel, stippled polymer
         vec3 l = vLocal;
         bool wood = vPart == 1 && vAlbedo.r > vAlbedo.g * 2.0;
@@ -380,6 +401,11 @@ void main() {
         col += puddle * (skyColor(R) * (0.03 + fw * 0.35) * mix(0.35, 1.0, sun) + vec3(1.0, 0.9, 0.7) * 6.0 * glint * sun);
     } else if (uSurf != 9) {
         col += skyColor(reflect(-V, n)) * fr * 0.10 * ao * (1.0 - smoothstep(0.4, 0.9, n.y));
+    }
+    if (coat > 0.0) {  // clear lacquer and glass: a mirror that grows stronger at a slant
+        vec3 R = reflect(-V, n);
+        vec3 env = mix(groundC * 0.9, skyColor(R), smoothstep(-0.12, 0.18, R.y));
+        col += env * (0.045 + 0.55 * fr) * coat * ao * mix(0.55, 1.0, sun);
     }
     if (glow > 0.0) col = vAlbedo * 3.2;
 

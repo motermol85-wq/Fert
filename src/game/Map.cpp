@@ -56,6 +56,12 @@ Map BuildHarborYard() {
         deco(cx - s / 2 - 0.02f, y0, cz - s / 2 - 0.02f, cx - s / 2 + 0.07f, y0 + s, cz + s / 2 + 0.02f, band);
         deco(cx + s / 2 - 0.07f, y0, cz - s / 2 - 0.02f, cx + s / 2 + 0.02f, y0 + s, cz + s / 2 + 0.02f, band);
     };
+    // collision of something drawn by its own mesh
+    auto hidden = [&](float x0, float z0, float x1, float z1, float y0, float y1) {
+        box(x0, z0, x1, z1, y1, {0.2f, 0.2f, 0.2f}, y0);
+        m.boxes.back().invisible = true;
+        m.boxes.back().shades = true;
+    };
     auto barrel = [&](float cx, float cz, Float3 c) {
         box(cx - 0.29f, cz - 0.29f, cx + 0.29f, cz + 0.29f, 0.95f, c);
         deco(cx - 0.31f, 0.2f, cz - 0.31f, cx + 0.31f, 0.27f, cz + 0.31f, Mul(c, 0.6f));
@@ -203,20 +209,13 @@ Map BuildHarborYard() {
     barrel(24, 3, green);
     barrel(24.8f, 3.9f, yellow);
     // forklift
-    box(-30.5f, 5.0f, -29.2f, 7.2f, 1.1f, yellow);                // body
-    deco(-30.4f, 1.1f, 5.4f, -29.3f, 2.1f, 5.5f, black);          // cab frame
-    deco(-30.4f, 1.1f, 6.1f, -29.3f, 2.1f, 6.2f, black);
-    deco(-30.5f, 2.1f, 5.3f, -29.2f, 2.2f, 6.4f, black);
-    deco(-30.3f, 0.0f, 7.2f, -29.4f, 2.4f, 7.35f, steel);         // mast
-    deco(-30.5f, 0.1f, 7.2f, -29.2f, 0.2f, 8.4f, steel);          // forks
-    deco(-30.65f, 0.0f, 5.2f, -30.5f, 0.55f, 5.9f, black);        // wheels
-    deco(-29.2f, 0.0f, 5.2f, -29.05f, 0.55f, 5.9f, black);
-    // parked truck near the east platform
-    box(30.0f, -14.5f, 32.4f, -12.5f, 2.2f, {0.72f, 0.72f, 0.70f});    // cab
-    deco(30.0f, 1.4f, -12.45f, 32.4f, 2.0f, -12.4f, {0.25f, 0.38f, 0.50f});  // windscreen
-    box(30.0f, -12.4f, 32.6f, -8.2f, 3.0f, {0.80f, 0.80f, 0.78f}, 0.5f);  // trailer box (clear underneath is not walkable)
-    deco(29.9f, 0.0f, -14.0f, 30.05f, 0.9f, -13.3f, black);
-    deco(32.35f, 0.0f, -14.0f, 32.5f, 0.9f, -13.3f, black);
+    hidden(-30.5f, 4.95f, -29.2f, 6.75f, 0.10f, 1.10f);
+    hidden(-30.4f, 6.95f, -29.3f, 7.35f, 0.00f, 2.45f);
+    m.vehicles.push_back({VehicleKind::Forklift, {-29.85f, 0.0f, 6.1f}, 0.0f, {0.78f, 0.47f, 0.015f}});
+    // parked truck near the east platform, nose to the south
+    hidden(30.05f, -14.5f, 32.45f, -12.55f, 0.55f, 2.30f);
+    hidden(29.98f, -12.4f, 32.52f, -8.2f, 0.50f, 3.00f);  // cargo body (clear underneath is not walkable)
+    m.vehicles.push_back({VehicleKind::Truck, {31.25f, 0.0f, -11.35f}, 3.14159265f, {0.045f, 0.13f, 0.085f}});
 
     // ---------------- east sniper platform with steps
     box(30, -8, 38, 0, 1.4f, dark, 0.0f, true);
@@ -315,20 +314,6 @@ Map BuildHarborYard() {
             }
         }
     };
-    auto car = [&](float cx, float cz, bool alongX, Float3 c) {
-        const float l = 2.15f, w = 0.95f;
-        const float ex = alongX ? l : w, ez = alongX ? w : l;
-        box(cx - ex, cz - ez, cx + ex, cz + ez, 0.95f, c, 0.28f);                        // body
-        const float cxs = alongX ? 1.1f : w - 0.1f, czs = alongX ? w - 0.1f : 1.1f;
-        box(cx - cxs, cz - czs, cx + cxs, cz + czs, 1.5f, c, 0.95f);                      // cabin
-        const float gx = alongX ? 1.12f : w - 0.08f, gz = alongX ? w - 0.08f : 1.12f;
-        deco(cx - gx, 1.0f, cz - gz, cx + gx, 1.42f, cz + gz, {0.10f, 0.14f, 0.19f});      // glass band
-        for (int i = 0; i < 4; ++i) {                                                       // wheels
-            const float sxm = (i & 1) ? 1.0f : -1.0f, szm = (i & 2) ? 1.0f : -1.0f;
-            const float wx = alongX ? sxm * 1.35f : szm * (w + 0.0f), wz = alongX ? szm * (w + 0.0f) : sxm * 1.35f;
-            deco(cx + wx - 0.34f, 0.0f, cz + wz - 0.34f, cx + wx + 0.34f, 0.62f, cz + wz + 0.34f, black);
-        }
-    };
     auto tires = [&](float cx, float cz, int n) {
         for (int i = 0; i < n; ++i)
             box(cx - 0.42f, cz - 0.42f, cx + 0.42f, cz + 0.42f, 0.28f * static_cast<float>(i + 1), {0.08f, 0.08f, 0.09f}, 0.28f * static_cast<float>(i));
@@ -374,8 +359,23 @@ Map BuildHarborYard() {
     booth(-37.5f, 3, -33, 6.5f, {0.62f, 0.66f, 0.70f});
 
     // vehicles and heavy props
-    car(-7.4f, 12.6f, true, {0.30f, 0.34f, 0.42f});
-    car(10.0f, 12.6f, true, {0.62f, 0.60f, 0.55f});
+    // two parked cars: a saloon nose to the east, a hatchback nose to the west
+    hidden(-9.55f, 11.65f, -5.25f, 13.55f, 0.30f, 0.98f);
+    hidden(-8.70f, 11.75f, -6.60f, 13.45f, 0.98f, 1.45f);
+    m.vehicles.push_back({VehicleKind::Sedan, {-7.4f, 0.0f, 12.6f}, 1.57079633f, {0.025f, 0.075f, 0.21f}});
+    hidden(7.85f, 11.65f, 12.15f, 13.55f, 0.30f, 0.98f);
+    hidden(9.20f, 11.75f, 11.95f, 13.45f, 0.98f, 1.55f);
+    m.vehicles.push_back({VehicleKind::Hatchback, {10.0f, 0.0f, 12.6f}, -1.57079633f, {0.36f, 0.018f, 0.015f}});
+    // number plates
+    for (const Vehicle& v : m.vehicles) {
+        if (v.kind != VehicleKind::Sedan && v.kind != VehicleKind::Hatchback) continue;
+        const float fx = std::sin(v.yaw), fz = std::cos(v.yaw);
+        const char* number = v.kind == VehicleKind::Sedan ? "А 777 БТ" : "К 304 МР";
+        m.posters.push_back({{v.pos.x + fx * 2.19f, 0.50f, v.pos.z + fz * 2.19f}, v.yaw, 0.50f, 0.12f, {0.80f, 0.80f, 0.78f},
+                             {0.02f, 0.02f, 0.02f}, {0.02f, 0.02f, 0.02f}, number, false});
+        m.posters.push_back({{v.pos.x - fx * 2.19f, 0.74f, v.pos.z - fz * 2.19f}, v.yaw + 3.14159265f, 0.50f, 0.12f,
+                             {0.80f, 0.80f, 0.78f}, {0.02f, 0.02f, 0.02f}, {0.02f, 0.02f, 0.02f}, number, false});
+    }
     box(-17.6f, 11.4f, -15.0f, 13.0f, 1.0f, {0.18f, 0.40f, 0.26f});                               // dumpster
     deco(-17.7f, 1.0f, 11.3f, -14.9f, 1.12f, 13.1f, {0.12f, 0.28f, 0.18f});
     tires(-19.5f, 12.4f, 3);
