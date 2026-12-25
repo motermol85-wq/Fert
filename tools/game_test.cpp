@@ -810,22 +810,26 @@ int main(int argc, char** argv) {
     }
 
     {
-        // ---- sounds: synthesised effects plus recorded voices ----
+        // ---- sounds: every one is a recording, some with several takes ----
         game::Mixer mx;
+        mx.Load([&](const std::string& path, std::vector<uint8_t>& out) {
+            std::ifstream in(std::string(argv[1]) + "/" + path, std::ios::binary);
+            if (!in) return false;
+            out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            return true;
+        });
         for (int i = 0; i < game::kSndCount; ++i) {
-            if (const char* n = game::Mixer::SampleName(static_cast<game::Snd>(i))) {
-                std::ifstream in(std::string(argv[1]) + "/sounds/" + n + ".pcm", std::ios::binary);
-                const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                std::vector<int16_t> pcm(raw.size() / 2);
-                std::memcpy(pcm.data(), raw.data(), pcm.size() * 2);
-                mx.SetSample(static_cast<game::Snd>(i), pcm);
+            const auto id = static_cast<game::Snd>(i);
+            CHECK(mx.Takes(id) >= 1);
+            for (int take = 0; take < mx.Takes(id); ++take) {
+                const auto& b = mx.Bank(id, take);
+                int peak = 0;
+                for (int16_t v : b) peak = std::max(peak, std::abs(static_cast<int>(v)));
+                CHECK(b.size() > 500);
+                CHECK(peak > 6000 && peak <= 32000);
             }
-            const auto& b = mx.Bank(static_cast<game::Snd>(i));
-            int peak = 0;
-            for (int16_t v : b) peak = std::max(peak, std::abs(static_cast<int>(v)));
-            CHECK(b.size() > 500);
-            CHECK(peak > 6000 && peak <= 32000);
         }
+        CHECK(mx.Takes(game::Snd::Step) >= 4);
         std::vector<int16_t> buf(1024, 123);
         mx.Render(buf.data(), 1024);
         bool silent = true;

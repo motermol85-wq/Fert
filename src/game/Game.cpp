@@ -1261,6 +1261,23 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
     }
 }
 
+namespace {
+
+// which recording a weapon fires
+Snd ShotSound(const char* id, int slot) {
+    if (!std::strcmp(id, "eagle_4s") || !std::strcmp(id, "marksman_sd")) return Snd::Silenced;
+    if (!std::strcmp(id, "marshal_45") || !std::strcmp(id, "hammer_50")) return Snd::HeavyPistol;
+    if (!std::strcmp(id, "eagle_4") || !std::strcmp(id, "aegis") || !std::strcmp(id, "nomad")) return Snd::Carbine;
+    if (slot <= 5) return Snd::Pistol;
+    if (slot <= 10) return Snd::Smg;
+    if (slot <= 16) return Snd::Rifle;
+    if (slot <= 19) return Snd::Sniper;
+    if (slot <= 22) return Snd::Shotgun;
+    return Snd::Lmg;
+}
+
+}  // namespace
+
 void Game::Fire() {
     WeaponInstance& w = slots_[cur_];
     const WeaponStats& st = *w.st;
@@ -1273,7 +1290,7 @@ void Game::Fire() {
     spread *= adsCut * (1.0f - 0.35f * SmoothStep(crouchT_));
     for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
     const int si = StatsIndex(&st);
-    Emit(si <= 5 ? Snd::Pistol : si <= 10 ? Snd::Smg : si <= 16 ? Snd::Rifle : si <= 19 ? Snd::Sniper : si <= 22 ? Snd::Shotgun : Snd::Lmg);
+    Emit(ShotSound(w.st->id, si));
 
     // recoil: climbs while the trigger is held, with a drifting side pattern
     sinceShot_ = 0.0f;

@@ -130,15 +130,7 @@ void StartAudio(App& a) {
     AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
     AAudioStreamBuilder_setChannelCount(b, 1);
     AAudioStreamBuilder_setSampleRate(b, game::Mixer::kRate);
-    for (int i = 0; i < game::kSndCount; ++i) {  // recorded voices replace the synthesised ones
-        const auto id = static_cast<game::Snd>(i);
-        const char* name = game::Mixer::SampleName(id);
-        std::vector<uint8_t> raw;
-        if (!name || !LoadAsset(a.app, std::string("sounds/") + name + ".pcm", raw)) continue;
-        std::vector<int16_t> pcm(raw.size() / 2);
-        std::memcpy(pcm.data(), raw.data(), pcm.size() * 2);
-        a.mixer.SetSample(id, std::move(pcm));
-    }
+    a.mixer.Load([&](const std::string& path, std::vector<uint8_t>& out) { return LoadAsset(a.app, path, out); });
     AAudioStreamBuilder_setDataCallback(b, AudioCallback, &a.mixer);
     AAudioStream* st = nullptr;
     if (AAudioStreamBuilder_openStream(b, &st) == AAUDIO_OK) {

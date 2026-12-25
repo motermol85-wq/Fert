@@ -1,0 +1,4 @@
+Sound effects are built by tools/gen_sounds.py from CC0 (public domain) recordings:
+- The Free Firearm Sound Library, Still North Media / Ben Jaszczak
+- Impact Sounds and RPG Audio, Kenney (kenney.nl)
+- Fantozzi's Footsteps, OpenGameArt
