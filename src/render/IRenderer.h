@@ -38,7 +38,8 @@ struct MeshVertex {
 // Procedural look of a surface (the shader draws joints, bricks, ribs, grain...).
 enum Surface : int {
     kSurfPlain = 0, kSurfConcrete = 1, kSurfBrick = 2, kSurfRibbed = 3, kSurfWood = 4, kSurfGround = 5,
-    kSurfPaint = 6, kSurfCloth = 7, kSurfGlass = 8, kSurfGlow = 9, kSurfWeapon = 10, kSurfFacade = 11
+    kSurfPaint = 6, kSurfCloth = 7, kSurfGlass = 8, kSurfGlow = 9, kSurfWeapon = 10, kSurfFacade = 11, kSurfPaper = 12,
+    kSurfCar = 13
 };
 
 // Full screen "body camera" processing of the 3D picture (the HUD is drawn on top, untouched).
@@ -146,6 +147,10 @@ public:
     virtual void SetSurface(int surface, bool lit = false) { (void)surface; (void)lit; }
     // Light reaching a moving object: sun visibility 0..1 and ambient factor.
     virtual void SetProbe(float sun, float ambient) { (void)sun; (void)ambient; }
+    // Wind in a hanging sheet (mesh space: top edge at y = 0, facing +z). amplitude 0 = rigid again.
+    virtual void SetFlutter(float amplitude, float time, float height, float halfWidth) {
+        (void)amplitude; (void)time; (void)height; (void)halfWidth;
+    }
     // A short lived point light (muzzle flash, explosion). radius 0 switches it off.
     virtual void SetFlashLight(const Float3& pos, const Float3& color, float radius) { (void)pos; (void)color; (void)radius; }
     virtual int Width() const { return 0; }

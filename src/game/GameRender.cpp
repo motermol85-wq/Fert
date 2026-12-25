@@ -177,6 +177,7 @@ void Game::DrawWorld(render::IRenderer& r) {
         }
     }
     r.SetSurface(render::kSurfPlain);
+    DrawPosters(r);
 
     const Float3 eye = Eye();
     for (const Decal& d : decals_) {
@@ -472,6 +473,30 @@ void Game::DrawGibs(render::IRenderer& r) {
     }
 }
 
+void Game::DrawPosters(render::IRenderer& r) const {
+    for (size_t i = 0; i < posterMeshes_.size(); ++i) {
+        const Poster& p = map_.posters[i];
+        const Float3 mid{p.pos.x, p.pos.y - p.h * 0.5f, p.pos.z};
+        const Float3 eye = Eye();
+        const float dx = mid.x - eye.x, dz = mid.z - eye.z;
+        if (dx * dx + dz * dz > 45.0f * 45.0f || !InView(mid, 1.0f)) continue;
+        const float fx = std::sin(p.yaw), fz = std::cos(p.yaw);
+        Probe(r, {mid.x + fx * 0.25f, mid.y, mid.z + fz * 0.25f});
+        r.SetSurface(p.loose ? render::kSurfPaper : render::kSurfPaint);
+        const Mat4 world = gm::Mul(gm::RotationY(p.yaw), gm::Translation(p.pos.x, p.pos.y, p.pos.z));
+        const Float3 cols[3] = {p.paper, p.ink, p.accent};
+        if (posterMeshes_[i] < 0) {  // renderer without mesh support: a plain sheet
+            r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(p.w, p.h, 0.01f), gm::Translation(0.0f, -p.h * 0.5f, 0.006f)), world), p.paper);
+            continue;
+        }
+        // every sheet catches the wind at its own moment
+        if (p.loose) r.SetFlutter(0.075f, time_ + p.pos.x * 1.7f + p.pos.z * 0.9f, p.h, p.w * 0.5f);
+        r.DrawMesh(posterMeshes_[i], world, cols);
+        r.SetFlutter(0.0f, 0.0f, 1.0f, 1.0f);
+    }
+    r.SetSurface(render::kSurfPlain);
+}
+
 void Game::DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) const {
     const Float3 eye = CamEye();
     const float dx = world.m[12] - eye.x, dy = world.m[13] - eye.y, dz = world.m[14] - eye.z;
@@ -497,7 +522,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float spr = SmoothStep(sprintT_);
     const float shake = cfg_.shake;
 
-    const Float3 hip = st.slot == 1 ? Float3{0.092f, -0.112f, 0.37f} : (st.slot == 2 ? Float3{0.17f, -0.18f, 0.44f} : Float3{0.118f, -0.138f, 0.47f});
+    const Float3 hip = st.slot == 1 ? Float3{0.11f, -0.125f, 0.42f} : (st.slot == 2 ? Float3{0.17f, -0.18f, 0.44f} : Float3{0.14f, -0.15f, 0.51f});
     const Float3 lift{0.0f, reloading_ ? 0.035f : 0.0f, 0.0f};  // the gun comes up into view to be worked on
     const Float3 sight{0.0f, -mi.sightY, (st.slot == 1 ? 0.34f : 0.30f) - mi.sightZ};
     const Float3 off = Lerp3(hip, sight, ads);
@@ -585,16 +610,11 @@ void Game::DrawViewmodel(render::IRenderer& r) {
 
     // ---- hands: palms, jointed fingers, sleeves ----
     const Float3 sleeve{0.21f, 0.23f, 0.16f}, cuff{0.12f, 0.13f, 0.09f}, glove{0.33f, 0.26f, 0.17f}, pad{0.13f, 0.11f, 0.09f};  // coyote gloves
-    auto shape = [&](int mesh, const Mat4& m, Float3 col) {
-        const Float3 cols[3] = {col, col, col};
-        if (mesh >= 0) r.DrawMesh(mesh, m, cols);
-        else r.DrawBox(m, col);
-    };
     auto box = [&](Float3 c, Float3 s, Float3 col) {
-        shape(palmMesh_, gm::Mul(gm::Mul(gm::Scaling(s.x * 1.08f, s.y * 1.08f, s.z * 1.08f), gm::Translation(c.x, c.y, c.z)), world), col);
+        r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(s.x, s.y, s.z), gm::Translation(c.x, c.y, c.z)), world), col);
     };
     auto limb = [&](Float3 p0, Float3 p1, float wd, float dp, Float3 col) {
-        shape(limbMesh_, gm::Mul(LimbMatrix(p0, p1, wd * 1.08f, dp * 1.08f, {0, 1, 0}), world), col);
+        r.DrawBox(gm::Mul(LimbMatrix(p0, p1, wd, dp, {0, 1, 0}), world), col);
     };
     auto finger = [&](Float3 a, Float3 b, Float3 c, Float3 d, float wd) {  // three phalanges and a knuckle pad
         limb(a, b, wd, wd, glove);
@@ -658,14 +678,6 @@ void Game::DrawViewmodel(render::IRenderer& r) {
             finger(L(-0.026f, 0.000f, -0.028f), L(-0.040f, 0.022f, -0.006f), L(-0.038f, 0.036f, 0.020f), L(-0.032f, 0.042f, 0.040f), 0.021f);
         }
         arm(L(-0.030f, -0.020f, -0.040f), L(-0.19f, -0.25f, -0.52f));
-        {  // wrist watch with a glass face
-            const Float3 w0 = L(-0.030f, -0.020f, -0.040f), w1 = L(-0.19f, -0.25f, -0.52f);
-            auto on = [&](float k) { return Float3{w0.x + (w1.x - w0.x) * k, w0.y + (w1.y - w0.y) * k, w0.z + (w1.z - w0.z) * k}; };
-            limb(on(0.098f), on(0.122f), 0.083f, 0.073f, {0.06f, 0.06f, 0.065f});  // strap
-            const Float3 face = on(0.110f);
-            box({face.x, face.y + 0.040f, face.z}, {0.040f, 0.016f, 0.040f}, {0.09f, 0.09f, 0.10f});
-            box({face.x, face.y + 0.049f, face.z}, {0.030f, 0.004f, 0.030f}, {0.16f, 0.30f, 0.34f});
-        }
         if (reloading_ && !hasMag && shell > 0.1f) box(L(0.006f, 0.030f, 0.010f), {0.022f, 0.022f, 0.062f}, {0.55f, 0.10f, 0.08f});  // a shell
     }
 

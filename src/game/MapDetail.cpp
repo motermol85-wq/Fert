@@ -129,17 +129,34 @@ void Cabinet(Builder& b, const Side& w, float u) {
     b.On(w, u + 0.14f, u + 0.17f, 1.85f, 3.0f, 0.02f, 0.07f, kBlack);
 }
 
-void DangerSign(Builder& b, const Side& w, float u) {
-    b.On(w, u - 0.52f, u + 0.52f, 1.88f, 2.52f, 0.0f, 0.02f, kBlack);
-    b.On(w, u - 0.48f, u + 0.48f, 1.92f, 2.48f, 0.02f, 0.026f, kYellow);
-    b.On(w, u - 0.40f, u + 0.40f, 2.30f, 2.40f, 0.026f, 0.03f, kBlack);
-    float x = u - 0.38f;
-    for (int i = 0; i < 6; ++i) {  // lettering too small to read at a glance
-        const float wd = 0.07f + 0.02f * static_cast<float>(i % 3);
-        b.On(w, x, x + wd, 2.12f, 2.22f, 0.026f, 0.03f, kBlack);
-        x += wd + 0.05f;
-    }
-    b.On(w, u - 0.30f, u + 0.30f, 2.00f, 2.04f, 0.026f, 0.03f, kBlack);
+// which way a sheet on this wall faces
+float Facing(const Side& w) {
+    if (w.alongX) return w.in > 0 ? 0.0f : 3.14159265f;
+    return w.in > 0 ? 1.57079633f : -1.57079633f;
+}
+
+void Sign(Builder& b, const Side& w, float u, const char* text, float top = 2.55f) {
+    b.On(w, u - 0.55f, u + 0.55f, top - 0.71f, top + 0.03f, 0.0f, 0.004f, kBlack);
+    b.m.posters.push_back({b.At(w, u, top, 0.004f), Facing(w), 1.04f, 0.68f, kYellow, kBlack, kBlack, text, false});
+}
+
+// a paper notice stuck to the wall, `top` metres above the ground
+void Notice(Builder& b, const Side& w, float u, float top, int kind) {
+    struct Sheet {
+        const char* text;
+        Float3 paper, accent;
+    };
+    static const Sheet sheets[] = {
+        {"РОЗЫСК\nОСОБО ОПАСНЫЙ БОТ\nПО КЛИЧКЕ МОЛЧУН\nНЕ ПОДХОДИТЬ\nБЕЗ ОРУЖИЯ\nНАГРАДА $800", {0.86f, 0.77f, 0.56f}, {0.62f, 0.10f, 0.08f}},
+        {"ПРАВИЛА БАЗЫ\n1. ПРОВЕРЬ МАГАЗИН\n2. НЕ СТОЙ НА МЕСТЕ\n3. ДЕРЖИ ПРИЦЕЛ\n4. НЕ БЕГАЙ ОДИН\n5. БЕРЕГИ АПТЕЧКУ", {0.90f, 0.89f, 0.84f}, {0.16f, 0.30f, 0.50f}},
+        {"ПРОПАЛ КОТ\nРЫЖИЙ И ТОЛСТЫЙ\nОТЗЫВАЕТСЯ НА\nКЛИЧКУ ПАТРОН\nВИДЕЛИ У СКЛАДА\nВЕРНИТЕ ЗА ТУШЁНКУ", {0.92f, 0.91f, 0.86f}, {0.85f, 0.45f, 0.10f}},
+        {"ВНИМАНИЕ!\nСТРЕЛЬБЫ С 9 ДО 18\nБЕЗ КАСКИ НЕ ВХОДИТЬ\nГРАНАТЫ РУКАМИ\nНЕ ТРОГАТЬ\nКОМАНДИР БАЗЫ", {0.90f, 0.86f, 0.72f}, {0.62f, 0.10f, 0.08f}},
+        {"НАБОР В ОТРЯД\nНУЖНЫ МЕТКИЕ\nИ СПОКОЙНЫЕ\nОПЫТ НЕ ВАЖЕН\nСПРОСИТЬ У ВОРОТ\nСКЛАД №3", {0.74f, 0.80f, 0.66f}, {0.20f, 0.34f, 0.18f}},
+        {"СТОЛОВАЯ\nОБЕД В 13:00\nСЕГОДНЯ В МЕНЮ\nГРЕЧКА И ЧАЙ\nДОБАВКИ НЕТ\nНЕ СПРАШИВАТЬ", {0.91f, 0.90f, 0.87f}, {0.20f, 0.36f, 0.48f}},
+        {"ОСТОРОЖНО\nЗА ЭТОЙ СТЕНОЙ\nЧАСТО СТРЕЛЯЮТ\nПРИГНИСЬ\nИ НЕ ВЫСОВЫВАЙСЯ", {0.93f, 0.74f, 0.20f}, {0.08f, 0.08f, 0.09f}},
+    };
+    const Sheet& s = sheets[kind % 7];
+    b.m.posters.push_back({b.At(w, u, top, 0.0f), Facing(w), 0.70f, 0.94f, s.paper, {0.09f, 0.09f, 0.11f}, s.accent, s.text, true});
 }
 
 void OuterWalls(Builder& b) {
@@ -185,11 +202,19 @@ void OuterWalls(Builder& b) {
     Cabinet(b, south, 7.0f);
     Cabinet(b, west, 13.0f);
     Cabinet(b, east, -17.0f);
-    DangerSign(b, north, 0.0f);
-    DangerSign(b, south, -11.0f);
-    DangerSign(b, south, 18.0f);
-    DangerSign(b, west, -4.0f);
-    DangerSign(b, east, -4.0f);
+    const Side booth{true, 28.0f, -1.0f};  // the long wall standing in front of the north wall
+    Sign(b, booth, 0.0f, "ОПАСНО!\nВЫСОКОЕ НАПРЯЖЕНИЕ\nНЕ ВЛЕЗАЙ - УБЬЁТ", 2.12f);
+    Sign(b, south, -13.3f, "СТОЙ!\nЗАПРЕТНАЯ ЗОНА\nПРОХОД ЗАКРЫТ");
+    Sign(b, south, 18.0f, "НЕ КУРИТЬ!\nРЯДОМ ТОПЛИВО\nИ БОЕПРИПАСЫ");
+    Sign(b, west, -4.0f, "СЕКТОР А\nОБЪЕКТ ОХРАНЯЕТСЯ\nСТРЕЛЯЮТ БЕЗ СЛОВ");
+    Sign(b, east, -4.0f, "СЕКТОР Б\nОБЪЕКТ ОХРАНЯЕТСЯ\nСТРЕЛЯЮТ БЕЗ СЛОВ");
+    Notice(b, south, -5.4f, 2.25f, 1);
+    Notice(b, south, -2.9f, 2.15f, 2);
+    Notice(b, south, 2.9f, 2.30f, 5);
+    Notice(b, booth, -5.5f, 2.20f, 3);
+    Notice(b, booth, 8.2f, 2.25f, 0);
+    Notice(b, west, 1.0f, 2.20f, 4);
+    Notice(b, east, 2.0f, 2.20f, 6);
 
     for (float u : {-24.0f, -8.0f, 8.0f, 24.0f}) {
         b.WallLamp(north, u, 0.0f, 4.5f, 0.6f);
@@ -217,6 +242,18 @@ void Divider(Builder& b) {
     }
     for (float cx : {-21.5f, 0.0f, 21.5f}) b.Deco(cx - 2.35f, 3.62f, -16.0f, cx + 2.35f, 4.0f, -15.0f, kConcrete);
 
+    Notice(b, spawnSide, -31.0f, 2.30f, 0);
+    Notice(b, spawnSide, -16.4f, 2.20f, 1);
+    Notice(b, spawnSide, -5.5f, 2.32f, 3);
+    Notice(b, spawnSide, -4.6f, 2.18f, 2);
+    Notice(b, spawnSide, 5.4f, 2.28f, 4);
+    Notice(b, spawnSide, 15.8f, 2.22f, 5);
+    Notice(b, spawnSide, 31.3f, 2.25f, 6);
+    Notice(b, midSide, -30.5f, 2.25f, 6);
+    Notice(b, midSide, -5.8f, 2.25f, 0);
+    Notice(b, midSide, 6.0f, 2.20f, 3);
+    Notice(b, midSide, 26.7f, 2.28f, 2);
+
     // painted directions on the spawn side
     auto bar = [&](float u0, float u1, float y0, float y1) { b.On(spawnSide, u0, u1, y0, y1, 0.0f, 0.012f, kWhite); };
     const float a = -10.4f;  // "A"
@@ -237,18 +274,6 @@ void Divider(Builder& b) {
         const float o = 0.11f * static_cast<float>(k), h = 0.09f * static_cast<float>(k + 1);
         bar(-12.44f + o, -12.33f + o, 2.4f - h, 2.4f + h);
         bar(12.33f - o, 12.44f - o, 2.4f - h, 2.4f + h);
-    }
-    // torn posters
-    const float posterX[5] = {-31.0f, -16.5f, -5.6f, 15.5f, 31.5f};
-    const Float3 poster[5] = {{0.72f, 0.66f, 0.50f}, {0.56f, 0.20f, 0.16f}, {0.75f, 0.74f, 0.70f}, {0.20f, 0.36f, 0.48f}, {0.80f, 0.62f, 0.20f}};
-    for (int i = 0; i < 5; ++i) {
-        const float x = posterX[i];
-        bar(x - 0.02f, x - 0.01f, 1.0f, 1.01f);
-        b.On(spawnSide, x, x + 0.75f, 1.25f, 2.3f, 0.0f, 0.008f, poster[i]);
-        b.On(spawnSide, x + 0.08f, x + 0.67f, 2.02f, 2.18f, 0.008f, 0.01f, kBlack);
-        for (int k = 0; k < 4; ++k)
-            b.On(spawnSide, x + 0.1f, x + 0.45f + 0.05f * static_cast<float>((i + k) % 4), 1.42f + 0.13f * static_cast<float>(k),
-                 1.47f + 0.13f * static_cast<float>(k), 0.008f, 0.01f, kBlack);
     }
 }
 

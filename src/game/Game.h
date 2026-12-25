@@ -361,6 +361,7 @@ private:
         Float3 magPos{};              // centre of the magazine, weapon space
     };
     // Draws somebody else's gun: the plain model unless it is right in front of the camera.
+    void DrawPosters(render::IRenderer& r) const;
     void DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) const;
     struct StaticBatch {
         int handle = -1;
@@ -551,7 +552,7 @@ private:
     std::vector<SoundEvent> sounds_;
 
     std::vector<MeshInfo> meshes_;
-    int limbMesh_ = -1, palmMesh_ = -1;  // rounded shapes of the first person hands
+    std::vector<int> posterMeshes_;  // one per map_.posters
     std::vector<StaticBatch> batches_;
     int botGunMesh_[2] = {-1, -1};
     InputState lastIn_;

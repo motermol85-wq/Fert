@@ -14,16 +14,34 @@ uniform mat3 uNormal;
 uniform vec3 uColors[3];
 uniform int uLit;       // static level: aMat is a lightmap texel (u + 2048 * v)
 uniform vec2 uLmInv;    // 1 / lightmap size
+uniform vec4 uFlutter;  // hanging paper: amplitude (0 = rigid), time, sheet height, half width
 out vec3 vN;
 out vec3 vWorld;
 out vec3 vAlbedo;
 out vec3 vLocal;        // object space in metres: patterns stick to moving things
 out vec2 vLm;
 flat out int vPart;
+// how far a sheet pinned along its top edge stands away from the wall at p
+float lift(vec2 p) {
+    float s = clamp(-p.y / uFlutter.z, 0.0, 1.0);
+    float side = min(abs(p.x) / uFlutter.w, 1.0);
+    float t = uFlutter.y;
+    float gust = 0.55 + 0.45 * sin(t * 0.7) * sin(t * 0.23 + 1.0);
+    float wave = 0.6 * sin(t * 4.1 + p.x * 5.0 - s * 3.0) + 0.4 * sin(t * 9.3 + p.x * 13.0 - s * 7.0);
+    return uFlutter.x * s * s * (0.6 + 0.4 * side) * (0.30 + gust * (0.65 + 0.65 * wave));
+}
 void main() {
-    vec4 w = uWorld * vec4(aPos, 1.0);
+    vec3 pos = aPos, nrm = aNrm;
+    if (uFlutter.x > 0.0) {
+        const float e = 0.02;
+        float dx = (lift(pos.xy + vec2(e, 0.0)) - lift(pos.xy - vec2(e, 0.0))) / (2.0 * e);
+        float dy = (lift(pos.xy + vec2(0.0, e)) - lift(pos.xy - vec2(0.0, e))) / (2.0 * e);
+        pos.z += lift(pos.xy);
+        nrm = normalize(vec3(-dx, -dy, 1.0));
+    }
+    vec4 w = uWorld * vec4(pos, 1.0);
     vWorld = w.xyz;
-    vN = uNormal * aNrm;
+    vN = uNormal * nrm;
     vLocal = aPos * vec3(length(uWorld[0].xyz), length(uWorld[1].xyz), length(uWorld[2].xyz));
     vec3 c;
     if (uLit == 1) {
@@ -204,6 +222,25 @@ void main() {
         albedo = mix(albedo, vec3(0.19, 0.155, 0.105), dust * 0.35);
         n = normalize(n + vec3(vnoise(uv * 9.0) - 0.5, 0.0, vnoise(uv * 9.0 + 5.0) - 0.5) * 0.30 * detail);
         spec = 0.06;
+        // oil stains: irregular soft blotches, only here and there
+        float oil = smoothstep(0.66, 0.78, vnoise(uv * 0.85 + 71.0) * 0.72 + vnoise(uv * 3.1) * 0.28) * smoothstep(0.58, 0.74, vnoise(uv * 0.13 + 9.0));
+        albedo *= 1.0 - 0.55 * oil;
+        spec = mix(spec, 0.35, oil);
+        // round cast iron manhole covers
+        const vec2 kMan[5] = vec2[5](vec2(-26.0, -4.0), vec2(-8.0, 13.0), vec2(12.0, 2.0), vec2(28.0, -12.0), vec2(1.0, -20.0));
+        for (int i = 0; i < 5; ++i) {
+            vec2 d = vWorld.xz - kMan[i];
+            float r = length(d);
+            if (r > 0.46 || vWorld.y > 0.06) continue;
+            float inside = 1.0 - smoothstep(0.44, 0.44 + px, r);
+            float ring = joint(r - 0.36, 10.0, 0.012, px) + joint(r - 0.14, 10.0, 0.008, px);
+            vec2 g = abs(fract(d * 13.0) - 0.5);
+            float stud = step(max(g.x, g.y), 0.28) * step(r, 0.34) * step(0.16, r) * detail;
+            vec3 iron = vec3(0.060, 0.052, 0.046) * (0.75 + 0.5 * vnoise(d * 22.0)) * (1.0 + 0.55 * stud);
+            iron *= 1.0 - 0.7 * clamp(ring, 0.0, 1.0);
+            albedo = mix(albedo, iron, inside);
+            spec = mix(spec, 0.30, inside);
+        }
     } else if (uSurf == 6) {  // painted steel: scratches and rust freckles
         albedo *= 0.86 + 0.28 * vnoise(uv * 1.7);
         float scratch = step(0.90, vnoise(vec2(uv.x * 3.0 + uv.y * 24.0, uv.y * 1.3 - uv.x * 3.0))) * detail;
@@ -225,6 +262,14 @@ void main() {
         spec = 0.9 * (1.0 - frame); gloss = 80.0; metal = 0.85 * (1.0 - frame);
     } else if (uSurf == 9) {
         glow = 1.0;
+    } else if (uSurf == 12) {  // printed paper: fibres, creases, weather stains
+        vec2 l = vLocal.xy;
+        albedo *= 0.93 + 0.14 * vnoise(l * 190.0) * detail + 0.07 * (1.0 - detail);
+        float crease = 1.0 - smoothstep(0.0, 0.006, abs(l.y + 0.46 + 0.02 * vnoise(l * 7.0)));
+        albedo *= 1.0 - 0.14 * crease * detail;
+        float stain = smoothstep(0.56, 0.86, vnoise(l * 4.3 + uv.x * 0.31));
+        albedo = mix(albedo, albedo * vec3(0.72, 0.60, 0.40), stain * 0.55);
+        spec = 0.04;
     } else if (uSurf == 10) {  // weapons: wood grain, brushed and worn steel, stippled polymer
         vec3 l = vLocal;
         bool wood = vPart == 1 && vAlbedo.r > vAlbedo.g * 2.0;

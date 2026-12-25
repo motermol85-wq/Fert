@@ -269,6 +269,7 @@ bool GLESRenderer::BuildResources() {
     uFlashPos_ = glGetUniformLocation(prog3d_, "uFlashPos");
     uFlashCol_ = glGetUniformLocation(prog3d_, "uFlashCol");
     uFlashR_ = glGetUniformLocation(prog3d_, "uFlashR");
+    uFlutter_ = glGetUniformLocation(prog3d_, "uFlutter");
     if (progSky_) {
         skyF_ = glGetUniformLocation(progSky_, "uF");
         skyR_ = glGetUniformLocation(progSky_, "uR");
@@ -505,6 +506,7 @@ void GLESRenderer::Use3dProgram() {
     glUniform3f(uFlashPos_, flashPos_.x, flashPos_.y, flashPos_.z);
     glUniform3f(uFlashCol_, flashCol_.x, flashCol_.y, flashCol_.z);
     glUniform1f(uFlashR_, flashR_);
+    glUniform4fv(uFlutter_, 1, flutter_);
     if (lmTex_) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, lmTex_);
@@ -916,6 +918,14 @@ void GLESRenderer::SetBakedShadows(bool enabled) {
 void GLESRenderer::SetSurface(int surface, bool lit) {
     surf_ = surface;
     lit_ = lit;
+}
+
+void GLESRenderer::SetFlutter(float amplitude, float time, float height, float halfWidth) {
+    flutter_[0] = amplitude;
+    flutter_[1] = time;
+    flutter_[2] = height;
+    flutter_[3] = halfWidth;
+    if (mode_ == 1) glUniform4fv(uFlutter_, 1, flutter_);
 }
 
 void GLESRenderer::SetProbe(float sun, float ambient) {

@@ -25,6 +25,7 @@ add_library(gamedata STATIC
     src/game/LevelGeometry.cpp
     src/game/Map.cpp
     src/game/MapDetail.cpp
+    src/game/Posters.cpp
 )
 target_include_directories(gamedata PUBLIC src)
 find_package(Threads REQUIRED)  # the lightmap is baked on all cores

@@ -43,6 +43,7 @@ public:
     void SetBakedShadows(bool enabled) override;
     void SetSurface(int surface, bool lit = false) override;
     void SetProbe(float sun, float ambient) override;
+    void SetFlutter(float amplitude, float time, float height, float halfWidth) override;
     void SetFlashLight(const Float3& pos, const Float3& color, float radius) override;
     void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) override;
     void ClearDepth() override;
@@ -72,7 +73,8 @@ private:
     static constexpr int kPostUniforms = 14;
     GLint post_[kPostUniforms] = {};
     GLint skyF_ = -1, skyR_ = -1, skyU_ = -1, skyTan_ = -1, skyTime_ = -1, skyExp_ = -1, skyDepth_ = -1;
-    GLint uLit_ = -1, uSurf_ = -1, uBaked_ = -1, uProbe_ = -1, uLmInv_ = -1, uFlashPos_ = -1, uFlashCol_ = -1, uFlashR_ = -1;
+    GLint uLit_ = -1, uSurf_ = -1, uBaked_ = -1, uProbe_ = -1, uLmInv_ = -1, uFlashPos_ = -1, uFlashCol_ = -1, uFlashR_ = -1, uFlutter_ = -1;
+    float flutter_[4] = {0, 0, 1, 1};
     int surf_ = 0, surfSent_ = -1, litSent_ = -1;
     bool lit_ = false;
     float probe_[2] = {1.0f, 1.0f}, probeSent_[2] = {-1.0f, -1.0f};

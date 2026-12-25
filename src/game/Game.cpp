@@ -8,6 +8,7 @@
 
 #include "content/Content.h"
 #include "game/Hud.h"
+#include "game/Posters.h"
 
 namespace game {
 
@@ -229,37 +230,15 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
             }
         }
     }
-    // rounded shapes for the first person hands: superellipsoids filling a unit cube
-    auto blob = [&](float side, float end) {
-        constexpr int kSeg = 12, kRing = 8;
+    posterMeshes_.clear();
+    {
         std::vector<render::MeshVertex> verts;
         std::vector<uint32_t> inds;
-        auto sp = [](float v, float e) { return std::copysign(std::pow(std::fabs(v), e), v); };
-        for (int a = 0; a <= kRing; ++a) {
-            const float lat = gm::kPi * (static_cast<float>(a) / kRing - 0.5f);
-            const float cl = std::fabs(std::cos(lat)), sl = std::sin(lat);
-            for (int k = 0; k < kSeg; ++k) {
-                const float lon = 2.0f * gm::kPi * static_cast<float>(k) / kSeg;
-                const float co = std::cos(lon), si = std::sin(lon);
-                render::MeshVertex v{};
-                v.p[0] = 0.5f * sp(co, side) * sp(cl, end);
-                v.p[1] = 0.5f * sp(si, side) * sp(cl, end);
-                v.p[2] = 0.5f * sp(sl, end);
-                const Float3 n = gm::Normalize({sp(co, 2.0f - side) * sp(cl, 2.0f - end), sp(si, 2.0f - side) * sp(cl, 2.0f - end),
-                                                sp(sl, 2.0f - end)});
-                v.n[0] = n.x, v.n[1] = n.y, v.n[2] = n.z;
-                verts.push_back(v);
-            }
+        for (const Poster& p : map_.posters) {
+            BuildPoster(p, verts, inds);
+            posterMeshes_.push_back(r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size()));
         }
-        for (int a = 0; a < kRing; ++a)
-            for (int k = 0; k < kSeg; ++k) {
-                const uint32_t i0 = a * kSeg + k, i1 = a * kSeg + (k + 1) % kSeg, j0 = i0 + kSeg, j1 = i1 + kSeg;
-                inds.insert(inds.end(), {i0, i1, j1, i0, j1, j0});
-            }
-        return r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size());
-    };
-    limbMesh_ = blob(1.0f, 0.35f);
-    palmMesh_ = blob(0.45f, 0.45f);
+    }
 
     // bot weapons
     const WeaponStats* t = FindWeaponStats("kodiak_7");

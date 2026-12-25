@@ -301,7 +301,6 @@ Map BuildHarborYard() {
     // ================= v3 additions: second sniper walkway, booths, vehicles, wall detail, ground detail
     const Float3 sand{0.66f, 0.58f, 0.40f};
     const Float3 asphaltDark{0.18f, 0.18f, 0.19f};
-    const Float3 oil{0.14f, 0.12f, 0.10f};
     const Float3 safety{0.92f, 0.62f, 0.10f};
     const Float3 white{0.82f, 0.83f, 0.82f};
 
@@ -437,27 +436,12 @@ Map BuildHarborYard() {
         }
     }
 
-    // ground detail: oil stains, tyre marks, cracks, manholes, parking bays, arrows
-    for (int i = 0; i < 9; ++i) {
-        const float x = -34.0f + 8.5f * static_cast<float>(i), z = -9.0f + 6.0f * static_cast<float>((i * 5) % 7) - 4.0f;
-        paint(x, z, x + 1.8f + 0.2f * static_cast<float>(i % 3), z + 1.3f, oil);
-        paint(x + 0.4f, z + 0.3f, x + 1.3f, z + 0.9f, asphaltDark);
-    }
+    // ground detail: tyre marks, parking bays, arrows (oil stains, cracks and manhole covers are drawn by
+    // the ground shader, so they have natural outlines instead of being square tiles)
     for (int i = 0; i < 6; ++i) {  // tyre marks
         const float x = -30.0f + 11.0f * static_cast<float>(i);
         paint(x, 7.0f + 1.5f * static_cast<float>(i % 3), x + 7.0f, 7.12f + 1.5f * static_cast<float>(i % 3), asphaltDark);
         paint(x, 7.9f + 1.5f * static_cast<float>(i % 3), x + 7.0f, 8.02f + 1.5f * static_cast<float>(i % 3), asphaltDark);
-    }
-    for (int i = 0; i < 12; ++i) {  // cracks
-        const float x = -36.0f + 6.3f * static_cast<float>(i), z = -12.0f + 3.1f * static_cast<float>((i * 7) % 9);
-        paint(x, z, x + 2.2f, z + 0.035f, black);
-        paint(x + 1.5f, z, x + 1.535f, z + 1.0f, black);
-    }
-    const float manX[5] = {-26.0f, -8.0f, 12.0f, 28.0f, 1.0f};
-    const float manZ[5] = {-4.0f, 13.0f, 2.0f, -12.0f, -20.0f};
-    for (int i = 0; i < 5; ++i) {
-        paint(manX[i] - 0.5f, manZ[i] - 0.5f, manX[i] + 0.5f, manZ[i] + 0.5f, {0.16f, 0.16f, 0.17f});
-        paint(manX[i] - 0.38f, manZ[i] - 0.38f, manX[i] + 0.38f, manZ[i] + 0.38f, {0.26f, 0.26f, 0.27f});
     }
     for (int i = 0; i < 8; ++i) {  // parking bays in the spawn yard
         const float x = -38.0f + 2.8f * static_cast<float>(i);

@@ -37,6 +37,16 @@ struct PatrolPath {
     std::vector<Float3> points;
 };
 
+// A printed sheet or metal sign on a wall (drawn by Posters.cpp).
+struct Poster {
+    Float3 pos;    // middle of the top edge, on the wall face
+    float yaw;     // the way it faces
+    float w, h;
+    Float3 paper, ink, accent;
+    const char* text;  // UTF-8, lines separated by '\n', the first is the headline
+    bool loose;        // paper that moves in the wind
+};
+
 struct Map {
     size_t v4Start = 0;  // first box added in the v4 pass (used by the overlap test)
     std::vector<MapBox> boxes;
@@ -47,6 +57,7 @@ struct Map {
     std::vector<PatrolPath> patrols;
     std::vector<Shaft> shafts;
     std::vector<Lamp> lamps;
+    std::vector<Poster> posters;
     std::vector<std::array<float, 4>> interiors;  // roofed regions: minX, minZ, maxX, maxZ
     Float3 siteA{-26, 0, 18}, siteB{28, 0, 18};
     float minX = -41, maxX = 41, minZ = -31, maxZ = 31;
