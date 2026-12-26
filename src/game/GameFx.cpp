@@ -320,6 +320,7 @@ void Game::Explode(Float3 c) {
     trauma_ = std::min(1.0f, trauma_ + 1.1f * std::clamp(1.0f - pd / 24.0f, 0.0f, 1.0f));
     blastFlash_ = std::max(blastFlash_, std::clamp(1.2f - pd / 14.0f, 0.0f, 1.0f));
     blastPos_ = {c.x, c.y + 0.6f, c.z};
+    MakeNoise({c.x, 0.0f, c.z}, 60.0f);
 
     // the blast hurts the player...
     if (alive_ && !fly_ && pd < 8.0f && LineOfSight(map_.solids, c, {e.x, e.y - 0.2f, e.z})) {

@@ -17,6 +17,8 @@ add_library(gamedata STATIC
     src/render/Quality.h
     src/game/Audio.cpp
     src/game/BotModel.cpp
+    src/game/BotBrain.cpp
+    src/game/Nav.cpp
     src/game/Ragdoll.cpp
     src/game/Game.cpp
     src/game/GameFx.cpp

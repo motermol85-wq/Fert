@@ -12,6 +12,7 @@
 #include "game/BotModel.h"
 #include "game/LevelGeometry.h"
 #include "game/Map.h"
+#include "game/Nav.h"
 #include "game/Physics.h"
 #include "game/Settings.h"
 #include "game/WeaponMesh.h"
@@ -100,6 +101,36 @@ struct Wound {
 // what is doing the damage right now
 enum ShotKind { kShotBullet = 0, kShotPellet, kShotStab, kShotSlash };
 
+// what a bot is doing about the player
+enum BotTactic { kTacPatrol = 0, kTacInvestigate, kTacEngage, kTacCover, kTacPeek, kTacFlank, kTacPush, kTacEvade };
+
+// A bot's head: where it is going, what it has seen and heard, its magazine.
+struct BotMind {
+    std::vector<Float3> route;  // way points to `goal`
+    size_t at = 0;
+    Float3 goal{};
+    float repath = 0, stuck = 0;
+    bool hasGoal = false, noRoute = false;
+    Float3 lastSeen{};
+    float sinceSeen = 99.0f;
+    bool knows = false, spotted = false;
+    float react = 0, tracking = 0;
+    int burst = 3, bursts = 0, ammo = 30;
+    float pause = 0, reload = 0;
+    int tactic = kTacPatrol;
+    float tacticT = 0, strafeT = 0;
+    int strafe = 0;
+    float callIn = -1, hearIn = -1;
+    Float3 heard{};
+    float lookYaw = 0;
+    int searches = 0;
+    Float3 cover{}, peek{};
+    bool hasCover = false;
+    float waiting = -1;
+    float suppressed = 0;
+    int lastHp = 100;
+};
+
 struct Bot {
     int id = 0;
     float x = 0, z = 0, yaw = 0;
@@ -140,6 +171,7 @@ struct Bot {
     Ragdoll rag;              // physics body once dead (unless it slumped against a wall)
     int bloodySteps = 0;      // footprints left to make after walking through blood
     int lastStep = 0;
+    BotMind mind;
 };
 enum BotState { kBotNormal = 0, kBotClutch, kBotFlee, kBotHide, kBotNeck };
 
@@ -416,7 +448,14 @@ private:
     void DamagePlayer(int amount, float sourceAngle);
     void Respawn();
     void UpdateBots(float dt);
+    // bot brain (BotBrain.cpp)
+    void ThinkBot(Bot& b, float dt);
     void BotShoot(Bot& b, float dist);
+    void BotFlee(Bot& b, float dt);
+    void MakeNoise(Float3 p, float radius);  // something loud happened here
+    void BotGoTo(Bot& b, Float3 goal);
+    bool BotWalk(Bot& b, float dt, float speed, float look);
+    bool FindCover(Bot& b, Float3 eye, float reach);
     int FindNearbyPickup() const;
     void TakePickup(int i);
     void PushFeed(const char* text);
@@ -565,6 +604,7 @@ private:
 
     std::vector<Pickup> pickups_;
     std::vector<Bot> bots_;
+    NavGrid nav_;  // where bots can walk, built on first use
     std::vector<Decal> decals_;
     size_t decalHead_ = 0;
     std::array<FeedLine, 3> feed_{};

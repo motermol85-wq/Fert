@@ -1212,6 +1212,21 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
 
     const Float3 hitP{o.x + d.x * bestT, o.y + d.y * bestT, o.z + d.z * bestT};
     const bool blade = shotKind_ == kShotStab || shotKind_ == kShotSlash;
+    if (!blade) {  // a round that cracks past makes a bot flinch and look where it came from
+        for (size_t i = 0; i < bots_.size(); ++i) {
+            Bot& b = bots_[i];
+            if (!b.alive || (kind == kBot && static_cast<int>(i) == botIdx)) continue;
+            const Float3 to{b.x - o.x, 1.2f - o.y, b.z - o.z};
+            const float along = std::clamp(to.x * d.x + to.y * d.y + to.z * d.z, 0.0f, bestT);
+            const Float3 off{to.x - d.x * along, to.y - d.y * along, to.z - d.z * along};
+            if (off.x * off.x + off.y * off.y + off.z * off.z > 1.0f) continue;
+            b.mind.suppressed = 1.0f;
+            if (b.mind.hearIn < 0.0f && b.mind.sinceSeen > 1.0f && !fly_) {
+                b.mind.hearIn = 0.2f;
+                b.mind.heard = {o.x, 0.0f, o.z};
+            }
+        }
+    }
     // the way the knife edge is travelling: blood flies off to that side, cuts follow it
     const float sweep = meleeKind_ == 1 ? 1.0f : -1.0f;
     const Float3 side{d.z * sweep, -0.25f, -d.x * sweep};
@@ -1403,7 +1418,9 @@ void Game::Fire() {
     for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
     shotKind_ = kShotBullet;
     shotExits_ = false;
-    Emit(ShotSound(w.st->id, si), 1.2f);
+    const Snd report = ShotSound(w.st->id, si);
+    Emit(report, 1.2f);
+    if (!fly_) MakeNoise({body_.x, 0.0f, body_.z}, report == Snd::Silenced ? 12.0f : 45.0f);
 
     // recoil: climbs while the trigger is held, with a drifting side pattern
     sinceShot_ = 0.0f;
@@ -1562,21 +1579,8 @@ void Game::FinishBleedOut(Bot& b) {
     PushFeed(buf);
 }
 
-void Game::BotShoot(Bot& b, float dist) {
-    Emit(Snd::BotShot, std::clamp(1.1f - dist / 38.0f, 0.15f, 1.0f));
-    const float chance = std::clamp(0.75f - dist * 0.022f, 0.12f, 0.65f) * (1.0f - 0.18f * SmoothStep(crouchT_));
-    // a near miss still rattles the camera
-    if (dist < 20.0f) trauma_ = std::min(1.0f, trauma_ + 0.03f);
-    if (Rand() < chance) {
-        const float toBot = std::atan2(b.x - body_.x, b.z - body_.z);
-        float rel = toBot - yaw_;
-        while (rel > gm::kPi) rel -= 2.0f * gm::kPi;
-        while (rel < -gm::kPi) rel += 2.0f * gm::kPi;
-        DamagePlayer(5 + static_cast<int>(Rand() * 5.0f), rel);
-    }
-}
-
 void Game::UpdateBots(float dt) {
+    if (!nav_.Ready()) nav_.Build(map_.solids, map_.minX, map_.maxX, map_.minZ, map_.maxZ);
     const Float3 pe = Eye();
     for (Bot& b : bots_) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
@@ -1679,6 +1683,7 @@ void Game::UpdateBots(float dt) {
                 b.bled = false;
                 b.limp = 0;
                 b.brave = Rand();
+                b.mind = BotMind{};
             }
             continue;
         }
@@ -1767,17 +1772,7 @@ void Game::UpdateBots(float dt) {
             b.stateT -= dt;
             b.aimT = Approach(b.aimT, 0.0f, dt * 4.0f);
             b.crouchWant = 0.0f;
-            const float away = toPlayer + 3.14159f;
-            bool moved = false;
-            for (int k = 0; k < 7 && !moved; ++k) {
-                const float off = ((k + 1) / 2) * 0.55f * ((k & 1) ? 1.0f : -1.0f);
-                const float ang = away + off;
-                if (BotStep(b, ang, 5.0f * dt)) {
-                    turnTo(ang, 9.0f);
-                    moved = true;
-                }
-            }
-            if (!moved) b.stateT = 0.0f;
+            BotFlee(b, dt);
             if (Rand() < dt * 0.5f) Emit(PickCry(0), VoiceGain(b) * 0.75f);
             if (b.stateT <= 0.0f || dist > 28.0f) {
                 b.state = kBotHide;
@@ -1802,51 +1797,10 @@ void Game::UpdateBots(float dt) {
             if (sees && b.brave < 0.4f && kills_ >= 2 && Rand() < dt * 0.25f) {
                 b.state = kBotFlee;
                 b.stateT = 3.0f + Rand() * 2.0f;
+                b.mind.hasGoal = false;
                 continue;
             }
-            if (sees) {
-                if (b.alert <= 0.0f) b.crouchShooter = Rand() < 0.15f;  // some fire from a crouch
-                b.alert = 3.0f;
-                b.crouchWant = b.crouchShooter ? 1.0f : 0.0f;
-                const float step = 5.0f * dt;
-                b.yaw += std::clamp(diff, -step, step);
-                b.aim += dt;
-                b.aimT = Approach(b.aimT, 1.0f, dt * 5.0f);
-                if (b.aim > 0.45f && b.shootCd <= 0.0f) {
-                    b.shootCd = 0.5f;
-                    b.flash = 0.06f;
-                    BotShoot(b, dist);
-                }
-            } else {
-                b.aim = 0.0f;
-                b.crouchWant = 0.0f;
-                b.aimT = Approach(b.aimT, b.alert > 0.0f ? 0.6f : 0.0f, dt * 2.0f);
-                if (b.path >= 0 && b.path < static_cast<int>(map_.patrols.size())) {
-                    const auto& pts = map_.patrols[static_cast<size_t>(b.path)].points;
-                    const Float3& t = pts[static_cast<size_t>(b.wp)];
-                    const float tx = t.x - b.x, tz = t.z - b.z;
-                    const float td = std::sqrt(tx * tx + tz * tz);
-                    if (td < 0.3f) {
-                        int next = b.wp + b.dir;
-                        if (next < 0 || next >= static_cast<int>(pts.size())) {
-                            b.dir = -b.dir;
-                            next = b.wp + b.dir;
-                        }
-                        b.wp = std::clamp(next, 0, static_cast<int>(pts.size()) - 1);
-                    } else {
-                        float want = std::atan2(tx, tz) - b.yaw;
-                        while (want > gm::kPi) want -= 2.0f * gm::kPi;
-                        while (want < -gm::kPi) want += 2.0f * gm::kPi;
-                        const float step = 4.0f * dt;
-                        b.yaw += std::clamp(want, -step, step);
-                        if (std::fabs(want) < 0.6f) {
-                            const float sp = b.limp > 0.0f ? 1.0f : 2.2f;
-                            b.x += std::sin(b.yaw) * sp * dt;
-                            b.z += std::cos(b.yaw) * sp * dt;
-                        }
-                    }
-                }
-            }
+            ThinkBot(b, dt);
         }
 
         // animation state from the real movement
@@ -2311,6 +2265,7 @@ void Game::Update(float dt, InputState& in) {
         if (idx != lastStepIdx_) {
             lastStepIdx_ = idx;
             Emit(Snd::Step, speedMs_ < 2.6f ? 0.35f : (sprinting ? 1.0f : 0.7f));
+            if (!fly_ && speedMs_ >= 2.6f) MakeNoise({body_.x, 0.0f, body_.z}, sprinting ? 11.0f : 5.0f);
             if (!fly_) {
                 if (bloodySteps_ > 0 && !StandsInBlood(body_.x, body_.z)) {
                     const float mx = body_.x - stepX_, mz = body_.z - stepZ_;
