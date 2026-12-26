@@ -221,6 +221,53 @@ def screws(b, pts, mat="accent"):
         b.box(mat, z - 0.0016, z + 0.0016, y - 0.0016, y + 0.0016, 0.0009, xc=x)
 
 
+def stamp(b, z, y, x, n=8, h=0.0023, mat="dark"):
+    """A line of stamped lettering on a flank at x: short marks of uneven width."""
+    if not b.hi:
+        return
+    sign = 1.0 if x > 0 else -1.0
+    for k in range(n):
+        w = 0.0012 + 0.0004 * ((k * 7 + 3) % 4)
+        b.box(mat, z, z + w, y, y + (h if k % 5 != 3 else h * 0.55), 0.00035, xc=x + sign * 0.0002)
+        z += w + 0.0012
+
+
+def screw_head(b, z, y, x, r=0.0031):
+    """Slotted screw sunk into a flank at x."""
+    if not b.hi:
+        return
+    sign = 1.0 if x > 0 else -1.0
+    b.cyl("metal", "x", (x, y, z), 0.0018, r, segs=10)
+    b.box("dark", z - r * 0.8, z + r * 0.8, y - r * 0.18, y + r * 0.18, 0.0002, xc=x + sign * 0.001)
+
+
+def sling_socket(b, z, y, x):
+    """Push button sling socket: a steel ring with a hole in it, sunk into a flank at x."""
+    if not b.hi:
+        return
+    sign = 1.0 if x > 0 else -1.0
+    b.cyl("metal", "x", (x, y, z), 0.0030, 0.0084, segs=14)
+    b.cyl("dark", "x", (x + sign * 0.0006, y, z), 0.0028, 0.0052, segs=12)
+
+
+def butt_ridges(b, z, y0, y1, xh):
+    """Grooved rubber face behind a stock that ends at z."""
+    if not b.hi:
+        return
+    y = y0 + 0.004
+    while y + 0.007 < y1:
+        b.box("dark", z - 0.0036, z, y, y + 0.0072, xh)
+        y += 0.0128
+
+
+def standing_round(b, x, y, z, r=0.0062, length=0.080):
+    """A spare cartridge held upright, bullet up, base at height y."""
+    b.lathe("brass", [(0.0, 0.0), (r, 0.0), (r, 0.0028), (r * 0.82, 0.0036), (r * 0.82, 0.005), (r * 0.97, 0.0064),
+                      (r * 0.94, length * 0.60), (r * 0.70, length * 0.68), (r * 0.70, length * 0.73)], (x, y, z), "y", segs=10)
+    b.lathe("copper", [(r * 0.66, length * 0.73), (r * 0.60, length * 0.85), (r * 0.36, length * 0.95), (0.0, length)],
+            (x, y, z), "y", segs=10, smooth=True)
+
+
 # ------------------------------------------------------------------- pistols
 
 def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, hammer=False, comp=False,
@@ -286,6 +333,10 @@ def pistol(name, slide_len, slide_h, slide_w, barrel_out=0.004, mag_ext=0.0, ham
         pin(b, 0.030, bottom - 0.004, xh - 0.002, 0.0026)
         pin(b, zr + 0.082, bottom - 0.008, xh - 0.002, 0.0026)
     muzzle(b, zf + barrel_out + 0.001, top - 0.016, 0.0072)
+    mark = zr + 0.068 + min(0.05, slide_len * 0.28)
+    with moving(b, SLIDE):
+        stamp(b, mark, top - 0.0135, -xh, n=max(0, min(12, int((zf - 0.054 - mark) / 0.0032))))
+    stamp(b, 0.012, bottom - 0.016, -xh + 0.002, n=6, h=0.002)
     if hammer:
         b.strip("metal", [(zr + 0.002, top - 0.018), (zr - 0.006, top - 0.008), (zr - 0.013, top + 0.002)], 0.006, 0.0038)
     if comp:
@@ -345,6 +396,20 @@ def ak(name, wood=True, barrel_end=0.80, brake=0.06, hg_len=0.26):
         for k in range(3):
             slot(b, barrel_end + brake * (0.08 + 0.24 * k), barrel_end + brake * (0.20 + 0.24 * k), 0.036, 0.046, -0.0116)
         muzzle(b, barrel_end + brake - 0.01, 0.040, 0.0112)
+        for x in (-0.0203, 0.0203):  # lightening groove down both sides of the butt
+            b.strip("dark", [(-0.168, 0.013), (-0.245, 0.006), (-0.325, -0.008)], 0.0058, 0.0006, xc=x)
+            for z, y in ((-0.168, 0.013), (-0.325, -0.008)):
+                b.cyl("dark", "x", (x, y, z), 0.0012, 0.0029, segs=10)
+        b.strip("metal", [(-0.118, 0.0562), (-0.178, 0.0542)], 0.0036, 0.0075)                        # receiver tang
+        b.strip("metal", [(-0.338, 0.0478), (-0.372, 0.0466)], 0.0036, 0.0185)                        # top of the butt plate
+        for z, y in ((-0.137, 0.0578), (-0.165, 0.0569), (-0.357, 0.0490)):
+            b.cyl("metal", "y", (0, y, z), 0.0018, 0.0036, segs=10)
+            b.box("dark", z - 0.0005, z + 0.0005, y + 0.0007, y + 0.0012, 0.003)
+        b.box("metal", -0.292, -0.252, -0.040, -0.022, 0.0009, xc=-0.0206)                            # swivel plate
+        screw_head(b, -0.285, -0.031, -0.0214)
+        screw_head(b, -0.259, -0.031, -0.0214)
+        stamp(b, -0.215, -0.024, -0.0201, n=7)
+        stamp(b, -0.092, 0.030, -0.0172, n=11)
     else:
         b.prism("metal", [(-0.12, 0.062), (0.0, 0.074), (0.22, 0.062), (0.22, 0.067), (0.0, 0.080), (-0.12, 0.067)], -0.014, 0.014)
     rear_sight(b, 0.18, 0.074, xh=0.011, h=0.016)
@@ -379,6 +444,16 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
             b.box("dark", back - 0.0115, back - 0.0085, y, y + 0.006, 0.0185)
         slot(b, back + 0.020, back + 0.062, -0.002, 0.008, -0.0185)
         b.box("metal", back + 0.045, back + 0.095, -0.014, -0.006, 0.006)                                # release lever
+        for x0 in (-0.0214, 0.0180):  # raised side panels of the cheek piece
+            b.prism("body", [(-0.168, 0.046), (back + 0.016, 0.038), (back + 0.030, 0.018), (-0.182, 0.019)], x0, x0 + 0.0034)
+        for k in range(8):  # ridges where the cheek rests
+            z = -0.160 - k * 0.0165
+            top_y = 0.058 - (-0.150 - z) / (-0.150 - back) * 0.011
+            b.box("dark", z - 0.0062, z, top_y - 0.0004, top_y + 0.0012, 0.0118)
+        sling_socket(b, back + 0.022, -0.027, -0.0166)
+        screw_head(b, -0.176, 0.033, -0.0216)
+        screw_head(b, back + 0.034, 0.028, -0.0216)
+        stamp(b, -0.245, 0.0285, -0.0214, n=8)
         for z in (-0.165, -0.150):
             b.cyl("metal", "z", (0, 0.030, z), 0.006, 0.0192, segs=14)                                  # castle nut
         sling_loop(b, back + 0.035, -0.030, -0.010)
@@ -451,6 +526,8 @@ def m4(name, hg_len=0.30, barrel_end=0.78, supp=False, optic=None, mag_len=0.115
             b.box("accent", -0.046 + k * 0.007, -0.043 + k * 0.007, 0.018, 0.0196, 0.0003, xc=-0.0168)
             b.box("accent", 0.056 + k * 0.013, 0.065 + k * 0.013, -0.034, -0.0322, 0.0003, xc=-0.0168)
         b.strip("metal", [(0.028, -0.046), (0.104, -0.048)], 0.006, 0.0176)                                     # magwell lip
+        stamp(b, 0.054, -0.030, -0.0167, n=10, mat="accent")
+        stamp(b, 0.130, 0.060, -0.0166, n=9)
     b.box("accent", -0.095, -0.086, 0.005, 0.030, 0.0172)                                                          # forward assist
     b.box("metal", 0.08, 0.125, 0.010, 0.024, 0.0173)                                                              # magwell flare
     b.box("metal", -0.003, 0.012, -0.004, 0.012, 0.0042, xc=-0.0185)                                               # mag release button
@@ -652,6 +729,20 @@ def longbow(name):
             slot(b, 0.20 + k * 0.035, 0.215 + k * 0.035, -0.012, 0.010, -0.0195, "body")
         for z, y in ((-0.02, 0.028), (0.10, 0.028), (0.19, 0.028)):
             pin(b, z, y, 0.0165)
+        b.prism("dark", [(-0.335, 0.026), (-0.176, 0.037), (-0.180, 0.054), (-0.325, 0.045)], -0.0226, 0.0226)     # leather cheek pad
+        for k in range(9):  # stitches round the pad
+            z = -0.322 + k * 0.017
+            y = 0.030 + (z + 0.335) * 0.069
+            b.box("accent", z, z + 0.007, y + 0.0004, y + 0.0018, 0.0003, xc=-0.0229)
+            b.box("accent", z, z + 0.007, y + 0.0138, y + 0.0152, 0.0003, xc=-0.0229)
+        for row in range(6):  # cut checkering on the wrist of the stock
+            for col in range(6):
+                z = -0.046 + col * 0.0105 + (0.005 if row % 2 else 0.0)
+                y = -0.028 - row * 0.0095
+                b.box("dark", z - 0.0017, z + 0.0017, y - 0.0017, y + 0.0017, 0.0004, xc=-0.0192)
+        sling_socket(b, -0.345, -0.040, -0.0212)
+        butt_ridges(b, -0.395, -0.075, 0.033, 0.021)
+        stamp(b, 0.10, 0.044, -0.0165, n=12)
     trigger_group(b, 0.010, -0.0, length=0.05, drop=0.046)
     with moving(b, MAG):
         b.box("metal", 0.04, 0.12, -0.048, -0.002, 0.012)
@@ -688,6 +779,25 @@ def osprey(name):
         for k in range(6):
             slot(b, 0.38 + k * 0.065, 0.42 + k * 0.065, -0.008, 0.010, -0.0225)
         b.box("dark", -0.445, -0.427, -0.088, 0.040, 0.026)
+        b.box("dark", -0.338, -0.198, -0.050, -0.002, 0.0017, xc=-0.0262)                                       # spare round carrier
+        for k in range(5):
+            z = -0.322 + k * 0.027
+            standing_round(b, -0.0342, -0.052, z)
+            b.box("dark", z - 0.0082, z + 0.0082, -0.036, -0.020, 0.0074, xc=-0.0342)                            # elastic loop
+        for z in (-0.335, -0.201):
+            screw_head(b, z, -0.008, -0.0281)
+        for z in (-0.30, -0.20):  # cheek height knobs
+            b.cyl("metal", "x", (-0.0222, 0.063, z), 0.0055, 0.0072, segs=14)
+            b.cyl("dark", "x", (-0.0254, 0.063, z), 0.0012, 0.0036, segs=10)
+        for k in range(9):  # grooves along the top of the cheek rest
+            z = -0.325 + k * 0.018
+            b.box("dark", z, z + 0.006, 0.0776, 0.0792, 0.0135)
+        butt_ridges(b, -0.445, -0.086, 0.038, 0.0245)
+        sling_socket(b, -0.385, -0.052, -0.0252)
+        sling_socket(b, 0.74, 0.0, -0.0227)
+        stamp(b, 0.205, 0.048, -0.021, n=14)
+        for z, y in ((-0.12, 0.030), (-0.12, -0.022), (0.37, 0.020), (0.77, 0.020), (0.37, -0.022), (0.77, -0.022)):
+            screw_head(b, z, y, -0.0252 if z < 0 else -0.0227)
         with moving(b, SLIDE):
             b.ball("metal", (-0.096, 0.058, 0.02), 0.012)
         for z, y in ((0.02, 0.01), (0.16, 0.01), (0.30, 0.01), (0.30, 0.055)):
@@ -737,6 +847,10 @@ def shotgun_pump(name):
         sling_loop(b, -0.28, -0.052, -0.010)
         for z, y in ((-0.02, 0.045), (0.14, 0.0)):
             pin(b, z, y, 0.0195)
+        butt_ridges(b, -0.406, -0.073, 0.038, 0.022)
+        stamp(b, 0.118, 0.036, -0.0196, n=10)
+        screw_head(b, -0.32, -0.020, -0.0212)
+        screw_head(b, -0.16, 0.022, -0.0212)
     with moving(b, SLIDE):
         b.box("metal", 0.01, 0.04, 0.045, 0.055, 0.0055, xc=-0.021)
     return finish(b, 0.855, 0.046, (-0.022, 0.044, 0.05))
@@ -765,6 +879,9 @@ def shotgun_auto(name):
             b.box("dark", 0.755 + k * 0.012, 0.761 + k * 0.012, 0.058, 0.0605, 0.006)
         for z, y in ((-0.02, 0.01), (0.22, 0.01)):
             pin(b, z, y, 0.0215)
+        butt_ridges(b, -0.386, -0.068, 0.042, 0.021)
+        stamp(b, 0.145, 0.040, -0.0216, n=11)
+        sling_socket(b, -0.33, -0.034, -0.0203)
     with moving(b, SLIDE):
         b.box("metal", 0.05, 0.085, 0.048, 0.058, 0.0055, xc=-0.024)
     return finish(b, 0.795, 0.046, (-0.023, 0.055, 0.1))
@@ -792,6 +909,8 @@ def shotgun_double(name):
         for z in (0.0, 0.075):
             pin(b, z, 0.006, 0.0215, 0.004)
         slot(b, 0.0, 0.10, 0.024, 0.028, -0.0215, "accent")
+        stamp(b, 0.02, 0.036, -0.0216, n=12)
+        butt_ridges(b, -0.306, -0.068, 0.038, 0.022)
     return finish(b, 0.51, 0.040, (-0.021, 0.05, 0.05))
 
 
@@ -833,6 +952,11 @@ def lmg(name):
         for z, y in ((-0.11, 0.0), (0.02, 0.07), (0.28, 0.0), (0.28, 0.07)):
             pin(b, z, y, 0.0285, 0.0042)
         sling_loop(b, -0.28, -0.055, -0.012)
+        butt_ridges(b, -0.406, -0.080, 0.048, 0.022)
+        sling_socket(b, -0.36, -0.040, -0.0217)
+        stamp(b, -0.09, 0.066, -0.0286, n=13)
+        for z, y in ((-0.17, 0.040), (-0.36, 0.034), (0.30, 0.010), (-0.12, -0.012)):
+            screw_head(b, z, y, -0.0218 if z < -0.14 else -0.0287)
     return finish(b, 0.845, 0.046, (-0.029, 0.06, 0.1))
 
 

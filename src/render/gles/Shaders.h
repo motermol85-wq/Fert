@@ -329,12 +329,20 @@ void main() {
             float ring = sin(l.y * 520.0 + l.x * 300.0 + warp * 2.4);
             albedo *= (0.52 + 0.60 * grain) * (1.0 + 0.09 * ring);
             albedo *= 0.80 + 0.40 * vnoise(vec2(l.z * 7.0, l.y * 11.0));
+            // glued layers of a laminated stock, then knocks and dents from use
+            float ply = fract(l.y * 165.0 + l.x * 70.0 + vnoise(vec2(l.z * 6.0, 0.5)) * 0.4);
+            albedo *= 1.0 - 0.24 * smoothstep(0.78, 0.86, ply) + 0.14 * smoothstep(0.90, 0.95, ply);
+            float dent = smoothstep(0.80, 0.90, vnoise(vec2(l.z * 85.0, (l.y + l.x) * 130.0)));
+            albedo *= 1.0 - 0.38 * dent;
             spec = 0.30; gloss = 44.0;
         } else if (m == 1) {
             float st = hash(floor(vec2(l.z + l.x, l.y) * 620.0));
             albedo *= 0.82 + 0.36 * st;
             albedo *= 0.88 + 0.24 * vnoise(l.zy * 26.0);
-            spec = 0.18; gloss = 20.0;
+            float scuff = smoothstep(0.78, 0.92, vnoise(vec2(l.z * 40.0 + l.y * 14.0, (l.y + l.x * 0.8) * 540.0)))
+                * smoothstep(0.35, 0.70, vnoise(l.zy * 19.0));
+            albedo = albedo * (1.0 + 0.55 * scuff) + 0.008 * scuff;  // pale scrapes in the plastic
+            spec = 0.18 + 0.10 * scuff; gloss = 20.0;
         } else {
             float brush = vnoise(vec2(l.z * 34.0, (l.x + l.y) * 1100.0));
             albedo *= 0.82 + 0.36 * brush;
