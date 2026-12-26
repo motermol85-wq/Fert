@@ -75,6 +75,9 @@ void BuildBot(const BotPoseIn& in, BotRig& out);
 // Box matrix for a limb between two points (w x d cross-section), usable with any parent frame.
 Mat4 LimbMatrix(Float3 p0, Float3 p1, float w, float d, Float3 hint);
 
+// First box a bot-local ray meets (gear excluded). `unit` as in LocateOnBot.
+bool CastOnBot(const BotRig& rig, Float3 origin, Float3 dir, int& boxIndex, Float3& unit);
+
 // Nearest box to a bot-local point. `unit` is the point in the box's own [-0.5, 0.5] coordinates.
 bool LocateOnBot(const BotRig& rig, Float3 p, int& boxIndex, Float3& unit);
 

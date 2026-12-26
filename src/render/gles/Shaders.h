@@ -15,6 +15,7 @@ uniform vec3 uColors[3];
 uniform int uLit;       // static level: aMat is a lightmap texel (u + 2048 * v)
 uniform vec2 uLmInv;    // 1 / lightmap size
 uniform vec4 uFlutter;  // hanging paper: amplitude (0 = rigid), time, sheet height, half width
+uniform int uSurf;
 out vec3 vN;
 out vec3 vWorld;
 out vec3 vAlbedo;
@@ -58,6 +59,11 @@ void main() {
         int m = k % 8;
         c = m == 3 ? vec3(0.035, 0.035, 0.038) : (m == 4 ? vec3(0.07, 0.13, 0.20) : (m == 5 ? vec3(0.80, 0.62, 0.26)
             : (m == 6 ? vec3(0.62, 0.06, 0.05) : (m == 7 ? vec3(0.72, 0.38, 0.22) : uColors[min(m, 2)]))));
+        if (uSurf == 14) {  // wounds: dark, raw meat, pink, pale, bone, then the victim's skin and head cover, clot
+            c = m == 0 ? vec3(0.09, 0.004, 0.008) : (m == 1 ? vec3(0.42, 0.035, 0.045) : (m == 2 ? vec3(0.60, 0.22, 0.26)
+                : (m == 3 ? vec3(0.73, 0.39, 0.41) : (m == 4 ? vec3(0.83, 0.76, 0.64) : (m == 5 ? uColors[0]
+                : (m == 6 ? uColors[1] : vec3(0.22, 0.008, 0.012)))))));
+        }
         vPart = k;
     }
     vAlbedo = c * c;  // sRGB -> linear (gamma 2.0 is close enough and much cheaper than pow)
@@ -273,6 +279,13 @@ void main() {
         float stain = smoothstep(0.56, 0.86, vnoise(l * 4.3 + uv.x * 0.31));
         albedo = mix(albedo, albedo * vec3(0.72, 0.60, 0.40), stain * 0.55);
         spec = 0.04;
+    } else if (uSurf == 14) {  // open wounds: wet, with a mottled grain
+        if (vPart < 4 || vPart == 7) {
+            albedo *= 0.72 + 0.56 * vnoise(vLocal.xy * 130.0 + vLocal.z * 90.0) * detail + 0.28 * (1.0 - detail);
+            spec = 0.75; gloss = 55.0;
+        } else {
+            spec = 0.12; gloss = 20.0;
+        }
     } else if (uSurf == 13) {  // vehicles
         if (vPart == 3) {
             spec = 0.07; gloss = 10.0;

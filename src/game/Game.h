@@ -86,11 +86,19 @@ struct Casing {  // ejected brass
     bool clinked = false;
 };
 
+enum WoundKind { kWoundBullet = 0, kWoundStab, kWoundSlash };
+
 struct Wound {
     int seg = 0, k = 0;  // k-th box of that body segment
     Float3 unit{};       // position in the box's own [-0.5, 0.5] coordinates
     float size = 0.3f;
+    int kind = kWoundBullet;
+    float angle = 0;     // direction of a slash across the face
+    float born = 0;      // match time, blood runs down from it afterwards
 };
+
+// what is doing the damage right now
+enum ShotKind { kShotBullet = 0, kShotPellet, kShotStab, kShotSlash };
 
 struct Bot {
     int id = 0;
@@ -105,6 +113,8 @@ struct Bot {
     float phase = 0, speed = 0, aimT = 0, flinch = 0, fall = 0, fallDir = 1, bleedT = 0;
     int team = 0;
     std::vector<Wound> wounds;
+    float gash[6] = {};       // skull laid open per face (+x -x +y -y +z -z), 0 intact
+    bool helmetOff = false;
     // dismemberment: bit set per severed part (see kCut*), stump positions in bot-local space
     unsigned severed = 0;
     Float3 stump[5]{};
@@ -163,6 +173,8 @@ struct Decal {
     int axis = 1;
     float sign = 1;
     float life = 0;
+    bool cut = false;  // a knife scratch rather than a bullet hole
+    float angle = 0;
 };
 
 struct BloodDecal {
@@ -298,6 +310,15 @@ public:
     std::vector<Pickup>& TestPickups() { return pickups_; }
     WeaponInstance& TestSlot(int i) { return slots_[i]; }
     void TestSelect(int slot) { Select(slot); fireCd_ = 0; switchAnim_ = 0; }
+    // poses the knife: move `kind` at time t (kind < 0: idle), how far the draw still has to go, blood on the blade
+    void TestKnife(int kind, float t, float draw, float blood) {
+        cur_ = 2;
+        meleeKind_ = kind < 0 ? 0 : kind;
+        meleeAnim_ = kind < 0 ? 0.0f : 1.0f - t;
+        meleeHit_ = true;
+        switchAnim_ = draw;
+        knifeBlood_ = blood;
+    }
     float TestPunch() const { return punch_; }
     void TestOpenMenu(bool open) { menuOpen_ = open; }
     void TestMoney(int m) { money_ = m; }
@@ -389,6 +410,7 @@ private:
     void FinishReload();
     void Fire();
     void Melee();
+    void UpdateMelee(float dt);
     void CastBullet(Float3 origin, Float3 dir, int damage, float range, bool decals);
     void AddDecal(Float3 p, int axis, float sign);
     void DamagePlayer(int amount, float sourceAngle);
@@ -417,6 +439,9 @@ private:
     void Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst = false);
     void UpdateGibs(float dt);
     void DrawGibs(render::IRenderer& r);
+    bool OnOpenFace(const Bot& b, const BotBox& skull, const BotBox& part) const;
+    void DrawWound(render::IRenderer& r, const Wound& w, const BotBox& host, const Mat4& place) const;
+    void DrawOpenHead(render::IRenderer& r, const Bot& b, const BotBox& skull, const Mat4& place) const;
     void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
     void AddSmear(Float3 p, float yaw, float len, float width);
     void TrySlump(Bot& b);
@@ -429,7 +454,9 @@ private:
     void UpdateDrag(float dt, const InputState& in);
     int FindCorpse() const;
     void UpdateBlood(float dt);
-    void AddWound(Bot& b, Float3 worldHit);
+    void AddWound(Bot& b, Float3 worldHit, float angle, Float3 dir);  // dir: the way the shot or blade travelled
+    void OpenHead(Bot& b, Float3 dir, Float3 hit);  // a head wound that leaves the head on
+    bool DestroysHead(int damage) const { return damage >= 80 || (shotKind_ == kShotPellet && headPellets_ >= 4); }
     void AddSplats(int n);
     BotPoseIn PoseOf(const Bot& b, bool lod) const;
     bool InView(Float3 p, float radius) const;
@@ -555,6 +582,14 @@ private:
     std::vector<MeshInfo> meshes_;
     std::vector<int> posterMeshes_;  // one per map_.posters
     int vehicleMeshes_[4] = {-1, -1, -1, -1};  // by VehicleKind
+    int gashMeshes_[3] = {-1, -1, -1};
+    int shotKind_ = kShotBullet;
+    bool shotExits_ = false;  // a rifle round also bursts out of the far side
+    int headPellets_ = 0;
+    // knife: which move is playing (0 slash from the right, 1 backhand, 2 stab) and whether the blade has landed
+    int meleeKind_ = 0;
+    float meleeDur_ = 0.46f, meleeIdle_ = 10.0f, knifeBlood_ = 0.0f;
+    bool meleeHit_ = true;
     std::vector<StaticBatch> batches_;
     int botGunMesh_[2] = {-1, -1};
     InputState lastIn_;

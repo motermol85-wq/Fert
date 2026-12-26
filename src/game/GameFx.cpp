@@ -350,7 +350,7 @@ void Game::Explode(Float3 c) {
             StartClutch(b, Rand() < 0.5f ? 0 : 2, false);
             b.hitFlash = 0.15f;
             SpawnBlood({b.x, 1.1f, b.z}, dir, 16, 3.5f, 1.2f);
-            AddWound(b, {b.x, 1.1f, b.z});
+            AddWound(b, {b.x, 1.1f, b.z}, 0.0f, dir);
         }
     }
     // gibs and loose debris get shoved too

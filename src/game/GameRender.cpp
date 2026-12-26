@@ -185,6 +185,19 @@ void Game::DrawWorld(render::IRenderer& r) {
         if (d.life <= 0.0f) continue;
         const float dx = d.pos.x - eye.x, dz = d.pos.z - eye.z;
         if (dx * dx + dz * dz > 50.0f * 50.0f) continue;
+        if (d.cut) {  // a knife scratch: a thin dark gouge with a bright edge
+            float c[3] = {d.pos.x, d.pos.y, d.pos.z};
+            c[d.axis] += d.sign * 0.004f;
+            Probe(r, {c[0], c[1] + 0.02f, c[2]});
+            const Mat4 spin = d.axis == 0 ? gm::RotationX(d.angle) : d.axis == 1 ? gm::RotationY(d.angle) : gm::RotationZ(d.angle);
+            float len[3] = {0.012f, 0.012f, 0.012f};
+            len[d.axis == 0 ? 2 : 0] = 0.24f;
+            len[d.axis] = 0.008f;
+            r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(len[0], len[1], len[2]), spin), gm::Translation(c[0], c[1], c[2])), {0.05f, 0.05f, 0.05f});
+            r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(len[0] * 0.7f, len[1] * 0.6f, len[2] * 0.7f), spin),
+                              gm::Translation(c[0], c[1] - 0.007f, c[2])), {0.62f, 0.60f, 0.56f});
+            continue;
+        }
         float s[3] = {0.07f, 0.07f, 0.07f};
         s[d.axis] = 0.012f;
         float c[3] = {d.pos.x, d.pos.y, d.pos.z};
@@ -218,6 +231,8 @@ void Game::DrawWorld(render::IRenderer& r) {
 }
 
 namespace {
+Float3 Scaled(Float3 v, float k) { return {v.x * k, v.y * k, v.z * k}; }
+Float3 Along(Float3 p, Float3 dir, float k) { return {p.x + dir.x * k, p.y + dir.y * k, p.z + dir.z * k}; }
 unsigned CutBitOf(int seg) {
     switch (seg) {
         case kSegHead: return kCutHead;
@@ -229,6 +244,121 @@ unsigned CutBitOf(int seg) {
     }
 }
 }  // namespace
+
+// A wound on one face of a body box: a bullet hole, the slit of a stab or a long cut, with blood running from it.
+void Game::DrawWound(render::IRenderer& r, const Wound& w, const BotBox& host, const Mat4& place) const {
+    const float u[3] = {w.unit.x, w.unit.y, w.unit.z};
+    int dom = 0;
+    for (int i = 1; i < 3; ++i)
+        if (std::fabs(u[i]) > std::fabs(u[dom])) dom = i;
+    const float half[3] = {host.half.x, host.half.y, host.half.z};
+    const int a = (dom + 1) % 3, c = (dom + 2) % 3;
+    const Float3 n = Scaled(host.ax[dom], u[dom] >= 0.0f ? 1.0f : -1.0f);
+    const float margin = w.kind == kWoundSlash ? 0.55f : 0.20f;
+    const float pa = std::clamp(u[a] * half[a] * 2.0f, -half[a] * (1.0f - margin), half[a] * (1.0f - margin));
+    const float pc = std::clamp(u[c] * half[c] * 2.0f, -half[c] * (1.0f - margin), half[c] * (1.0f - margin));
+    Float3 at = Along(host.center, n, half[dom]);
+    at = Along(Along(at, host.ax[a], pa), host.ax[c], pc);
+
+    // "down" as it lies on this face, and "across"
+    Float3 down = gm::Sub({0, -1, 0}, Scaled(n, -n.y));
+    const float steep = std::sqrt(gm::Dot(down, down));
+    down = steep > 0.05f ? Scaled(down, 1.0f / steep) : host.ax[a];
+    const Float3 across = gm::Normalize(gm::Cross(n, down));
+    auto patch = [&](Float3 centre, Float3 along, float len, float wide, float lift, Float3 col) {
+        const Float3 other = gm::Cross(n, along);
+        const Float3 p = Along(centre, n, lift);
+        const Mat4 m{{along.x * len, along.y * len, along.z * len, 0, other.x * wide, other.y * wide, other.z * wide, 0,
+                      n.x * 0.006f, n.y * 0.006f, n.z * 0.006f, 0, p.x, p.y, p.z, 1}};
+        r.DrawBox(gm::Mul(m, place), col);
+    };
+    const Float3 dark{0.13f, 0.004f, 0.008f}, blood{0.34f, 0.012f, 0.014f}, raw{0.62f, 0.12f, 0.12f};
+    const float room = half[a] + half[c];
+    if (w.kind == kWoundSlash) {
+        const Float3 dir = gm::Normalize({across.x * std::cos(w.angle) + down.x * std::sin(w.angle),
+                                          across.y * std::cos(w.angle) + down.y * std::sin(w.angle),
+                                          across.z * std::cos(w.angle) + down.z * std::sin(w.angle)});
+        const float len = std::min(0.20f, room * 0.9f);
+        patch(at, dir, len, 0.024f, 0.001f, blood);
+        patch(at, dir, len * 0.86f, 0.010f, 0.0025f, raw);
+        patch(at, dir, len * 0.60f, 0.004f, 0.004f, dark);
+        patch(Along(at, dir, len * 0.56f), dir, len * 0.20f, 0.008f, 0.0015f, blood);
+    } else if (w.kind == kWoundStab) {
+        const Float3 dir = gm::Normalize(Along(Scaled(down, 1.0f), across, 0.25f));
+        patch(at, dir, 0.074f, 0.040f, 0.001f, blood);
+        patch(at, dir, 0.058f, 0.015f, 0.0025f, raw);
+        patch(at, dir, 0.048f, 0.006f, 0.004f, dark);
+    } else {
+        const float s = 0.035f + 0.05f * w.size;
+        patch(at, across, s, s, 0.001f, blood);
+        patch(at, gm::Normalize(Along(across, down, 1.0f)), s * 0.9f, s * 0.9f, 0.0018f, blood);
+        patch(at, down, s * 0.34f, s * 0.34f, 0.003f, dark);
+    }
+    if (steep > 0.05f) {  // runs down the cloth for a few seconds
+        const float run = std::clamp((time_ - w.born) * 0.045f, 0.01f, w.kind == kWoundBullet ? 0.16f : 0.22f);
+        for (int k = 0; k < (w.kind == kWoundBullet ? 1 : 2); ++k) {
+            const float shift = k ? 0.028f : -0.006f;
+            const float len = run * (k ? 0.6f : 1.0f);
+            const Float3 from = Along(at, across, shift);
+            // stop at the lower edge of the face
+            const float da = gm::Dot(gm::Sub(from, host.center), host.ax[a]), dc = gm::Dot(gm::Sub(from, host.center), host.ax[c]);
+            const float va = gm::Dot(down, host.ax[a]), vc = gm::Dot(down, host.ax[c]);
+            float limit = len;
+            if (std::fabs(va) > 0.01f) limit = std::min(limit, (half[a] - da * (va > 0 ? 1.0f : -1.0f)) / std::fabs(va));
+            if (std::fabs(vc) > 0.01f) limit = std::min(limit, (half[c] - dc * (vc > 0 ? 1.0f : -1.0f)) / std::fabs(vc));
+            if (limit > 0.008f) patch(Along(from, down, limit * 0.5f), down, limit, 0.009f, 0.0006f, blood);
+        }
+    }
+}
+
+bool Game::OnOpenFace(const Bot& b, const BotBox& skull, const BotBox& part) const {
+    const Float3 d = gm::Sub(part.center, skull.center);
+    const float half[3] = {skull.half.x, skull.half.y, skull.half.z};
+    for (int f = 0; f < 6; ++f) {
+        if (b.gash[f] <= 0.0f) continue;
+        if (gm::Dot(d, skull.ax[f / 2]) * (f % 2 ? -1.0f : 1.0f) > half[f / 2] * 0.55f) return true;
+    }
+    return false;
+}
+
+// The head with pieces missing: the skull box pulled in on each wounded side and the torn flesh set into the gap.
+void Game::DrawOpenHead(render::IRenderer& r, const Bot& b, const BotBox& skull, const Mat4& place) const {
+    const float size[3] = {skull.half.x * 2.0f, skull.half.y * 2.0f, skull.half.z * 2.0f};
+    float lo[3] = {-skull.half.x, -skull.half.y, -skull.half.z}, hi[3] = {skull.half.x, skull.half.y, skull.half.z};
+    float depth[6] = {};
+    for (int f = 0; f < 6; ++f) {
+        if (b.gash[f] <= 0.0f) continue;
+        depth[f] = size[f / 2] * 0.36f * b.gash[f];
+        if (f % 2) lo[f / 2] += depth[f];
+        else hi[f / 2] -= depth[f];
+    }
+    // a matrix that takes x, y, z to the three given axes and the origin to `o`
+    auto frame = [](Float3 x, Float3 y, Float3 z, Float3 o) {
+        return Mat4{{x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, o.x, o.y, o.z, 1}};
+    };
+    auto along = [&](Float3 o, int a, float k) {
+        return Float3{o.x + skull.ax[a].x * k, o.y + skull.ax[a].y * k, o.z + skull.ax[a].z * k};
+    };
+    auto scaled = [](Float3 v, float k) { return Float3{v.x * k, v.y * k, v.z * k}; };
+    Float3 mid = skull.center;
+    for (int a = 0; a < 3; ++a) mid = along(mid, a, (lo[a] + hi[a]) * 0.5f);
+    r.DrawBox(gm::Mul(frame(scaled(skull.ax[0], hi[0] - lo[0]), scaled(skull.ax[1], hi[1] - lo[1]), scaled(skull.ax[2], hi[2] - lo[2]), mid), place),
+              skull.color);
+
+    const Float3 colors[3] = {{0.56f, 0.40f, 0.31f}, b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull.color, {0.0f, 0.0f, 0.0f}};
+    r.SetSurface(render::kSurfGore);
+    for (int f = 0; f < 6; ++f) {
+        if (b.gash[f] <= 0.0f) continue;
+        const int a = f / 2;
+        const float sg = f % 2 ? -1.0f : 1.0f;
+        const Float3 n = scaled(skull.ax[a], sg);
+        const int ax = a == 0 ? 2 : 0, ay = a == 1 ? 2 : 1;
+        const Float3 origin = along(skull.center, a, sg * (size[a] * 0.5f - depth[f]));
+        const Mat4 m = frame(scaled(skull.ax[ax], size[ax] * 1.02f), scaled(skull.ax[ay], size[ay] * 1.02f), scaled(n, depth[f] * 1.12f), origin);
+        r.DrawMesh(gashMeshes_[(b.id + f) % 3], gm::Mul(m, place), colors);
+    }
+    r.SetSurface(render::kSurfCloth);
+}
 
 void Game::DrawBots(render::IRenderer& r) {
     const Float3 eye = Eye();
@@ -243,10 +373,25 @@ void Game::DrawBots(render::IRenderer& r) {
         const Mat4 place = BotPlace(b);
         Probe(r, {b.x, b.alive ? 1.2f : 0.35f, b.z});
         r.SetSurface(render::kSurfCloth);
+        bool gashed = false;
+        for (float g : b.gash) gashed = gashed || g > 0.0f;
+        gashed = gashed && cfg_.blood && !(b.severed & kCutHead) && gashMeshes_[0] >= 0;
+        const BotBox* skull = nullptr;
+        int headBox = 0;
         for (const BotBox& bx : rig.boxes) {
             if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
+            if (bx.seg == kSegHead) {
+                const int k = headBox++;
+                if (k == 0 && gashed) {  // the skull is drawn cut open below
+                    skull = &bx;
+                    continue;
+                }
+                if (k == 1 && b.team == 1 && b.helmetOff) continue;
+                if (skull && OnOpenFace(b, *skull, bx)) continue;  // goggles and the like went with that side
+            }
             r.DrawBox(gm::Mul(bx.world, place), bx.color);
         }
+        if (skull) DrawOpenHead(r, b, *skull, place);
         r.SetSurface(render::kSurfPlain);
         if (b.spine) {  // the back laid open: torn muscle, rib stumps, vertebrae and the marrow inside them
             auto piece = [&](float x, float y, float z, float w, float h, float d, Float3 col, float tilt = 0.0f) {
@@ -322,20 +467,8 @@ void Game::DrawBots(render::IRenderer& r) {
                         host = &bx;
                         break;
                     }
-                if (!host) continue;
-                float u[3] = {w.unit.x, w.unit.y, w.unit.z};
-                int dom = 0;
-                for (int i = 1; i < 3; ++i)
-                    if (std::fabs(u[i]) > std::fabs(u[dom])) dom = i;
-                float sz[3];
-                for (int i = 0; i < 3; ++i) {
-                    sz[i] = w.size;
-                    u[i] = std::clamp(u[i], -0.5f + w.size * 0.5f, 0.5f - w.size * 0.5f);
-                }
-                sz[dom] = 0.05f;
-                u[dom] = (w.unit.x * (dom == 0) + w.unit.y * (dom == 1) + w.unit.z * (dom == 2)) >= 0.0f ? 0.5f : -0.5f;
-                const Mat4 patch = gm::Mul(gm::Scaling(sz[0], sz[1], sz[2]), gm::Translation(u[0], u[1], u[2]));
-                r.DrawBox(gm::Mul(gm::Mul(patch, host->world), place), {0.36f, 0.015f, 0.015f});
+                if (!host || (skull && host->seg == kSegHead) || (b.severed & CutBitOf(w.seg))) continue;
+                DrawWound(r, w, *host, place);
             }
         }
 
@@ -531,6 +664,50 @@ void Game::DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) 
         if (h >= 0) r.DrawMesh(h, world, mi.colors);
 }
 
+namespace {
+
+// The knife hand during a move: offset and turn from the idle hold.
+struct KnifePose {
+    Float3 p{0, 0, 0};
+    float pitch = 0, yaw = 0, roll = 0;
+};
+
+KnifePose KnifeAt(int kind, float t) {
+    struct Key {
+        float t;
+        KnifePose k;
+    };
+    static const Key kSlash[] = {{0.00f, {}},
+                                 {0.20f, {{0.09f, 0.085f, -0.02f}, -0.45f, 0.80f, -0.80f}},
+                                 {0.40f, {{-0.12f, 0.030f, 0.10f}, 0.05f, -0.45f, -0.85f}},
+                                 {0.58f, {{-0.23f, -0.060f, 0.04f}, 0.35f, -0.95f, -0.75f}},
+                                 {1.00f, {}}};
+    static const Key kBack[] = {{0.00f, {}},
+                                {0.20f, {{-0.20f, 0.070f, 0.00f}, -0.40f, -0.80f, 0.90f}},
+                                {0.40f, {{-0.07f, 0.040f, 0.10f}, -0.05f, 0.05f, 0.95f}},
+                                {0.58f, {{0.08f, -0.030f, 0.05f}, 0.25f, 0.85f, 0.80f}},
+                                {1.00f, {}}};
+    static const Key kStab[] = {{0.00f, {}},
+                                {0.26f, {{0.03f, 0.030f, -0.10f}, -0.10f, 0.40f, -0.50f}},
+                                {0.42f, {{-0.09f, 0.045f, 0.15f}, 0.10f, 0.18f, -0.60f}},
+                                {0.64f, {{-0.09f, 0.040f, 0.14f}, 0.14f, 0.16f, -0.55f}},
+                                {1.00f, {}}};
+    if (kind < 0) return {};
+    const Key* keys = kind == 0 ? kSlash : kind == 1 ? kBack : kStab;
+    for (int i = 0; i < 4; ++i) {
+        if (t > keys[i + 1].t) continue;
+        float u = std::clamp((t - keys[i].t) / (keys[i + 1].t - keys[i].t), 0.0f, 1.0f);
+        // the cut itself (second span) is fast and linear, the rest eases
+        u = i == 1 ? u * (0.6f + 0.4f * u) : u * u * (3.0f - 2.0f * u);
+        const KnifePose &a = keys[i].k, &b = keys[i + 1].k;
+        return {{a.p.x + (b.p.x - a.p.x) * u, a.p.y + (b.p.y - a.p.y) * u, a.p.z + (b.p.z - a.p.z) * u},
+                a.pitch + (b.pitch - a.pitch) * u, a.yaw + (b.yaw - a.yaw) * u, a.roll + (b.roll - a.roll) * u};
+    }
+    return {};
+}
+
+}  // namespace
+
 void Game::DrawViewmodel(render::IRenderer& r) {
     const WeaponInstance& w = slots_[cur_];
     if (!w.st) return;
@@ -544,7 +721,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float spr = SmoothStep(sprintT_);
     const float shake = cfg_.shake;
 
-    const Float3 hip = st.slot == 1 ? Float3{0.11f, -0.125f, 0.42f} : (st.slot == 2 ? Float3{0.17f, -0.18f, 0.44f} : Float3{0.14f, -0.15f, 0.51f});
+    const Float3 hip = st.slot == 1 ? Float3{0.11f, -0.125f, 0.42f} : (st.slot == 2 ? Float3{0.15f, -0.135f, 0.42f} : Float3{0.14f, -0.15f, 0.51f});
     const Float3 lift{0.0f, reloading_ ? 0.035f : 0.0f, 0.0f};  // the gun comes up into view to be worked on
     const Float3 sight{0.0f, -mi.sightY, (st.slot == 1 ? 0.34f : 0.30f) - mi.sightZ};
     const Float3 off = Lerp3(hip, sight, ads);
@@ -563,11 +740,30 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     float rollTilt = swayRoll_ + spr * 0.18f;
     float fwd = -kickAnim_ * 0.05f * (1.0f - 0.4f * ads) - kickZ_ * 0.035f;
     float down = -reloadDip * 0.05f - raise * 0.30f - spr * 0.10f;
-    if (st.melee && meleeAnim_ > 0.0f) {
-        const float t = 1.0f - meleeAnim_;
-        pitchTilt += -std::sin(gm::kPi * t) * 1.1f;
-        rollTilt += std::sin(gm::kPi * t) * 0.6f;
-        fwd += std::sin(gm::kPi * t) * 0.18f;
+    Float3 knifeOff{0, 0, 0};
+    float spin = 0.0f;  // the flip of the blade while it is being drawn
+    if (st.melee) {
+        // idle: the point a little up and in towards the middle of the view
+        pitchTilt += -0.18f;
+        yawTilt += -0.38f;
+        rollTilt += -0.25f;
+        KnifePose pose = KnifeAt(meleeAnim_ > 0.0f ? meleeKind_ : -1, 1.0f - meleeAnim_);
+        knifeOff = pose.p;
+        pitchTilt += pose.pitch;
+        yawTilt += pose.yaw;
+        rollTilt += pose.roll;
+        if (switchAnim_ > 0.0f) {  // draw: swung up from the hip, flipped once end over end, settling with a small overshoot
+            const float t = 1.0f - switchAnim_;
+            const float up = SmoothStep(std::clamp(t / 0.45f, 0.0f, 1.0f));
+            const float flip = SmoothStep(std::clamp((t - 0.18f) / 0.56f, 0.0f, 1.0f));
+            spin = flip < 1.0f ? flip * 2.0f * gm::kPi : 0.0f;
+            const float settle = t > 0.72f ? std::sin((t - 0.72f) / 0.28f * gm::kPi) : 0.0f;
+            // the common raise/lower of switching is replaced by this path
+            down += raise * 0.30f - (1.0f - up) * 0.26f + std::sin(gm::kPi * flip) * 0.035f + settle * 0.014f;
+            pitchTilt += -raise * 0.6f + settle * -0.10f;
+            rollTilt += (1.0f - up) * 1.5f;
+            knifeOff.x += (1.0f - up) * 0.10f;
+        }
     }
     // ---- moving parts: where the magazine, slide / bolt, pump and both hands are right now ----
     auto seg = [](float t, float a, float b) { return SmoothStep(std::clamp((t - a) / (b - a), 0.0f, 1.0f)); };
@@ -612,7 +808,8 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     pitchTilt -= jitY_ * 1.6f;
     yawTilt += jitX_ * 1.6f;
     const Mat4 local = gm::Mul(gm::Mul(gm::Mul(gm::RotationZ(rollTilt), gm::RotationX(pitchTilt)), gm::RotationY(yawTilt)),
-                               gm::Translation(off.x + bobX + swayX_ + jitX_, off.y + lift.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f, off.z + fwd));
+                               gm::Translation(off.x + knifeOff.x + bobX + swayX_ + jitX_,
+                                               off.y + knifeOff.y + lift.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f, off.z + knifeOff.z + fwd));
     const Float3 viewDir = ViewDir();
     const Float3 rightV = gm::Normalize(gm::Cross({0, 1, 0}, viewDir));
     const Float3 upV = gm::Cross(viewDir, rightV);
@@ -621,7 +818,11 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const Mat4 world = gm::Mul(local, gm::CameraToWorld(CamEye(), viewDir, upRoll));
     r.SetProbe(camSun_, AmbientAt(Eye()) * 1.05f);
     r.SetSurface(render::kSurfWeapon);
-    r.DrawMesh(mi.handle, world, mi.colors);
+    // the knife alone turns about its grip while it is flipped
+    const Mat4 gunWorld = spin > 0.0f ? gm::Mul(gm::Mul(gm::Mul(gm::Translation(0.0f, 0.0f, 0.04f), gm::RotationX(spin)),
+                                                       gm::Translation(0.0f, 0.0f, -0.04f)), world)
+                                      : world;
+    r.DrawMesh(mi.handle, gunWorld, mi.colors);
     auto part = [&](int k, Float3 o) {
         if (mi.part[k] >= 0) r.DrawMesh(mi.part[k], gm::Mul(gm::Translation(o.x, o.y, o.z), world), mi.colors);
     };
@@ -653,8 +854,35 @@ void Game::DrawViewmodel(render::IRenderer& r) {
         limb(at(0.53f), at(1.0f), 0.100f, 0.092f, sleeve);
     };
     if (st.melee) {
-        box({0.0f, -0.012f, 0.0f}, {0.080f, 0.090f, 0.075f}, glove);
-        arm({0.01f, -0.035f, -0.035f}, {0.13f, -0.27f, -0.50f});
+        // fist around the handle: palm on the right, fingers curled under and round, thumb along the spine
+        const float open = spin > 0.0f ? std::sin(spin * 0.5f) : 0.0f;  // the fingers loosen to let it turn
+        box({0.024f, -0.004f, -0.060f}, {0.022f, 0.052f, 0.086f}, glove);
+        for (int k = 0; k < 4; ++k) {
+            const float z = -0.026f - 0.0205f * static_cast<float>(k);
+            finger({0.026f, -0.020f, z}, {0.012f, -0.038f - 0.010f * open, z}, {-0.014f - 0.008f * open, -0.032f - 0.012f * open, z},
+                   {-0.022f - 0.012f * open, -0.006f - 0.022f * open, z}, 0.0185f);
+        }
+        finger({0.018f, 0.014f, -0.088f}, {0.010f, 0.031f + 0.012f * open, -0.060f}, {-0.002f, 0.032f + 0.016f * open, -0.034f},
+               {-0.009f, 0.027f + 0.018f * open, -0.016f}, 0.021f);
+        arm({0.022f, -0.014f, -0.100f}, {0.17f, -0.31f, -0.46f});
+        // blood on the blade after it has been used
+        if (cfg_.blood && knifeBlood_ > 0.0f) {
+            auto smear = [&](float y, float z, float h, float len, Float3 col) {
+                for (float x : {-0.0028f, 0.0028f})
+                    r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(0.0006f, h, len), gm::Translation(x, y, z)), gunWorld), col);
+            };
+            r.SetSurface(render::kSurfPlain);
+            const int marks = static_cast<int>(knifeBlood_ * 11.0f);
+            for (int k = 0; k < marks; ++k) {
+                const float q = static_cast<float>(k);
+                const float z = 0.205f - 0.016f * q + 0.006f * std::sin(q * 7.3f);
+                const float y = -0.006f + 0.010f * std::sin(q * 4.1f);
+                smear(y, z, 0.006f + 0.006f * std::fabs(std::sin(q * 2.3f)), 0.018f + 0.012f * std::fabs(std::sin(q * 5.7f)),
+                      k % 3 ? Float3{0.34f, 0.010f, 0.012f} : Float3{0.20f, 0.004f, 0.008f});
+            }
+            smear(-0.0175f, 0.11f, 0.0045f, 0.19f * knifeBlood_, {0.42f, 0.015f, 0.015f});  // along the edge
+            r.SetSurface(render::kSurfCloth);
+        }
     } else {
         // right hand: on the grip, or working the bolt
         const Float3 bk{-0.010f * boltHand, 0.0f, 0.0f};

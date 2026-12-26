@@ -39,7 +39,8 @@ struct MeshVertex {
 enum Surface : int {
     kSurfPlain = 0, kSurfConcrete = 1, kSurfBrick = 2, kSurfRibbed = 3, kSurfWood = 4, kSurfGround = 5,
     kSurfPaint = 6, kSurfCloth = 7, kSurfGlass = 8, kSurfGlow = 9, kSurfWeapon = 10, kSurfFacade = 11, kSurfPaper = 12,
-    kSurfCar = 13
+    kSurfCar = 13,
+    kSurfGore = 14  // open wounds: MeshVertex::mat is a GoreMat, colours 0 / 1 are skin and head cover
 };
 
 // Full screen "body camera" processing of the 3D picture (the HUD is drawn on top, untouched).

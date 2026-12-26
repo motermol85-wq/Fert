@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}, {"gashT", 0, 0.03f, 120}, {"gashC", 0, 0.03f, 121}, {"gashG", 0, 3.0f, 122}, {"gashS", 0, 3.0f, 123}, {"cutA", 0, 0.05f, 130}, {"cutB", 0, 1.5f, 131}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -137,15 +137,53 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "spine %d hp %d\n", bb[0].spine ? 1 : 0, bb[0].hp);
             }
             else if (gr.kill == 115) { bb[0].yaw = 0.0f; bb[0].z = -20.0f; body.x = 1.8f; body.z = -21.2f; gg.TestSetView(-0.95f, -0.25f); gg.TestCast({0.0f, 1.25f, -23.0f}, {0.0f, 0.0f, 1.0f}, 115); }
+            else if (gr.kill == 120 || gr.kill == 121) { bb[0].team = gr.kill - 120; body.x = 0.22f; body.z = -20.75f; gg.TestSetView(-0.28f, 0.02f); gg.TestCast({0.0f, 1.70f, -22.2f}, {0.0f, 0.0f, 1.0f}, 28); std::fprintf(stderr, "gash hp %d z=%.0f\n", bb[0].hp, bb[0].gash[4]); }
+            else if (gr.kill == 122 || gr.kill == 123) { bb[0].team = gr.kill - 122; gg.TestCast({0.0f, 1.70f, -22.2f}, {0.0f, 0.0f, 1.0f}, 30); }
+            else if (gr.kill == 130 || gr.kill == 131) {
+                body.x = 0.0f; body.z = -21.25f; gg.TestSetView(0.0f, -0.27f); gg.TestSelect(2);
+                const int swings = gr.kill == 130 ? 2 : 3;
+                for (int k = 0; k < swings; ++k) {
+                    gg.TestSetView(k == 0 ? -0.04f : k == 1 ? 0.05f : 0.0f, k == 2 ? -0.02f : -0.24f - 0.08f * k);
+                    game::InputState a; a.fireHeld = true; gg.Update(1.0f / 64.0f, a);
+                    for (int i = 0; i < 40; ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
+                    std::fprintf(stderr, "swing %d hp %d wounds %zu severed %u\n", k, bb[0].hp, bb[0].wounds.size(), bb[0].severed);
+                }
+                gg.TestSelect(1);
+                gg.TestSetView(0.0f, gr.kill == 130 ? -0.30f : -0.75f);
+            }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);
             if (gr.mask) gg.TestSever(0, gr.mask);
             for (int i = 0; i < static_cast<int>(gr.t * 64); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
+            if (gr.kill == 122 || gr.kill == 123) { const auto h = bb[0].rag.on ? bb[0].rag.p[game::kJHead] : render::Float3{bb[0].x, 0.2f, bb[0].z}; body.x = h.x; body.z = h.z - 0.75f; body.y = 0; gg.TestSetView(0.0f, -1.08f); }
             gg.TestSnapEye();
+            gg.Render(r, static_cast<float>(W), static_cast<float>(H));
             gg.Render(r, static_cast<float>(W), static_cast<float>(H));
             std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
             glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             std::ofstream f(out + "/" + gr.name + ".ppm", std::ios::binary);
+            f << "P6\n" << W << " " << H << "\n255\n";
+            for (int y = H - 1; y >= 0; --y)
+                for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);
+        }
+    }
+    {   // knife poses
+        struct K { const char* name; int kind; float t, draw, blood; };
+        const K ks[] = {{"k0_idle", -1, 0, 0, 0}, {"k1_bloody", -1, 0, 0, 1}, {"k2_draw", -1, 0, 0.55f, 0}, {"k3_wind", 0, 0.20f, 0, 0},
+                        {"k4_slash", 0, 0.40f, 0, 0.6f}, {"k5_back", 1, 0.40f, 0, 0}, {"k6_stabback", 2, 0.26f, 0, 0}, {"k7_stab", 2, 0.45f, 0, 1}};
+        for (const K& k : ks) {
+            if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), k.name))) continue;
+            game::Body& b = g.TestBody();
+            b.x = 0; b.y = 0; b.z = -24; b.vy = 0;
+            g.TestSetView(0.0f, -0.05f);
+            for (int i = 0; i < 40; ++i) { game::InputState c; g.Update(1.0f / 64.0f, c); }
+            g.TestKnife(k.kind, k.t, k.draw, k.blood);
+            g.TestSnapEye();
+            g.Render(r, static_cast<float>(W), static_cast<float>(H));
+            g.Render(r, static_cast<float>(W), static_cast<float>(H));
+            std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            std::ofstream f(out + "/" + k.name + ".ppm", std::ios::binary);
             f << "P6\n" << W << " " << H << "\n255\n";
             for (int y = H - 1; y >= 0; --y)
                 for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);

@@ -290,6 +290,38 @@ Mat4 LimbMatrix(Float3 p0, Float3 p1, float w, float d, Float3 hint) {
     return gm::Mul(gm::Mul(gm::Scaling(w, d, len + 0.02f), gm::Translation(0, 0, len * 0.5f)), f);
 }
 
+bool CastOnBot(const BotRig& rig, Float3 origin, Float3 dir, int& boxIndex, Float3& unit) {
+    float best = 1.5f;
+    int bi = -1;
+    for (size_t i = 0; i < rig.boxes.size(); ++i) {
+        const BotBox& b = rig.boxes[i];
+        if (b.seg == kSegGear) continue;
+        const Float3 rel = gm::Sub(origin, b.center);
+        const float half[3] = {b.half.x, b.half.y, b.half.z};
+        float lo = 0.0f, hi = best;
+        for (int a = 0; a < 3 && lo <= hi; ++a) {  // slabs, in the box's own frame
+            const float o = gm::Dot(rel, b.ax[a]), d = gm::Dot(dir, b.ax[a]);
+            if (std::fabs(d) < 1e-6f) {
+                if (std::fabs(o) > half[a]) hi = -1.0f;
+                continue;
+            }
+            const float t0 = (-half[a] - o) / d, t1 = (half[a] - o) / d;
+            lo = std::max(lo, std::min(t0, t1));
+            hi = std::min(hi, std::max(t0, t1));
+        }
+        if (lo <= hi && lo < best) {
+            best = lo;
+            bi = static_cast<int>(i);
+        }
+    }
+    if (bi < 0) return false;
+    const BotBox& b = rig.boxes[static_cast<size_t>(bi)];
+    const Float3 d = gm::Sub(Add(origin, Mulf(dir, best)), b.center);
+    boxIndex = bi;
+    unit = {gm::Dot(d, b.ax[0]) / (b.half.x * 2.0f), gm::Dot(d, b.ax[1]) / (b.half.y * 2.0f), gm::Dot(d, b.ax[2]) / (b.half.z * 2.0f)};
+    return true;
+}
+
 bool LocateOnBot(const BotRig& rig, Float3 p, int& boxIndex, Float3& unit) {
     float best = 1e9f;
     int bi = -1;

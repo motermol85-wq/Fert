@@ -267,13 +267,30 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
             ui.Rect(0, 0, W, H, 0.0f, 0.0f, 0.0f, low * 0.16f);
         }
     }
-    for (const ScreenSplat& sp : g.Splats()) {
-        const float a = std::min(0.85f, sp.life / sp.maxLife * 1.6f);
-        const float cx = sp.x * W, cy = sp.y * H, rad = sp.size * u;
-        ui.Disc(cx, cy, rad, 0.42f, 0.02f, 0.02f, a);
-        ui.Disc(cx + rad * 0.9f, cy - rad * 0.6f, rad * 0.4f, 0.42f, 0.02f, 0.02f, a);
-        ui.Disc(cx - rad * 0.8f, cy + rad * 0.9f, rad * 0.3f, 0.42f, 0.02f, 0.02f, a);
-        ui.Rect(cx - rad * 0.12f, cy, rad * 0.24f, rad * (1.0f + (1.0f - sp.life / sp.maxLife) * 6.0f), 0.38f, 0.02f, 0.02f, a * 0.8f);  // drip
+    for (const ScreenSplat& sp : g.Splats()) {  // irregular blots on the lens with a thinning trickle
+        const float a = std::min(0.80f, sp.life / sp.maxLife * 1.5f);
+        const float cx = sp.x * W, cy = sp.y * H, rad = sp.size * u * 0.85f;
+        const float seed = sp.x * 91.7f + sp.y * 47.3f;
+        auto rnd = [&](int k) {
+            const float v = std::sin(seed + static_cast<float>(k) * 12.9898f) * 43758.547f;
+            return v - std::floor(v);
+        };
+        for (int k = 0; k < 7; ++k) {  // the body of the blot: overlapping lumps
+            const float ang = rnd(k) * 6.2832f, far = rnd(k + 20) * rad * 0.55f;
+            ui.Disc(cx + std::cos(ang) * far, cy + std::sin(ang) * far * 0.8f, rad * (0.28f + 0.34f * rnd(k + 40)), 0.34f, 0.012f, 0.014f, a * 0.55f);
+        }
+        for (int k = 0; k < 8; ++k) {  // flecks thrown around it
+            const float ang = rnd(k + 60) * 6.2832f, far = rad * (0.9f + 1.5f * rnd(k + 70));
+            ui.Disc(cx + std::cos(ang) * far, cy + std::sin(ang) * far, rad * (0.04f + 0.10f * rnd(k + 80) * rnd(k + 81)), 0.36f, 0.015f, 0.018f, a * 0.8f);
+        }
+        const float run = rad * (0.6f + (1.0f - sp.life / sp.maxLife) * 5.0f) * (0.4f + rnd(90));
+        const float x = cx + (rnd(91) - 0.5f) * rad * 0.5f;
+        constexpr int kBeads = 14;
+        for (int k = 0; k < kBeads; ++k) {
+            const float t = static_cast<float>(k) / (kBeads - 1);
+            const float w = rad * (0.14f - 0.09f * t) + (k == kBeads - 1 ? rad * 0.07f : 0.0f);
+            ui.Disc(x + std::sin(t * 5.0f + seed) * rad * 0.04f, cy + rad * 0.3f + run * t, w, 0.34f, 0.012f, 0.014f, a * 0.5f);
+        }
     }
     if (playing) {
         // where the shots came from

@@ -25,6 +25,7 @@ add_library(gamedata STATIC
     src/game/LevelGeometry.cpp
     src/game/Map.cpp
     src/game/MapDetail.cpp
+    src/game/Gore.cpp
     src/game/Posters.cpp
     src/game/Vehicles.cpp
 )

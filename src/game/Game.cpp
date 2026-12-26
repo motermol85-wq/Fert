@@ -1,4 +1,5 @@
 #include "game/Game.h"
+#include "game/Gore.h"
 
 #include <algorithm>
 #include <cmath>
@@ -155,6 +156,10 @@ void Game::Respawn() {
     cur_ = 1;
     reloading_ = false;
     fireCd_ = fireBuf_ = bloom_ = kickAnim_ = meleeAnim_ = flash_ = 0;
+    knifeBlood_ = 0;
+    meleeKind_ = 0;
+    meleeHit_ = true;
+    meleeIdle_ = 10;
     switchAnim_ = 1.0f;
 }
 
@@ -232,6 +237,14 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         }
     }
     posterMeshes_.clear();
+    {
+        std::vector<render::MeshVertex> verts;
+        std::vector<uint32_t> inds;
+        for (int k = 0; k < 3; ++k) {
+            BuildHeadGash(static_cast<uint32_t>(k + 1), verts, inds);
+            gashMeshes_[k] = r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size());
+        }
+    }
     {
         std::vector<render::MeshVertex> verts;
         std::vector<uint32_t> inds;
@@ -1038,7 +1051,7 @@ BotPoseIn Game::PoseOf(const Bot& b, bool lod) const {
     return p;
 }
 
-void Game::AddWound(Bot& b, Float3 world) {
+void Game::AddWound(Bot& b, Float3 world, float angle, Float3 dir) {
     const float c = std::cos(b.yaw), s = std::sin(b.yaw);
     const float ox = world.x - b.x, oz = world.z - b.z;
     const Float3 local{ox * c - oz * s, world.y, ox * s + oz * c};
@@ -1046,7 +1059,11 @@ void Game::AddWound(Bot& b, Float3 world) {
     BotRigOf(b, false, rig);
     int idx = -1;
     Float3 unit{};
-    if (!LocateOnBot(rig, local, idx, unit)) return;
+    // on the surface the shot or the blade actually met; failing that, on the nearest part
+    const Float3 ld{dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c};
+    if (!CastOnBot(rig, {local.x - ld.x * 0.5f, local.y - ld.y * 0.5f, local.z - ld.z * 0.5f}, ld, idx, unit) &&
+        !LocateOnBot(rig, local, idx, unit))
+        return;
     Wound w;
     w.seg = rig.boxes[static_cast<size_t>(idx)].seg;
     w.k = 0;
@@ -1054,6 +1071,9 @@ void Game::AddWound(Bot& b, Float3 world) {
         if (rig.boxes[static_cast<size_t>(i)].seg == w.seg) ++w.k;
     w.unit = unit;
     w.size = 0.30f + Rand() * 0.25f;
+    w.kind = shotKind_ == kShotStab ? kWoundStab : shotKind_ == kShotSlash ? kWoundSlash : kWoundBullet;
+    w.angle = angle;
+    w.born = time_;
     if (b.wounds.size() >= 14) b.wounds.erase(b.wounds.begin());
     b.wounds.push_back(w);
 }
@@ -1072,6 +1092,66 @@ void Game::AddSplats(int n) {
         s.drip = 0.004f + Rand() * 0.010f;
         splats_.push_back(s);
     }
+}
+
+// The round takes a piece out of the skull: the head stays on the neck, laid open where it went in.
+void Game::OpenHead(Bot& b, Float3 dir, Float3 hit) {
+    if (!cfg_.blood || (b.severed & kCutHead)) return;
+    BotRig rig;
+    BotRigOf(b, false, rig);
+    const BotBox* skull = nullptr;
+    for (const BotBox& bx : rig.boxes)
+        if (bx.seg == kSegHead) {
+            skull = &bx;
+            break;
+        }
+    if (!skull) return;
+    // the face of the skull that looks back at the shooter
+    const float c = std::cos(b.yaw), s = std::sin(b.yaw);
+    const Float3 local{dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c};
+    int face = 4;
+    float best = -2.0f;
+    for (int f = 0; f < 6; ++f) {
+        if (f == 3) continue;  // the underside sits on the neck
+        const float along = gm::Dot(local, skull->ax[f / 2]) * (f % 2 ? -1.0f : 1.0f);
+        if (-along > best) {
+            best = -along;
+            face = f;
+        }
+    }
+    const bool fresh = b.gash[face] <= 0.0f;
+    b.gash[face] = std::min(1.0f, std::max(b.gash[face] + 0.12f, shotExits_ ? 0.88f : 0.72f));
+    if (shotExits_) {  // and out of the far side
+        const int exit = face ^ 1;
+        if (exit != 3) b.gash[exit] = std::max(b.gash[exit], 0.70f);
+    }
+    if (b.team == 1 && !b.helmetOff) {  // the helmet is knocked off
+        b.helmetOff = true;
+        const Mat4 place = BotPlace(b);
+        int k = 0;
+        for (const BotBox& bx : rig.boxes) {
+            if (bx.seg != kSegHead || k++ != 1) continue;
+            Gib g;
+            const Float3 cw = gm::TransformPoint(place, bx.center);
+            g.boxes.push_back({gm::Mul(bx.world, gm::Mul(place, gm::Translation(-cw.x, -cw.y, -cw.z))), bx.color});
+            g.p = cw;
+            g.rot = gm::Identity();
+            g.rad = 0.12f;
+            g.v = {dir.x * 2.5f + (Rand() - 0.5f), 2.2f + Rand(), dir.z * 2.5f + (Rand() - 0.5f)};
+            g.w = {(Rand() - 0.5f) * 12.0f, (Rand() - 0.5f) * 8.0f, (Rand() - 0.5f) * 12.0f};
+            if (gibs_.size() >= 14) gibs_.erase(gibs_.begin());
+            gibs_.push_back(g);
+            break;
+        }
+    }
+    if (!fresh) return;
+    SpawnBlood(hit, {-dir.x, 0.35f, -dir.z}, 18, 3.2f, 1.2f);
+    SpawnBlood(hit, dir, 16, 4.5f, 1.3f);
+    SpawnChunks(hit, {-dir.x, 0.3f, -dir.z}, 6, true);
+    if (shotExits_) SpawnChunks(hit, dir, 8, true);
+    SpawnMist(hit, {-dir.x, 0.2f, -dir.z}, 14);
+    BloodPuffs(hit, {-dir.x, 0.2f, -dir.z}, 4, 0.6f);
+    Emit(Snd::Splat, 0.9f);
 }
 
 // ------------------------------------------------------------------ combat
@@ -1131,16 +1211,28 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
     }
 
     const Float3 hitP{o.x + d.x * bestT, o.y + d.y * bestT, o.z + d.z * bestT};
+    const bool blade = shotKind_ == kShotStab || shotKind_ == kShotSlash;
+    // the way the knife edge is travelling: blood flies off to that side, cuts follow it
+    const float sweep = meleeKind_ == 1 ? 1.0f : -1.0f;
+    const Float3 side{d.z * sweep, -0.25f, -d.x * sweep};
+    const float cutAngle = (shotKind_ == kShotStab ? 1.45f : sweep * 0.55f) + (Rand() - 0.5f) * 0.3f;
+    if (blade && kind == kBot) knifeBlood_ = std::min(1.0f, knifeBlood_ + 0.34f);
     if (kind == kStatic) {
         if (decals) AddDecal(hitP, sh.axis, sh.sign);
+        if (blade) {
+            AddDecal(hitP, sh.axis, sh.sign);
+            Decal& cut = decals_.size() < 40 ? decals_.back() : decals_[(decalHead_ + 39) % 40];
+            cut.cut = true;
+            cut.angle = cutAngle;
+        }
     } else if (kind == kBot) {
         Bot& b = bots_[static_cast<size_t>(botIdx)];
         if (!b.alive) {  // corpse still standing: more pellets, more gore
             hitMarker_ = 0.12f;
-            SpawnBlood(hitP, d, 10, 4.5f, 1.3f);
-            SpawnMist(hitP, d, 10);
+            SpawnBlood(hitP, blade ? side : d, 10, blade ? 2.6f : 4.5f, 1.3f);
+            SpawnMist(hitP, blade ? side : d, blade ? 4 : 10);
             Emit(Snd::Splat, 0.5f);
-            AddWound(b, hitP);
+            AddWound(b, hitP, blade ? cutAngle : Rand() * gm::kPi, d);
             CheckSpine(b, d, hitP, damage);
             if (b.writheT > 0.0f && b.fall >= 0.3f) {  // still twitching: this finishes it off
                 b.writheT = 0.0f;
@@ -1150,11 +1242,16 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
                 std::snprintf(fb, sizeof(fb), "BOT %d FINISHED OFF +$100", b.id + 1);
                 PushFeed(fb);
             }
-            if (damage >= 6) {
-                static const unsigned kBitOfPart[7] = {kCutLegL, kCutLegR, 0u, kCutHead, kCutArmL, kCutArmR, kCutHead};
+            if (shotKind_ != kShotStab && shotKind_ != kShotSlash) {  // a blade never takes anything off
+                static const unsigned kBitOfPart[7] = {kCutLegL, kCutLegR, 0u, kCutHead, kCutArmL, kCutArmR, 0u};
                 const unsigned bit = kBitOfPart[partIdx];
-                const bool headHit = bit == kCutHead && !(b.severed & kCutHead);
-                if (bit && (headHit || Rand() < 0.5f)) Sever(b, bit, d, 4.0f);
+                if (bit == kCutHead) {
+                    if (shotKind_ == kShotPellet) ++headPellets_;
+                    if (DestroysHead(damage)) Sever(b, bit, d, 4.0f);
+                    else OpenHead(b, d, hitP);
+                } else if (bit && (damage >= 80 || shotKind_ == kShotPellet) && Rand() < 0.4f) {
+                    Sever(b, bit, d, 4.0f);
+                }
             }
             return;
         }
@@ -1170,14 +1267,23 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         Emit(Snd::Splat, 0.7f);
         // wound, spray out of the back and a little back toward the shooter
         if (mult < 4.0f) CheckSpine(b, d, hitP, damage);
-        AddWound(b, hitP);
-        const int n = 8 + dmg / 5 + (head ? 14 : 0);
-        SpawnBlood(hitP, d, n, head ? 6.5f : 4.5f, 1.3f);
-        SpawnBlood(hitP, {-d.x, -d.y, -d.z}, n / 3, 1.8f, 0.8f);
-        SpawnMist(hitP, d, 8 + (head ? 8 : 0));
-        SpawnMist(hitP, {-d.x, -d.y, -d.z}, 5);
-        BloodPuffs(hitP, d, 3 + (head ? 3 : 0), 0.55f);
-        {  // the exit wound paints whatever stands behind the target
+        if (partIdx == 3 && shotKind_ == kShotPellet) ++headPellets_;
+        AddWound(b, hitP, blade ? cutAngle : Rand() * gm::kPi, d);
+        const int n = 8 + dmg / 5 + (head && !blade ? 14 : 0);
+        if (blade) {  // nothing goes through: blood is flicked off along the cut and runs back at the hand
+            SpawnBlood(hitP, side, n, 2.4f, 1.1f);
+            SpawnBlood(hitP, {-d.x, 0.2f, -d.z}, n / 2, 1.6f, 0.8f);
+            SpawnMist(hitP, side, 3);
+            AddBloodDecal({hitP.x + side.x * 0.45f, 0.0f, hitP.z + side.z * 0.45f}, 1, 1.0f, 0.10f, false);
+            AddSplats(1);
+        } else {
+            SpawnBlood(hitP, d, n, head ? 6.5f : 4.5f, 1.3f);
+            SpawnBlood(hitP, {-d.x, -d.y, -d.z}, n / 3, 1.8f, 0.8f);
+            SpawnMist(hitP, d, 8 + (head ? 8 : 0));
+            SpawnMist(hitP, {-d.x, -d.y, -d.z}, 5);
+            BloodPuffs(hitP, d, 3 + (head ? 3 : 0), 0.55f);
+        }
+        if (!blade) {  // the exit wound paints whatever stands behind the target
             float bt = 3.2f;
             RayHit h, best;
             bool any = false;
@@ -1212,7 +1318,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             b.bled = false;
             TrySlump(b);
             if (!b.slump) {
-                const float push = std::clamp(static_cast<float>(damage) / 22.0f, 1.2f, 4.5f);
+                const float push = blade ? 0.7f : std::clamp(static_cast<float>(damage) / 22.0f, 1.2f, 4.5f);
                 StartBotRagdoll(b, {d.x * push, d.y * push + 0.3f, d.z * push}, hitP);
             }
             if (!head && Rand() < 0.8f) Emit(PickCry(1), VoiceGain(b));
@@ -1222,29 +1328,31 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             money_ += 300;
             hitMarker_ = 0.35f;
             lastKill_ = true;
-            SpawnBlood(hitP, d, head ? 40 : 24, head ? 7.0f : 5.0f, 1.8f);
+            SpawnBlood(hitP, blade ? side : d, blade ? 14 : head ? 40 : 24, blade ? 2.6f : head ? 7.0f : 5.0f, 1.8f);
             AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.35f, true);
             trauma_ = std::min(1.0f, trauma_ + 0.1f);
-            // dismemberment: the harder the killing blow, the likelier the hit part comes off
+            // Only a sniper round or a shotgun at arm's length tears parts off. Pistols and rifles
+            // leave the head on, laid open where they hit; a blade leaves cuts.
             const float over = static_cast<float>(-b.hp);
             unsigned cut = 0;
-            const float heavy = damage >= 70 ? 0.35f : 0.0f;
+            const bool blade = shotKind_ == kShotStab || shotKind_ == kShotSlash;
+            const bool heavy = !blade && (damage >= 80 || shotKind_ == kShotPellet);
             switch (partIdx) {
                 case 3:
-                case kNeckPart:
-                    if (partIdx == 3 || Rand() < 0.35f + 0.3f * std::min(over / 60.0f, 1.0f) + heavy) cut = kCutHead;  // a killing headshot destroys the head
+                    if (blade) break;
+                    if (DestroysHead(damage)) cut = kCutHead;
+                    else OpenHead(b, d, hitP);
                     break;
                 case 4:
                 case 5:
-                    if (over >= 12.0f && Rand() < 0.7f + heavy) cut = partIdx == 4 ? kCutArmL : kCutArmR;
+                    if (heavy && over >= 6.0f && Rand() < 0.6f) cut = partIdx == 4 ? kCutArmL : kCutArmR;
                     break;
                 case 0:
                 case 1:
-                    if (over >= 18.0f && Rand() < 0.6f + heavy) cut = partIdx == 0 ? kCutLegL : kCutLegR;
+                    if (heavy && over >= 6.0f && Rand() < 0.5f) cut = partIdx == 0 ? kCutLegL : kCutLegR;
                     break;
-                default:  // torso blast: an arm, with a huge overkill the head too
-                    if (over >= 35.0f && Rand() < 0.5f) cut |= Rand() < 0.5f ? kCutArmL : kCutArmR;
-                    if (over >= 70.0f && Rand() < 0.5f) cut |= kCutHead;
+                default:  // a heavy round through the chest can take an arm with it
+                    if (heavy && over >= 35.0f && Rand() < 0.4f) cut = Rand() < 0.5f ? kCutArmL : kCutArmR;
                     break;
             }
             const bool burst = (cut & kCutHead) != 0;
@@ -1288,8 +1396,13 @@ void Game::Fire() {
     float spread = st.spread + speedFrac_ * (st.pellets > 1 ? 0.6f : 2.4f) + (body_.onGround ? 0.0f : 3.5f) + bloom_;
     if (st.damage >= 80) spread += speedFrac_ * 5.0f;  // snipers are inaccurate on the move
     spread *= adsCut * (1.0f - 0.35f * SmoothStep(crouchT_));
-    for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
     const int si = StatsIndex(&st);
+    shotKind_ = st.pellets > 1 ? kShotPellet : kShotBullet;
+    shotExits_ = (si >= 11 && si <= 16) || si > 22;  // rifles and the machine gun
+    headPellets_ = 0;
+    for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
+    shotKind_ = kShotBullet;
+    shotExits_ = false;
     Emit(ShotSound(w.st->id, si), 1.2f);
 
     // recoil: climbs while the trigger is held, with a drifting side pattern
@@ -1312,11 +1425,29 @@ void Game::Fire() {
     EjectCasing();
 }
 
+// Starts the next knife move; the blade does its damage part of the way through (UpdateMelee).
 void Game::Melee() {
-    fireCd_ = 60.0f / static_cast<float>(slots_[cur_].st->rpm);
+    meleeKind_ = meleeIdle_ > 1.1f ? 0 : (meleeKind_ + 1) % 3;  // slash, backhand, then a stab
+    const bool stab = meleeKind_ == 2;
+    meleeDur_ = stab ? 0.62f : 0.46f;
+    fireCd_ = stab ? 0.66f : 0.48f;
     meleeAnim_ = 1.0f;
+    meleeHit_ = false;
+    meleeIdle_ = 0.0f;
     Emit(Snd::Knife);
-    CastBullet(Eye(), AimDir(), slots_[cur_].st->damage, 1.9f, false);
+}
+
+void Game::UpdateMelee(float dt) {
+    meleeIdle_ += dt;
+    if (meleeAnim_ <= 0.0f) return;
+    meleeAnim_ = std::max(0.0f, meleeAnim_ - dt / meleeDur_);
+    const bool stab = meleeKind_ == 2;
+    if (meleeHit_ || 1.0f - meleeAnim_ < (stab ? 0.42f : 0.36f)) return;
+    meleeHit_ = true;
+    if (cur_ != 2 || !alive_) return;
+    shotKind_ = stab ? kShotStab : kShotSlash;
+    CastBullet(Eye(), AimDir(), slots_[cur_].st->damage + (stab ? 25 : 0), 1.9f, false);
+    shotKind_ = kShotBullet;
 }
 
 void Game::DamagePlayer(int amount, float sourceAngle) {
@@ -1536,6 +1667,8 @@ void Game::UpdateBots(float dt) {
                 b.bloodySteps = 0;
                 b.aimT = 0;
                 b.wounds.clear();
+                std::fill(std::begin(b.gash), std::end(b.gash), 0.0f);
+                b.helmetOff = false;
                 b.severed = 0;
                 b.spurt = 0;
                 b.state = kBotNormal;
@@ -1956,8 +2089,9 @@ void Game::Update(float dt, InputState& in) {
     flash_ = std::max(0.0f, flash_ - dt);
     kickAnim_ = std::max(0.0f, kickAnim_ - dt * 9.0f);
     kickZ_ = std::max(0.0f, kickZ_ - dt * 7.0f);
-    meleeAnim_ = std::max(0.0f, meleeAnim_ - dt * 3.2f);
-    switchAnim_ = std::max(0.0f, switchAnim_ - dt * 3.0f);
+    UpdateMelee(dt);
+    // the knife takes longer to draw: it is flipped open on the way up
+    switchAnim_ = std::max(0.0f, switchAnim_ - dt * (slots_[cur_].st && slots_[cur_].st->melee ? 1.55f : 3.0f));
     fireCd_ = std::max(0.0f, fireCd_ - dt);
     sinceShot_ += dt;
     if (sinceShot_ > 0.30f) recoilShots_ = 0;
