@@ -77,6 +77,53 @@ def punchy(x, drive):
     return np.tanh(norm(x) * drive) / np.tanh(drive)
 
 
+def follow(x, release=0.07):
+    """Peak envelope: instant attack, exponential release."""
+    k = np.exp(-1.0 / (release * RATE))
+    env = np.empty(len(x))
+    level = 0.0
+    for i, v in enumerate(np.abs(x).tolist()):
+        level = v if v > level else level * k
+        env[i] = level
+    return env
+
+
+def squash(x, amount):
+    """Upward compression: brings the body and the tail of a shot up towards its crack."""
+    x = norm(x)
+    return norm(x * (follow(x) + 0.015) ** (-amount))
+
+
+def hall(x, seconds):
+    """The yard answering back: a decaying noise tail plus two slaps off the walls."""
+    n = int(seconds * RATE)
+    ir = np.random.default_rng(7).standard_normal(n) * np.exp(-6.9 * np.arange(n) / n)
+    ir = lowpass(ir, 2600.0)
+    ir[: int(0.014 * RATE)] = 0.0
+    size = len(x) + n
+    wet = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(ir, size), size)
+    return wet
+
+
+def bang(x, seconds, rate=1.0, tail=1.2, wet=0.46, weight=0.9):
+    """An unsuppressed gunshot for a phone speaker: hard crack, a chest thump that lasts long
+    enough to be heard as loud, and a ringing tail. The raw recordings are one 20 ms spike,
+    which plays back sounding like a suppressor."""
+    x = pitch(x, rate)
+    crack = squash(np.tanh(norm(x) * 5.0), 0.42)
+    low = squash(lowpass(pitch(x, 0.60), 1200.0), 0.60)
+    t = np.arange(len(low)) / RATE
+    low *= np.where(t < 0.14, 1.0, np.exp(-(t - 0.14) / 0.17))
+    mid = squash(lowpass(pitch(x, 0.82), 3200.0), 0.55)
+    shot = mix((crack, 0.0, 1.0), (low, 0.001, weight), (mid, 0.006, 0.45))
+    slap = lowpass(shot, 2000.0)
+    shot = mix((shot, 0.0, 1.0), (hall(shot, tail), 0.0, wet), (slap, 0.105, 0.20), (slap, 0.235, 0.11))
+    shot = shot[: int(seconds * RATE)]
+    t = np.arange(len(shot)) / RATE
+    shot = squash(shot, 0.22) * np.where(t < 0.18, 1.0, np.exp(-(t - 0.18) / (seconds * 0.26)))
+    return fade(np.tanh(norm(shot) * 3.8) / np.tanh(3.8), seconds * 0.4)
+
+
 def shots(path, count, seconds):
     """Cuts single shots out of a take."""
     x = load(path)
@@ -133,25 +180,25 @@ def main():
         return trim(load(os.path.join(steps, "Fantozzi-%s.ogg" % name)), 0.05)
 
     # ---- gunshots, one set for each kind of weapon
-    def shot_set(name, rel, seconds, drive, peak, rate=1.0):
-        write(name, [punchy(pitch(s, rate), drive) for s in shots(gun(rel), 3, seconds)], peak)
+    def shot_set(name, rel, seconds, peak, **kw):
+        write(name, [bang(s, seconds, **kw) for s in shots(gun(rel), 3, 1.6)], peak)
 
-    shot_set("shot_pistol", "Walther PPQ/X_39P.wav", 0.95, 4.2, 0.86)
-    shot_set("shot_heavy", "1911/A_42P.wav", 1.15, 5.0, 0.95, 0.84)
-    shot_set("shot_smg", "Carl Gustav M45/G_31P.wav", 0.75, 4.0, 0.80)
-    shot_set("shot_rifle", "AK-47/C_28P.wav", 1.35, 5.0, 0.95)
-    shot_set("shot_carbine", "AR-15/D_32P.wav", 1.20, 4.6, 0.90)
-    shot_set("shot_sniper", "Mosin Nagant/M_21P.wav", 2.20, 5.5, 1.00, 0.92)
-    shot_set("shot_shotgun", "Nova/O_21P.wav", 1.50, 5.5, 1.00, 0.94)
-    shot_set("shot_lmg", "SKS/U_14P.wav", 0.95, 4.6, 0.90)
-    shot_set("shot_far", "AK-47/C_31P.wav", 1.50, 2.6, 0.62)
+    shot_set("shot_pistol", "Walther PPQ/X_39P.wav", 0.90, 0.94, tail=0.8, weight=0.95)
+    shot_set("shot_heavy", "1911/A_42P.wav", 1.20, 1.00, rate=0.84, tail=1.1, weight=1.1)
+    shot_set("shot_smg", "Carl Gustav M45/G_31P.wav", 0.75, 0.90, tail=0.7, wet=0.38, weight=0.9)
+    shot_set("shot_rifle", "AK-47/C_28P.wav", 1.35, 1.00, tail=1.4, weight=1.1)
+    shot_set("shot_carbine", "AR-15/D_32P.wav", 1.20, 0.97, tail=1.2, weight=0.95)
+    shot_set("shot_sniper", "Mosin Nagant/M_21P.wav", 2.20, 1.00, rate=0.90, tail=2.2, wet=0.42, weight=1.25)
+    shot_set("shot_shotgun", "Nova/O_21P.wav", 1.50, 1.00, rate=0.92, tail=1.5, weight=1.3)
+    shot_set("shot_lmg", "SKS/U_14P.wav", 0.95, 0.97, tail=0.9, weight=1.0)
+    shot_set("shot_far", "AK-47/C_31P.wav", 1.50, 0.70, tail=1.6, wet=0.55, weight=0.7)
     quiet = []
     for k in range(3):
         s = load(os.path.join(raw, "Marvel Suppressed .22 Handgun", "J_%d.wav" % k))
         i = int(np.argmax(np.abs(s) > 0.4 * np.max(np.abs(s))))
         seg = s[max(0, i - int(0.003 * RATE)): i + int(0.45 * RATE)]
-        quiet.append(fade(lowpass(pitch(seg, 0.78), 5200.0), 0.3))
-    write("shot_silenced", quiet, 0.55)
+        quiet.append(fade(punchy(lowpass(pitch(seg, 0.78), 5200.0), 2.5), 0.3))
+    write("shot_silenced", quiet, 0.70)
 
     # ---- knife and handling
     write("knife", [cut(foley("knife_slice"), 0.45), cut(foley("knife_slice_2"), 0.45)], 0.55)

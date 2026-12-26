@@ -1,6 +1,7 @@
 #include "game/Audio.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace game {
@@ -112,21 +113,34 @@ void Mixer::Play(Snd id, float gain) {
 }
 
 void Mixer::Render(int16_t* out, int frames) {
-    std::fill(out, out + frames, int16_t{0});
+    constexpr int kBlock = 256;
+    constexpr float kMaster = 1.25f;    // phone speakers are quiet; the limiter keeps the peaks legal
+    constexpr float kCeiling = 32000.0f;
+    float bus[kBlock];
     while (lock_.test_and_set(std::memory_order_acquire)) {}
-    for (Voice& v : voices_) {
-        if (!v.data) continue;
-        const std::vector<int16_t>& d = *v.data;
-        for (int i = 0; i < frames; ++i) {
-            const size_t at = static_cast<size_t>(v.pos);
-            if (at >= d.size()) break;
-            const float f = static_cast<float>(v.pos - static_cast<double>(at));
-            const float a = static_cast<float>(d[at]), b = at + 1 < d.size() ? static_cast<float>(d[at + 1]) : 0.0f;
-            const int s = out[i] + static_cast<int>((a + (b - a) * f) * v.gain);
-            out[i] = static_cast<int16_t>(std::clamp(s, -32767, 32767));
-            v.pos += v.rate;
+    for (int start = 0; start < frames; start += kBlock) {
+        const int count = std::min(kBlock, frames - start);
+        std::fill(bus, bus + count, 0.0f);
+        for (Voice& v : voices_) {
+            if (!v.data) continue;
+            const std::vector<int16_t>& d = *v.data;
+            for (int i = 0; i < count; ++i) {
+                const size_t at = static_cast<size_t>(v.pos);
+                if (at >= d.size()) break;
+                const float f = static_cast<float>(v.pos - static_cast<double>(at));
+                const float a = static_cast<float>(d[at]), b = at + 1 < d.size() ? static_cast<float>(d[at + 1]) : 0.0f;
+                bus[i] += (a + (b - a) * f) * v.gain;
+                v.pos += v.rate;
+            }
+            if (v.pos >= static_cast<double>(d.size())) v.data = nullptr;
         }
-        if (v.pos >= static_cast<double>(d.size())) v.data = nullptr;
+        // limiter: ducks at once when a peak would clip, lets go over about a tenth of a second
+        for (int i = 0; i < count; ++i) {
+            const float s = bus[i] * kMaster, peak = std::fabs(s);
+            const float wanted = peak > kCeiling ? kCeiling / peak : 1.0f;
+            duck_ = wanted < duck_ ? wanted : duck_ + (wanted - duck_) * 0.0002f;
+            out[start + i] = static_cast<int16_t>(std::clamp(s * duck_, -32767.0f, 32767.0f));
+        }
     }
     lock_.clear(std::memory_order_release);
 }

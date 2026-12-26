@@ -1290,7 +1290,7 @@ void Game::Fire() {
     spread *= adsCut * (1.0f - 0.35f * SmoothStep(crouchT_));
     for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
     const int si = StatsIndex(&st);
-    Emit(ShotSound(w.st->id, si));
+    Emit(ShotSound(w.st->id, si), 1.2f);
 
     // recoil: climbs while the trigger is held, with a drifting side pattern
     sinceShot_ = 0.0f;

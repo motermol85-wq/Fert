@@ -47,6 +47,7 @@ private:
     Voice voices_[20];
     std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
     float volume_ = 1.0f;
+    float duck_ = 1.0f;  // limiter gain, audio thread only
 };
 
 }  // namespace game
