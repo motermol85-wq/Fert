@@ -44,7 +44,7 @@ private:
     std::vector<std::vector<int16_t>> bank_[kSndCount];
     int last_[kSndCount] = {};
     uint32_t seed_ = 0x2545f491u;
-    Voice voices_[20];
+    Voice voices_[32];
     std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
     float volume_ = 1.0f;
     float duck_ = 1.0f;  // limiter gain, audio thread only

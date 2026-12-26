@@ -58,6 +58,8 @@ struct Ragdoll {
     bool on = false;
     BotPoseIn pose;                 // pose at the moment of death; the boxes are skinned from it
     Float3 p[kJointCount]{}, q[kJointCount]{};  // current and previous positions
+    Float3 prev[kJointCount]{};     // positions one physics step ago, drawn in between
+    float acc = 0;                  // time not yet simulated (the physics always steps 1/64 s)
     float len[40]{};                // rest length of each stick
     float still = 0;                // time at rest; asleep after a while
 };

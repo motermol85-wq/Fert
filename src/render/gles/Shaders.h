@@ -224,12 +224,14 @@ void main() {
         albedo *= (0.70 + 0.55 * big) * (0.86 + 0.28 * mid);
         float seam = slabZone * max(joint(uv.x, 3.0, 0.012, px), joint(uv.y, 3.0, 0.012, px));
         albedo *= 1.0 - 0.55 * seam;
-        float c = abs(vnoise(uv * 0.75 + vnoise(uv * 2.3) * 0.9) - 0.5);
-        float crack = (1.0 - smoothstep(0.002, 0.004 + px * 0.4, c)) * smoothstep(0.60, 0.74, vnoise(uv * 0.23)) * detail;
-        albedo *= 1.0 - 0.45 * crack;
+        if (detail > 0.01) {  // far away the cracks and grain are smaller than a pixel: skip the work
+            float c = abs(vnoise(uv * 0.75 + vnoise(uv * 2.3) * 0.9) - 0.5);
+            float crack = (1.0 - smoothstep(0.002, 0.004 + px * 0.4, c)) * smoothstep(0.60, 0.74, vnoise(uv * 0.23)) * detail;
+            albedo *= 1.0 - 0.45 * crack;
+            n = normalize(n + vec3(vnoise(uv * 9.0) - 0.5, 0.0, vnoise(uv * 9.0 + 5.0) - 0.5) * 0.30 * detail);
+        }
         float dust = smoothstep(0.55, 0.85, vnoise(uv * 0.45 + 31.0));
         albedo = mix(albedo, vec3(0.19, 0.155, 0.105), dust * 0.35);
-        n = normalize(n + vec3(vnoise(uv * 9.0) - 0.5, 0.0, vnoise(uv * 9.0 + 5.0) - 0.5) * 0.30 * detail);
         spec = 0.06;
         // oil stains: irregular soft blotches, only here and there
         float oil = smoothstep(0.66, 0.78, vnoise(uv * 0.85 + 71.0) * 0.72 + vnoise(uv * 3.1) * 0.28) * smoothstep(0.58, 0.74, vnoise(uv * 0.13 + 9.0));

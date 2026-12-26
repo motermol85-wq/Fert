@@ -69,7 +69,8 @@ struct App {
     float lastTapX = 0, lastTapY = 0;
     float lookDx = 0, lookDy = 0;  // accumulated this frame, screen pixels
 
-    double last = 0, accum = 0;
+    double last = 0;
+    double avgDt = 1.0 / 60.0, debt = 0;  // frame pacing
     double fpsTimer = 0;
     int fpsFrames = 0;
     float fps = 0;
@@ -79,8 +80,6 @@ struct App {
     float appliedScale = 0.0f;
     int goodWindows = 0;       // consecutive 2 s windows with a comfortable frame rate
 };
-
-constexpr double kTick = 1.0 / 64.0;
 
 void HideSystemUi(android_app* app) {
     ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
@@ -404,10 +403,20 @@ void Frame(App& a) {
     a.game.Look(a.lookDx * k, -a.lookDy * k);
     a.lookDx = a.lookDy = 0;
 
-    a.accum += dt;
-    while (a.accum >= kTick) {
-        a.game.Update(static_cast<float>(kTick), a.input);
-        a.accum -= kTick;
+    // The measured frame time jitters by a millisecond or two around the screen's refresh rate, which
+    // shows as uneven motion: use the running average while the rate is steady, and pay the difference
+    // back gently so game time stays true.
+    a.avgDt += (dt - a.avgDt) * 0.08;
+    double step = std::fabs(dt - a.avgDt) < 0.35 * a.avgDt ? a.avgDt : dt;
+    a.debt += dt - step;
+    step += a.debt * 0.1;
+    a.debt *= 0.9;
+    step = std::clamp(step, 0.0, 0.1);
+    // One simulation step per displayed frame (more when a frame runs long), so everything moves evenly
+    // on 60, 90 and 120 Hz screens alike.
+    if (step > 1e-4) {
+        const int n = std::max(1, static_cast<int>(std::ceil(step * 50.0 - 0.01)));
+        for (int i = 0; i < n; ++i) a.game.Update(static_cast<float>(step / n), a.input);
     }
 
     a.game.Render(*a.renderer, a.screenW, a.screenH);
@@ -426,7 +435,7 @@ void Frame(App& a) {
 
     ++a.fpsFrames;
     a.fpsTimer += dt;
-    if (a.fpsTimer >= 2.0) {
+    if (a.fpsTimer >= 1.0) {
         a.fps = static_cast<float>(a.fpsFrames / a.fpsTimer);
         core::Log("%.1f FPS (%.2f ms)", a.fps, 1000.0f / std::max(a.fps, 0.001f));
         a.fpsTimer = 0;
@@ -438,7 +447,7 @@ void Frame(App& a) {
                 a.goodWindows = 0;
                 ApplyRenderScale(a);
             } else if (a.fps >= 58.0f && a.dynScale < 0.99f) {
-                if (++a.goodWindows >= 2) {  // at least ~4 s of headroom
+                if (++a.goodWindows >= 4) {  // at least ~4 s of headroom
                     a.dynScale = std::min(1.0f, a.dynScale + 0.1f);
                     a.goodWindows = 0;
                     ApplyRenderScale(a);

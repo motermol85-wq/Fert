@@ -570,26 +570,32 @@ void Game::StartBotRagdoll(Bot& b, Float3 vel, Float3 at) {
 }
 
 void Game::UpdateRagdoll(Bot& b, float dt) {
-    if (b.writheT > 0.0f && b.fall > 0.5f) {  // convulsions: hands and feet jerk
-        b.rag.still = 0;
-        const float k = std::min(1.0f, b.writheT) * dt;
-        const float ph = b.writhePhase;
-        const int limbs[4] = {kJHaL, kJHaR, kJAnL, kJAnR};
-        for (int i = 0; i < 4; ++i) {
-            Float3& q = b.rag.q[limbs[i]];
-            q.x -= std::sin(ph * 1.7f + static_cast<float>(i) * 2.1f) * 0.22f * k;
-            q.z -= std::cos(ph * 1.3f + static_cast<float>(i) * 1.3f) * 0.22f * k;
-            q.y -= std::max(0.0f, std::sin(ph * 1.1f + static_cast<float>(i))) * 0.20f * k;
-        }
-        if (b.bled && !(b.severed & kCutHead)) {  // hands stay at the throat
-            const Float3 c = b.rag.p[kJChest];
-            for (int i : {static_cast<int>(kJHaL), static_cast<int>(kJHaR)}) {
-                Float3& p = b.rag.p[i];
-                p = {p.x + (c.x - p.x) * 0.08f, p.y + (c.y + 0.1f - p.y) * 0.08f, p.z + (c.z - p.z) * 0.08f};
+    // fixed steps whatever the frame rate: the joint solver behaves the same on every screen
+    constexpr float kStep = 1.0f / 64.0f;
+    b.rag.acc += dt;
+    while (b.rag.acc >= kStep - 1e-5f) {
+        b.rag.acc = std::max(0.0f, b.rag.acc - kStep);
+        if (b.writheT > 0.0f && b.fall > 0.5f) {  // convulsions: hands and feet jerk
+            b.rag.still = 0;
+            const float k = std::min(1.0f, b.writheT) * kStep;
+            const float ph = b.writhePhase;
+            const int limbs[4] = {kJHaL, kJHaR, kJAnL, kJAnR};
+            for (int i = 0; i < 4; ++i) {
+                Float3& q = b.rag.q[limbs[i]];
+                q.x -= std::sin(ph * 1.7f + static_cast<float>(i) * 2.1f) * 0.22f * k;
+                q.z -= std::cos(ph * 1.3f + static_cast<float>(i) * 1.3f) * 0.22f * k;
+                q.y -= std::max(0.0f, std::sin(ph * 1.1f + static_cast<float>(i))) * 0.20f * k;
+            }
+            if (b.bled && !(b.severed & kCutHead)) {  // hands stay at the throat
+                const Float3 c = b.rag.p[kJChest];
+                for (int i : {static_cast<int>(kJHaL), static_cast<int>(kJHaR)}) {
+                    Float3& p = b.rag.p[i];
+                    p = {p.x + (c.x - p.x) * 0.08f, p.y + (c.y + 0.1f - p.y) * 0.08f, p.z + (c.z - p.z) * 0.08f};
+                }
             }
         }
+        StepRagdoll(b.rag, map_.solids, kStep);
     }
-    StepRagdoll(b.rag, map_.solids, dt);
     b.x = b.rag.p[kJPelvis].x;
     b.z = b.rag.p[kJPelvis].z;
 }
@@ -734,10 +740,13 @@ void Game::UpdateDrag(float dt, const InputState& in) {
     if (cd > 0.9f) {
         const float step = std::min(cd - 0.9f, (std::max(speedMs_, 1.0f) + 0.4f) * dt);
         const float nx = c.x + cx / cd * step, nz = c.z + cz / cd * step;
+        const Float3 was = c;
         float moved = 0.0f;
         if (!Blocked(map_.solids, nx, 0.3f, c.z)) { moved += std::fabs(nx - c.x); c.x = nx; }
         if (!Blocked(map_.solids, c.x, 0.3f, nz)) { moved += std::fabs(nz - c.z); c.z = nz; }
         b.dragSmearD += moved;
+        b.rag.prev[kJChest].x += c.x - was.x;
+        b.rag.prev[kJChest].z += c.z - was.z;
     }
     c.y += (0.42f - c.y) * std::min(1.0f, dt * 10.0f);
     if (b.dragSmearD > 0.5f) {
@@ -1405,7 +1414,7 @@ void Game::Fire() {
     WeaponInstance& w = slots_[cur_];
     const WeaponStats& st = *w.st;
     --w.ammo;
-    fireCd_ = 60.0f / static_cast<float>(st.rpm);
+    fireCd_ = 60.0f / static_cast<float>(st.rpm) + std::min(0.0f, fireCd_);
     const float adsCut = 1.0f - 0.55f * SmoothStep(adsT_);
 
     float spread = st.spread + speedFrac_ * (st.pellets > 1 ? 0.6f : 2.4f) + (body_.onGround ? 0.0f : 3.5f) + bloom_;
@@ -2046,7 +2055,7 @@ void Game::Update(float dt, InputState& in) {
     UpdateMelee(dt);
     // the knife takes longer to draw: it is flipped open on the way up
     switchAnim_ = std::max(0.0f, switchAnim_ - dt * (slots_[cur_].st && slots_[cur_].st->melee ? 1.55f : 3.0f));
-    fireCd_ = std::max(0.0f, fireCd_ - dt);
+    fireCd_ = fireCd_ > 0.0f ? fireCd_ - dt : 0.0f;  // keeps this frame's overshoot for Fire()
     sinceShot_ += dt;
     if (sinceShot_ > 0.30f) recoilShots_ = 0;
     for (FeedLine& f : feed_) f.life = std::max(0.0f, f.life - dt);

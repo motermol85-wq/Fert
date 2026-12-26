@@ -98,7 +98,8 @@ Mat4 RigidInverse(const Mat4& m) {
 }  // namespace
 
 void StartRagdoll(Ragdoll& r, const BotRig& rig, const Mat4& place) {
-    for (int i = 0; i < kJointCount; ++i) r.p[i] = r.q[i] = gm::TransformPoint(place, rig.joint[i]);
+    for (int i = 0; i < kJointCount; ++i) r.p[i] = r.q[i] = r.prev[i] = gm::TransformPoint(place, rig.joint[i]);
+    r.acc = 0;
     for (int i = 0; i < kStickCount; ++i) r.len[i] = Len(gm::Sub(r.p[kSticks[i].b], r.p[kSticks[i].a])) * kSticks[i].frac;
     r.still = 0;
     r.on = true;
@@ -114,7 +115,9 @@ void PushRagdoll(Ragdoll& r, Float3 at, Float3 vel, float dt) {
 }
 
 void StepRagdoll(Ragdoll& r, const std::vector<Aabb>& solids, float dt) {
-    if (!r.on || r.still > 1.0f) return;
+    if (!r.on) return;
+    for (int i = 0; i < kJointCount; ++i) r.prev[i] = r.p[i];
+    if (r.still > 1.0f) return;
     float moved = 0;
     Float3 start[kJointCount];
     for (int i = 0; i < kJointCount; ++i) {
@@ -147,7 +150,8 @@ void StepRagdoll(Ragdoll& r, const std::vector<Aabb>& solids, float dt) {
 void ApplyRagdoll(const Ragdoll& r, const Mat4& place, BotRig& rig) {
     const Mat4 toLocal = RigidInverse(place);
     Float3 now[kJointCount];
-    for (int i = 0; i < kJointCount; ++i) now[i] = gm::TransformPoint(toLocal, r.p[i]);
+    const float t = std::clamp(r.acc * 64.0f, 0.0f, 1.0f);
+    for (int i = 0; i < kJointCount; ++i) now[i] = gm::TransformPoint(toLocal, Add(r.prev[i], Mulf(gm::Sub(r.p[i], r.prev[i]), t)));
     Mat4 ref[kBoneCount], cur[kBoneCount], delta[kBoneCount];
     BoneFrames(rig.joint, ref);
     BoneFrames(now, cur);
