@@ -439,6 +439,13 @@ void main() {
     if (coat > 0.0) {  // clear lacquer and glass: a mirror that grows stronger at a slant
         vec3 R = reflect(-V, n);
         vec3 env = mix(groundC * 0.9, skyColor(R), smoothstep(-0.12, 0.18, R.y));
+        if (R.y > -0.02 && R.y < 0.30) {  // the buildings around the yard, seen in the reflection
+            float az = atan(R.x, R.z) * 7.0;
+            float tall = 0.05 + 0.22 * hash(vec2(floor(az), 3.0));
+            float wall = (1.0 - smoothstep(tall - 0.006, tall + 0.006, R.y)) * smoothstep(-0.02, 0.02, R.y);
+            float win = step(0.45, fract(az * 4.0)) * step(0.5, fract(R.y * 28.0));
+            env = mix(env, vec3(0.10, 0.075, 0.062) * (0.7 + 0.9 * win), wall * 0.85);
+        }
         col += env * (0.045 + 0.55 * fr) * coat * ao * mix(0.55, 1.0, sun);
     }
     if (uSurf == 10) {  // a key light that follows the eye: shape and shine even on the shaded side

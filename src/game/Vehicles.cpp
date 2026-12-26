@@ -141,7 +141,7 @@ struct Mesh {
     }
 
     // tyre, rim, spokes and hub; `sign` = which side of the vehicle (+1 / -1 in x)
-    void Wheel(float x, float y, float z, float R, float half, float sign) {
+    void Wheel(float x, float y, float z, float R, float half, float sign, bool alloy = false) {
         const Float3 c{x, y, z};
         const float k = R;
         Lathe(c, {{0.64f * k, -half}, {0.90f * k, -half * 1.08f}, {0.98f * k, -half * 0.82f}, {k, -half * 0.55f},
@@ -151,11 +151,29 @@ struct Mesh {
               sign, kRubber, 22);
         Lathe(c, {{0.66f * k, half}, {0.64f * k, half * 1.04f}, {0.59f * k, half * 0.92f}, {0.56f * k, half * 0.45f}}, sign, kMetal, 22);
         Lathe(c, {{0.56f * k, half * 0.45f}, {0.0f, half * 0.40f}}, sign, kRubber, 22);  // shadowed well behind the spokes
-        for (int s = 0; s < 5; ++s) {
-            const float t = 2 * kPi * static_cast<float>(s) / 5.0f + 0.3f;
-            const float cs = std::cos(t), sn = std::sin(t);
-            Rod({x + sign * half * 0.78f, y + 0.12f * k * sn, z + 0.12f * k * cs},
-                {x + sign * half * 0.82f, y + 0.58f * k * sn, z + 0.58f * k * cs}, 0.065f * k, kMetal, 6);
+        if (alloy) {
+            // ventilated brake disc and a red caliper, seen between the spokes
+            Lathe(c, {{0.44f * k, half * 0.50f}, {0.43f * k, half * 0.58f}, {0.14f * k, half * 0.60f}}, sign, kMetal, 22);
+            Box(x + sign * half * 0.62f, y + 0.22f * k, z - 0.30f * k, half * 0.14f, 0.15f * k, 0.09f * k, 0.02f, kRed);
+            Lathe(c, {{0.595f * k, half * 1.0f}, {0.555f * k, half * 1.02f}, {0.53f * k, half * 0.80f}}, sign, kMetal, 22);  // rim lip
+            for (int s = 0; s < 5; ++s) {
+                const float t = 2 * kPi * static_cast<float>(s) / 5.0f + 0.3f;
+                for (float d : {-0.13f, 0.13f}) {  // twin spokes
+                    Rod({x + sign * half * 0.86f, y + 0.15f * k * std::sin(t + d * 1.8f), z + 0.15f * k * std::cos(t + d * 1.8f)},
+                        {x + sign * half * 0.88f, y + 0.56f * k * std::sin(t + d * 0.9f), z + 0.56f * k * std::cos(t + d * 0.9f)},
+                        0.038f * k, kMetal, 6);
+                }
+                const float n = t + 0.63f;  // wheel nuts
+                Rod({x + sign * half * 1.0f, y + 0.12f * k * std::sin(n), z + 0.12f * k * std::cos(n)},
+                    {x + sign * half * 1.16f, y + 0.12f * k * std::sin(n), z + 0.12f * k * std::cos(n)}, 0.022f * k, kRubber, 6);
+            }
+        } else {
+            for (int s = 0; s < 5; ++s) {
+                const float t = 2 * kPi * static_cast<float>(s) / 5.0f + 0.3f;
+                const float cs = std::cos(t), sn = std::sin(t);
+                Rod({x + sign * half * 0.78f, y + 0.12f * k * sn, z + 0.12f * k * cs},
+                    {x + sign * half * 0.82f, y + 0.58f * k * sn, z + 0.58f * k * cs}, 0.065f * k, kMetal, 6);
+            }
         }
         Lathe(c, {{0.19f * k, half * 0.45f}, {0.18f * k, half * 0.98f}, {0.09f * k, half * 1.12f}, {0.0f, half * 1.14f}}, sign, kMetal, 16);
         Lathe(c, {{0.64f * k, -half}, {0.0f, -half * 0.9f}}, sign, kRubber, 16);  // closed on the inside
@@ -279,8 +297,8 @@ void BuildCar(Mesh& m, const CarShape& c) {
             const float y4 = b + 0.075f, y5 = std::max(y4 + 0.015f, 0.66f), y6 = std::max(y5 + 0.01f, belt - 0.085f);
             Section s;
             s.pts = {{0.0f, 0.30f, true},           {0.58f, 0.30f, true},       {0.58f, b, true},
-                     {w - 0.045f, b, true},         {w - 0.004f, y4, false},    {w + 0.012f, y5, false},
-                     {w - 0.018f, y6, false},       {w - 0.075f, std::max(y6 + 0.008f, belt - 0.012f), false},
+                     {w - 0.045f, b, true},         {w - 0.004f, y4, false},    {w + 0.006f, y5, false},
+                     {w + 0.022f, y5 + (y6 - y5) * 0.55f, true},                {w - 0.018f, y6, false},       {w - 0.075f, std::max(y6 + 0.008f, belt - 0.012f), false},
                      {w * 0.55f, std::max(y6 + 0.012f, belt + 0.022f), false}, {0.0f, std::max(y6 + 0.015f, belt + 0.036f), false}};
             return s;
         },
@@ -316,7 +334,33 @@ void BuildCar(Mesh& m, const CarShape& c) {
         });
 
     for (float side : {-1.0f, 1.0f}) {
-        for (float end : {-1.0f, 1.0f}) m.Wheel(side * 0.82f, kWheelR, end * kWheelZ, kWheelR, 0.11f, side);
+        for (float end : {-1.0f, 1.0f}) m.Wheel(side * 0.82f, kWheelR, end * kWheelZ, kWheelR, 0.115f, side, true);
+        // chrome surround of the side windows
+        {
+            Float3 lowPrev{}, highPrev{};
+            constexpr int kSteps = 12;
+            for (int i = 0; i <= kSteps; ++i) {
+                const float z = c.side0 + (c.side1 - c.side0) * static_cast<float>(i) / kSteps;
+                const float w = c.width(z), belt = c.belt(z), roof = std::max(c.roof(z), belt + 0.02f);
+                const float t = Clamp01((c.roof(z) - belt) / std::max(0.05f, c.roofTop - belt));
+                const float base = w - 0.085f, top = base + (w - 0.255f - base) * t;
+                const Float3 low{side * (base - 0.006f), belt + 0.035f, z};
+                const Float3 high{side * (top + 0.016f), std::max(belt + 0.04f, roof - 0.075f), z};
+                if (i > 0) {
+                    m.Rod(lowPrev, low, 0.011f, kMetal, 6);
+                    m.Rod(highPrev, high, 0.009f, kMetal, 6);
+                }
+                lowPrev = low;
+                highPrev = high;
+            }
+        }
+        // sill cladding between the wheels, fuel flap, side repeater
+        m.Box(side * 0.935f, 0.345f, 0.0f, 0.022f, 0.050f, 0.90f, 0.018f, kRubber);
+        if (side > 0.0f) {  // fuel flap: a painted disc in a dark seam
+            m.Rod({c.width(-1.55f) - 0.02f, 0.80f, -1.55f}, {c.width(-1.55f) + 0.019f, 0.80f, -1.55f}, 0.064f, kRubber, 14);
+            m.Rod({c.width(-1.55f) - 0.02f, 0.80f, -1.55f}, {c.width(-1.55f) + 0.023f, 0.80f, -1.55f}, 0.054f, kPaint, 14);
+        }
+        m.Box(side * (c.width(1.82f) + 0.012f), 0.70f, 1.82f, 0.010f, 0.016f, 0.045f, 0.006f, kAmber);
         // mirrors
         const float mz = c.cabinFront - 0.20f, my = c.belt(mz) + 0.08f, mw = c.width(mz);
         m.Rod({side * (mw - 0.10f), my - 0.05f, mz + 0.02f}, {side * (mw + 0.07f), my, mz}, 0.018f, kRubber, 6);
@@ -340,17 +384,42 @@ void BuildCar(Mesh& m, const CarShape& c) {
                 prev = p;
             }
         }
-        // lamps
-        m.Box(side * 0.46f, 0.585f, 2.145f, 0.15f, 0.050f, 0.022f, 0.02f, kLamp);
-        m.Box(side * 0.65f, 0.585f, 2.135f, 0.040f, 0.050f, 0.025f, 0.015f, kAmber);
-        m.Box(side * 0.55f, c.belt(-2.12f) - 0.12f, -2.150f, 0.17f, 0.060f, 0.022f, 0.02f, kRed);
+        // headlamps: chrome bezel, dark housing, two projectors and a daytime running strip
+        m.Box(side * 0.485f, 0.600f, 2.132f, 0.178f, 0.068f, 0.022f, 0.030f, kMetal);
+        m.Box(side * 0.485f, 0.598f, 2.143f, 0.164f, 0.055f, 0.020f, 0.024f, kRubber);
+        for (float x : {0.425f, 0.545f}) {
+            m.Rod({side * x, 0.590f, 2.150f}, {side * x, 0.590f, 2.170f}, 0.040f, kMetal, 14);
+            m.Rod({side * x, 0.590f, 2.160f}, {side * x, 0.590f, 2.178f}, 0.028f, kLamp, 14);
+        }
+        m.Box(side * 0.485f, 0.646f, 2.162f, 0.140f, 0.007f, 0.006f, 0.003f, kLamp);
+        m.Box(side * 0.680f, 0.585f, 2.128f, 0.028f, 0.052f, 0.026f, 0.015f, kAmber);
+        // fog lamps in the lower bumper
+        m.Rod({side * 0.56f, 0.395f, 2.165f}, {side * 0.56f, 0.395f, 2.192f}, 0.045f, kMetal, 14);
+        m.Rod({side * 0.56f, 0.395f, 2.180f}, {side * 0.56f, 0.395f, 2.200f}, 0.032f, kLamp, 14);
+        // tail lamps: red lens, white reversing strip, chrome divider
+        const float ty = c.belt(-2.12f) - 0.12f;
+        m.Box(side * 0.565f, ty, -2.148f, 0.195f, 0.072f, 0.026f, 0.024f, kRed);
+        m.Box(side * 0.535f, ty - 0.030f, -2.168f, 0.085f, 0.018f, 0.008f, 0.004f, kLamp);
+        m.Box(side * 0.565f, ty + 0.006f, -2.172f, 0.180f, 0.004f, 0.004f, 0.0f, kMetal);
+        // exhaust tips
+        m.Rod({side * 0.52f, 0.34f, -2.05f}, {side * 0.52f, 0.34f, -2.215f}, 0.048f, kMetal, 16);
+        m.Rod({side * 0.52f, 0.34f, -2.10f}, {side * 0.52f, 0.34f, -2.218f}, 0.033f, kRubber, 16);
     }
-    // front: grille with bright slats, bumper; back: bumper, exhaust
-    m.Box(0.0f, 0.585f, 2.150f, 0.27f, 0.060f, 0.012f, 0.008f, kRubber);
-    for (float y : {0.555f, 0.585f, 0.615f}) m.Box(0.0f, y, 2.163f, 0.25f, 0.006f, 0.004f, 0.0f, kMetal);
-    m.Box(0.0f, 0.43f, 2.10f, 0.71f, 0.095f, 0.085f, 0.06f, kRubber);
-    m.Box(0.0f, 0.43f, -2.10f, 0.79f, 0.095f, 0.085f, 0.06f, kRubber);
-    m.Rod({0.45f, 0.30f, -1.95f}, {0.45f, 0.30f, -2.22f}, 0.035f, kMetal);
+    // front: chrome-framed grille with slats and a badge, body-coloured bumpers with a lower intake and splitter
+    m.Box(0.0f, 0.595f, 2.140f, 0.292f, 0.076f, 0.016f, 0.012f, kMetal);
+    m.Box(0.0f, 0.595f, 2.150f, 0.272f, 0.062f, 0.012f, 0.008f, kRubber);
+    for (float y : {0.556f, 0.576f, 0.614f, 0.634f}) m.Box(0.0f, y, 2.163f, 0.255f, 0.0045f, 0.004f, 0.0f, kMetal);
+    m.Rod({0.0f, 0.595f, 2.15f}, {0.0f, 0.595f, 2.172f}, 0.040f, kMetal, 18);
+    m.Rod({0.0f, 0.595f, 2.16f}, {0.0f, 0.595f, 2.176f}, 0.026f, kRed, 18);
+    m.Box(0.0f, 0.43f, 2.10f, 0.71f, 0.095f, 0.085f, 0.06f, kPaint);
+    m.Box(0.0f, 0.378f, 2.182f, 0.40f, 0.042f, 0.006f, 0.004f, kRubber);
+    for (float x = -0.32f; x <= 0.321f; x += 0.08f) m.Box(x, 0.378f, 2.190f, 0.004f, 0.036f, 0.002f, 0.0f, kMetal);
+    m.Box(0.0f, 0.322f, 2.11f, 0.70f, 0.017f, 0.095f, 0.012f, kRubber);
+    m.Box(0.0f, 0.43f, -2.10f, 0.79f, 0.095f, 0.085f, 0.06f, kPaint);
+    m.Box(0.0f, 0.345f, -2.150f, 0.68f, 0.040f, 0.045f, 0.015f, kRubber);
+    // high brake light, roof antenna, boot seam
+    m.Box(0.0f, c.roof(c.rearGlass1) - 0.012f, c.rearGlass1 - 0.015f, 0.13f, 0.014f, 0.022f, 0.008f, kRed);
+    m.Rod({0.0f, c.roof(c.rearGlass1 + 0.15f) + 0.020f, c.rearGlass1 + 0.15f}, {0.0f, c.roofTop + 0.11f, c.rearGlass1 - 0.02f}, 0.011f, kRubber, 6);
     // wipers
     for (float x : {-0.30f, 0.22f}) {
         const float z = c.frontGlass1 - 0.05f;
