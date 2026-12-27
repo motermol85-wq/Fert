@@ -58,6 +58,11 @@ struct Vehicle {
     Float3 paint;
 };
 
+// Behind the divider wall is the player's spawn yard: the shop works there, and bots neither walk into it
+// nor see or shoot anyone standing in it.
+constexpr float kSpawnEdge = -15.5f;  // the painted line in the doorways
+constexpr float kBotMinZ = -14.6f;    // the closest to it a bot walks: just clear of the wall
+
 struct Map {
     size_t v4Start = 0;  // first box added in the v4 pass (used by the overlap test)
     std::vector<MapBox> boxes;

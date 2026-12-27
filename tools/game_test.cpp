@@ -239,9 +239,9 @@ int main(int argc, char** argv) {
     {
         // ---- bots shoot back and the player respawns ----
         game::Game g;
-        game::Bot& bot = OneBot(g, 0.0f, -10.0f);
+        game::Bot& bot = OneBot(g, 0.0f, -6.0f);
         bot.alert = 5.0f;
-        Teleport(g, 0.0f, -20.0f, 0.0f);
+        Teleport(g, 0.0f, -13.0f, 0.0f);  // out of the spawn yard
         Run(g, {}, 12.0f);
         CHECK(g.Health() < 100 || !g.Alive() || g.Deaths() > 0);
         Run(g, {}, 40.0f);
@@ -249,6 +249,61 @@ int main(int argc, char** argv) {
         // dead player respawns at the spawn point with a pistol
         Run(g, {}, 3.0f);
         CHECK(g.Alive() || g.Deaths() >= 1);
+    }
+
+    {
+        // ---- the spawn yard is safe: no bot walks in or shoots anyone standing there ----
+        game::Game g;
+        game::Bot& bot = OneBot(g, 0.0f, -10.0f);  // looking straight through the doorway
+        bot.alert = 5.0f;
+        Teleport(g, 0.0f, -20.0f, 0.0f);
+        Run(g, {}, 20.0f);
+        CHECK(g.Health() == 100 && g.Deaths() == 0);
+
+        // a minute in the yard with shots, noise and every bot on the map
+        game::Game all;
+        float lowest = 100.0f;
+        for (int i = 0; i < static_cast<int>(60.0f / kTick); ++i) {
+            game::InputState in;
+            in.fireEdge = i % 200 == 0;
+            Teleport(all, i % 1200 < 600 ? 0.0f : 21.5f, -18.0f, 0.0f);
+            all.Update(kTick, in);
+            for (const auto& b : all.Bots()) lowest = std::min(lowest, b.z);
+        }
+        CHECK(lowest >= game::kBotMinZ);
+        CHECK(all.Health() == 100 && all.Deaths() == 0);
+
+        // drawing them right up to the doorways: they stop at the edge
+        game::Game lure;
+        lowest = 100.0f;
+        for (int i = 0; i < static_cast<int>(60.0f / kTick); ++i) {
+            game::InputState in;
+            in.fireEdge = i % 100 == 0;
+            Teleport(lure, i % 2400 < 1200 ? 0.0f : -21.5f, -14.0f, 0.0f);
+            lure.TestSetHp(100);
+            lure.Update(kTick, in);
+            for (const auto& b : lure.Bots()) lowest = std::min(lowest, b.z);
+        }
+        CHECK(lowest >= game::kBotMinZ);
+
+        // sent to a spot deep inside the yard, a bot goes as far as the edge and stops
+        for (float x : {0.0f, -21.5f, 21.5f}) {
+            game::Game far;
+            game::Bot& fb = OneBot(far, x, -9.0f);
+            fb.path = 0;
+            Teleport(far, 38.0f, 26.0f, 0.0f);
+            fb.mind.lastSeen = {x, 0.0f, -25.0f};
+            fb.mind.knows = true;
+            fb.mind.tactic = game::kTacInvestigate;
+            lowest = 100.0f;
+            for (int i = 0; i < static_cast<int>(8.0f / kTick); ++i) {
+                game::InputState in;
+                far.Update(kTick, in);
+                lowest = std::min(lowest, far.Bots()[0].z);
+            }
+            std::printf("spawn edge at x=%.1f: closest bot z=%.2f\n", x, lowest);
+            CHECK(lowest >= game::kBotMinZ && lowest < -13.0f);
+        }
     }
 
     {
@@ -830,9 +885,9 @@ int main(int argc, char** argv) {
 
         // armor absorbs half of the bullets' damage
         game::Game h;
-        game::Bot& bot = OneBot(h, 0.0f, -10.0f);
+        game::Bot& bot = OneBot(h, 0.0f, -6.0f);
         bot.alert = 5.0f;
-        Teleport(h, 0.0f, -20.0f, 0.0f);
+        Teleport(h, 0.0f, -13.0f, 0.0f);
         Run(h, {}, 20.0f);
         CHECK(h.Health() < 100 || h.Deaths() > 0);
 

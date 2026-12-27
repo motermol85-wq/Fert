@@ -45,6 +45,7 @@ void Game::MakeNoise(Float3 p, float radius) {
 // Sets a new destination; the route is searched again only when the goal has moved or time has passed.
 void Game::BotGoTo(Bot& b, Float3 goal) {
     BotMind& m = b.mind;
+    goal.z = std::max(goal.z, kBotMinZ + 0.4f);  // as far as the edge of the spawn yard, no further
     if ((m.hasGoal || m.noRoute) && m.repath > 0.0f && Flat(goal, m.goal) < 0.8f) return;
     m.goal = goal;
     m.at = 0;
@@ -177,8 +178,9 @@ void Game::ThinkBot(Bot& b, float dt) {
 
     // ---- eyes ----
     const bool alerted = m.knows && m.sinceSeen < 8.0f;
+    const bool safe = InSpawn();  // the player is in the spawn yard: as good as not there
     bool sees = false;
-    if (alive_ && !fly_ && dist < 45.0f && (std::fabs(diff) < (alerted || b.alert > 0.0f ? 2.0f : 1.25f) || dist < 2.5f))
+    if (alive_ && !fly_ && !safe && dist < 45.0f && (std::fabs(diff) < (alerted || b.alert > 0.0f ? 2.0f : 1.25f) || dist < 2.5f))
         sees = LineOfSight(map_.solids, myEye, {eye.x, eye.y - 0.1f, eye.z}) || LineOfSight(map_.solids, myEye, {eye.x, eye.y - 0.55f, eye.z});
     if (sees) {
         const float need = 0.14f + dist * 0.005f + std::fabs(diff) * 0.10f + (alerted || b.alert > 0.0f ? 0.0f : 0.22f);
@@ -201,9 +203,11 @@ void Game::ThinkBot(Bot& b, float dt) {
         m.tracking = std::max(0.0f, m.tracking - dt * 1.5f);
         if (m.sinceSeen > 0.8f) m.spotted = false;
     }
-    if (!alive_) {  // nothing left to look for
+    if (!alive_ || safe) {  // nothing to look for
         m.knows = m.spotted = false;
-        if (m.tactic != kTacPatrol) {
+        if (safe) m.callIn = m.hearIn = -1.0f;
+        const bool hiding = safe && alive_ && (m.tactic == kTacCover || m.tactic == kTacEvade);
+        if (m.tactic != kTacPatrol && !hiding) {
             m.tactic = kTacPatrol;
             m.hasGoal = false;
         }
@@ -275,7 +279,7 @@ void Game::ThinkBot(Bot& b, float dt) {
     m.lastHp = b.hp;
     const bool pinned = m.suppressed > 0.0f;
     m.suppressed = std::max(0.0f, m.suppressed - dt);
-    if (hurt && alive_) {  // it knows where that came from
+    if (hurt && alive_ && !safe) {  // it knows where that came from
         m.lastSeen = {eye.x, 0.0f, eye.z};
         m.knows = true;
         m.sinceSeen = std::min(m.sinceSeen, 0.2f);
@@ -301,6 +305,8 @@ void Game::ThinkBot(Bot& b, float dt) {
         BotGoTo(b, m.cover);
         return true;
     };
+    // shot from the spawn yard: it cannot answer, so it gets out of the line of fire
+    if (safe && alive_ && hurt && m.tactic != kTacCover) takeCover(14.0f);
     float aimWant = 0.6f, crouchWant = 0.0f;
     bool canShoot = false;
 

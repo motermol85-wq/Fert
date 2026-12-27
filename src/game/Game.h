@@ -300,7 +300,8 @@ public:
     bool MenuOpen() const { return menuOpen_; }
     bool AnyMenuOpen() const { return menuOpen_ || screen_ != 0; }
     int MenuTab() const { return menuTab_; }
-    bool InBuyZone() const { return body_.z < -15.5f; }
+    bool InSpawn() const { return body_.z < kSpawnEdge; }
+    bool InBuyZone() const { return InSpawn(); }
     bool Owns(const WeaponStats* s) const { return s && slots_[s->slot].st == s; }
     int Deaths() const { return deaths_; }
     bool Alive() const { return alive_; }

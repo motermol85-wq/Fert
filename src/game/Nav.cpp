@@ -33,6 +33,11 @@ void NavGrid::Build(const std::vector<Aabb>& solids, float minX, float maxX, flo
     stamp_ = 0;
 }
 
+void NavGrid::Forbid(float belowZ) {
+    for (size_t c = 0; c < cost_.size(); ++c)
+        if (Centre(static_cast<int>(c)).z < belowZ) cost_[c] = 0;
+}
+
 int NavGrid::Index(float x, float z) const {
     const int i = static_cast<int>(std::floor((x - minX_) / kCell)), j = static_cast<int>(std::floor((z - minZ_) / kCell));
     return i < 0 || j < 0 || i >= w_ || j >= h_ ? -1 : j * w_ + i;

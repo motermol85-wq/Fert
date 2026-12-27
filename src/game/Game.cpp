@@ -1654,6 +1654,7 @@ float Game::VoiceGain(const Bot& b) const {
 bool Game::BotStep(Bot& b, float ang, float dist) {
     const float nx = b.x + std::sin(ang) * dist, nz = b.z + std::cos(ang) * dist;
     if (Blocked(map_.solids, nx, 0.0f, nz)) return false;
+    if (nz < kBotMinZ && nz < b.z) return false;  // never deeper into the spawn yard
     if (nx < map_.minX + 0.6f || nx > map_.maxX - 0.6f || nz < map_.minZ + 0.6f || nz > map_.maxZ - 0.6f) return false;
     b.x = nx;
     b.z = nz;
@@ -1707,7 +1708,10 @@ void Game::FinishBleedOut(Bot& b) {
 }
 
 void Game::UpdateBots(float dt) {
-    if (!nav_.Ready()) nav_.Build(map_.solids, map_.minX, map_.maxX, map_.minZ, map_.maxZ);
+    if (!nav_.Ready()) {
+        nav_.Build(map_.solids, map_.minX, map_.maxX, map_.minZ, map_.maxZ);
+        nav_.Forbid(kBotMinZ);
+    }
     const Float3 pe = Eye();
     for (Bot& b : bots_) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
@@ -1843,7 +1847,7 @@ void Game::UpdateBots(float dt) {
         };
 
         bool sees = false;
-        if (alive_ && !fly_ && dist < 35.0f && (b.alert > 0.0f || std::fabs(diff) < 1.4f))
+        if (alive_ && !fly_ && !InSpawn() && dist < 35.0f && (b.alert > 0.0f || std::fabs(diff) < 1.4f))
             sees = LineOfSight(map_.solids, {b.x, 1.55f, b.z}, {pe.x, pe.y - 0.1f, pe.z});
 
         bool busy = false;

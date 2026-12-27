@@ -13,6 +13,8 @@ public:
 
     void Build(const std::vector<Aabb>& solids, float minX, float maxX, float minZ, float maxZ);
     bool Ready() const { return w_ > 0; }
+    // closes everything below this z: no way point and no route goes there
+    void Forbid(float belowZ);
     bool Walkable(float x, float z) const;
     // a straight walk from a to b stays on walkable ground
     bool Straight(Float3 a, Float3 b) const;
