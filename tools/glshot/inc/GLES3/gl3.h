@@ -59,6 +59,10 @@ typedef unsigned char GLboolean; typedef char GLchar; typedef ptrdiff_t GLsizeip
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_MAX_SAMPLES 0x8D57
 #define GL_EXTENSIONS 0x1F03
+#define GL_COLOR 0x1800
+#define GL_DEPTH 0x1801
+#define GL_STENCIL 0x1802
+#define GL_TEXTURE_MAX_LEVEL 0x813D
 extern "C" {
 void glGenTextures(GLsizei, GLuint*); void glBindTexture(GLenum, GLuint); void glActiveTexture(GLenum);
 void glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*); void glTexParameteri(GLenum, GLenum, GLint);

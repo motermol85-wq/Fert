@@ -20,6 +20,11 @@ int main(int argc, char** argv) {
     g_shim_w = W;
     g_shim_h = H;
     render::GLESRenderer r;
+    const bool maxq = std::getenv("MAXQ") != nullptr;  // every graphics setting on its highest
+    auto apply = [&](game::Game& gm) {
+        if (!maxq) return;
+        gm.Cfg().quality = 2; gm.Cfg().rt = 2; gm.Cfg().shadows = true; gm.Cfg().bodycam = 2;
+    };
     render::NativeWindow nw;
     nw.handle = reinterpret_cast<void*>(1);
     if (!r.Init(nw, W, H, false)) { std::puts("renderer init failed"); return 1; }
@@ -30,6 +35,7 @@ int main(int argc, char** argv) {
         o.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         return true;
     });
+    apply(g);
     struct Shot { const char* name; float x, z, yaw, pitch; };
     const Shot shots[] = {
         {"spawn", -2, -26, 0.0f, 0.0f},        {"armory", -6, -19, 0.35f, -0.08f},
@@ -61,6 +67,7 @@ int main(int argc, char** argv) {
                 o.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
                 return true;
             });
+            apply(gg);
             auto& bb = gg.TestBots();
             for (size_t i = 1; i < bb.size(); ++i) { bb[i].x = 200; bb[i].z = 200; bb[i].path = -1; }
             bb[0].x = 0; bb[0].z = -20; bb[0].yaw = 3.14159f; bb[0].path = -1; bb[0].alert = 0;

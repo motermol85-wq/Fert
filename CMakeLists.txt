@@ -85,7 +85,7 @@ if(ANDROID)
     )
     target_include_directories(tacticalfps PRIVATE src)
     target_compile_options(tacticalfps PRIVATE -Wall -Wextra -O2)
-    target_link_libraries(tacticalfps PRIVATE gamedata native_app_glue android log aaudio EGL GLESv3)
+    target_link_libraries(tacticalfps PRIVATE gamedata native_app_glue android log aaudio EGL GLESv3 ${CMAKE_DL_LIBS})
     # keep the NativeActivity entry point that the static glue library provides
     set_target_properties(tacticalfps PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
 endif()

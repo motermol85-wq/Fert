@@ -245,31 +245,109 @@ GLuint GLESRenderer::Link(const char* vs, const char* fs) {
     return p;
 }
 
+namespace {
+std::string Specialise(std::string src, const std::string& from, const std::string& to) {
+    const size_t at = src.find(from);
+    if (at != std::string::npos) src.replace(at, from.size(), to);
+    return src;
+}
+}  // namespace
+
+// surf < 0 keeps every material selectable at run time; flat is the plain colour of shadows and glows.
+bool GLESRenderer::BuildWorld(World& p, int surf, int lit, bool flat) {
+    std::string vs = shaders::kVS3d, fs = shaders::kFS3d;
+    if (flat) {
+        fs = Specialise(fs, "uniform float uUnlit;", "const float uUnlit = 1.0;");
+    } else if (surf >= 0) {
+        const std::string s = "const int uSurf = " + std::to_string(surf) + ";", l = "const int uLit = " + std::to_string(lit) + ";";
+        fs = Specialise(fs, "uniform float uUnlit;", "const float uUnlit = 0.0;");
+        vs = Specialise(Specialise(vs, "uniform int uSurf;", s), "uniform int uLit;", l);
+        fs = Specialise(Specialise(fs, "uniform int uSurf;", s), "uniform int uLit;", l);
+    }
+    p = World{};
+    p.id = Link(vs.c_str(), fs.c_str());
+    p.failed = p.id == 0;
+    if (p.failed) return false;
+    auto at = [&](const char* name) { return glGetUniformLocation(p.id, name); };
+    p.world = at("uWorld");
+    p.vp = at("uVP");
+    p.normal = at("uNormal");
+    p.colors = at("uColors");
+    p.eye = at("uEye");
+    p.unlit = at("uUnlit");
+    p.alpha = at("uAlpha");
+    p.lit = at("uLit");
+    p.surf = at("uSurf");
+    p.baked = at("uBaked");
+    p.probe = at("uProbe");
+    p.lmInv = at("uLmInv");
+    p.flashPos = at("uFlashPos");
+    p.flashCol = at("uFlashCol");
+    p.flashR = at("uFlashR");
+    p.flutter = at("uFlutter");
+    p.exposure = at("uExposure");
+    p.boxN = at("uBoxN");
+    p.bMin = at("uBMin");
+    p.bMax = at("uBMax");
+    p.gMin = at("uGMin");
+    p.gMax = at("uGMax");
+    return true;
+}
+
+GLESRenderer::World& GLESRenderer::WorldFor(int surf, bool lit) {
+    if (surf >= 0 && surf < kSurfaceCount) {
+        World& p = world_[surf][lit ? 1 : 0];
+        if (!p.id && !p.failed) BuildWorld(p, surf, lit ? 1 : 0, false);
+        if (p.id) return p;
+    }
+    return generic_;
+}
+
+GLESRenderer::World& GLESRenderer::Flat() { return flat_.id ? flat_ : generic_; }
+
+bool GLESRenderer::BuildFx(Fx& f, int kind) {
+    std::string fs = kFSfx;
+    if (kind >= 0) fs = Specialise(fs, "uniform int uKind;", "const int uKind = " + std::to_string(kind) + ";");
+    f = Fx{};
+    f.id = Link(kVSfx, fs.c_str());
+    f.failed = f.id == 0;
+    if (f.failed) return false;
+    auto at = [&](const char* name) { return glGetUniformLocation(f.id, name); };
+    f.vp = at("uVP");
+    f.c = at("uC");
+    f.r = at("uR");
+    f.u = at("uU");
+    f.s = at("uS");
+    f.col = at("uCol");
+    f.seed = at("uSeed");
+    f.kind = at("uKind");
+    return true;
+}
+
+GLESRenderer::Fx& GLESRenderer::FxFor(int kind) {
+    if (kind >= 0 && kind < kFxKinds) {
+        Fx& f = fx_[kind];
+        if (!f.id && !f.failed) BuildFx(f, kind);
+        if (f.id) return f;
+    }
+    return fxAll_;
+}
+
 bool GLESRenderer::BuildResources() {
-    prog3d_ = Link(shaders::kVS3d, shaders::kFS3d);
+    BuildWorld(generic_, -1, 0, false);
     progSky_ = Link(shaders::kVSscreen, shaders::kFSsky);
     progPost_ = Link(shaders::kVSscreen, shaders::kFSpost);
     prog2d_ = Link(kVS2d, kFS2d);
-    progFx_ = Link(kVSfx, kFSfx);
+    BuildFx(fxAll_, -1);
     glGenVertexArrays(1, &vaoFx_);
-    if (!prog3d_ || !prog2d_) return false;
+    if (!generic_.id || !prog2d_) return false;
 
-    uWorld_ = glGetUniformLocation(prog3d_, "uWorld");
-    uVP_ = glGetUniformLocation(prog3d_, "uVP");
-    uNormal_ = glGetUniformLocation(prog3d_, "uNormal");
-    uColor_ = glGetUniformLocation(prog3d_, "uColors");
-    uEye_ = glGetUniformLocation(prog3d_, "uEye");
-    uUnlit_ = glGetUniformLocation(prog3d_, "uUnlit");
-    uAlpha_ = glGetUniformLocation(prog3d_, "uAlpha");
-    uLit_ = glGetUniformLocation(prog3d_, "uLit");
-    uSurf_ = glGetUniformLocation(prog3d_, "uSurf");
-    uBaked_ = glGetUniformLocation(prog3d_, "uBaked");
-    uProbe_ = glGetUniformLocation(prog3d_, "uProbe");
-    uLmInv_ = glGetUniformLocation(prog3d_, "uLmInv");
-    uFlashPos_ = glGetUniformLocation(prog3d_, "uFlashPos");
-    uFlashCol_ = glGetUniformLocation(prog3d_, "uFlashCol");
-    uFlashR_ = glGetUniformLocation(prog3d_, "uFlashR");
-    uFlutter_ = glGetUniformLocation(prog3d_, "uFlutter");
+    // Everything the game uses is compiled now, so nothing stutters the first time it appears.
+    for (int s : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11}) WorldFor(s, true);
+    for (int s : {0, 6, 7, 10, 12, 13, 14}) WorldFor(s, false);
+    BuildWorld(flat_, -1, 0, true);
+    for (int k = 0; k < kFxKinds; ++k) FxFor(k);
+
     if (progSky_) {
         skyF_ = glGetUniformLocation(progSky_, "uF");
         skyR_ = glGetUniformLocation(progSky_, "uR");
@@ -284,18 +362,6 @@ bool GLESRenderer::BuildResources() {
                                                    "uScan", "uBloom", "uHurt", "uSkew", "uMotion", "uDepth"};
         for (int i = 0; i < kPostUniforms; ++i) post_[i] = glGetUniformLocation(progPost_, names[i]);
     }
-    fxVP_ = glGetUniformLocation(progFx_, "uVP");
-    fxC_ = glGetUniformLocation(progFx_, "uC");
-    fxR_ = glGetUniformLocation(progFx_, "uR");
-    fxU_ = glGetUniformLocation(progFx_, "uU");
-    fxS_ = glGetUniformLocation(progFx_, "uS");
-    fxCol_ = glGetUniformLocation(progFx_, "uCol");
-    fxSeed_ = glGetUniformLocation(progFx_, "uSeed");
-    fxKind_ = glGetUniformLocation(progFx_, "uKind");
-    uBMin_ = glGetUniformLocation(prog3d_, "uBMin");
-    uBMax_ = glGetUniformLocation(prog3d_, "uBMax");
-    uBoxN_ = glGetUniformLocation(prog3d_, "uBoxN");
-    uExposure_ = glGetUniformLocation(prog3d_, "uExposure");
     uScreen_ = glGetUniformLocation(prog2d_, "uScreen");
 
     // Unit cube: 24 vertices (position + normal), 36 indices.
@@ -452,7 +518,8 @@ void GLESRenderer::SetCamera(const Mat4& view, const Mat4& proj, const Float3& e
     camRight_ = {view.m[0], view.m[4], view.m[8]};
     camUp_ = {view.m[1], view.m[5], view.m[9]};
     eye_ = eye;
-    mode_ = 0;  // uniforms are re-uploaded on the next 3D draw
+    mode_ = 0;
+    ++rev_;  // every program picks the new camera up on its next draw
 }
 
 void GLESRenderer::ClearDepth() {
@@ -491,63 +558,78 @@ void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& 
     SetCamera(view, proj, eye);
 }
 
-void GLESRenderer::Use3dProgram() {
-    if (mode_ == 1 || mode_ == 3) return;  // program and camera uniforms are current
-    FlushRects();
-    glUseProgram(prog3d_);
-    glUniformMatrix4fv(uVP_, 1, GL_FALSE, viewProj_.m);
-    glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
-    glUniform3fv(uBMin_, 12, occMin_);
-    glUniform3fv(uBMax_, 12, occMax_);
-    glUniform1i(uBoxN_, occN_);
-    glUniform1f(uExposure_, exposure_);
-    glUniform1f(uBaked_, baked_ ? 1.0f : 0.0f);
-    glUniform2f(uLmInv_, lmW_ > 0 ? 1.0f / static_cast<float>(lmW_) : 1.0f, lmH_ > 0 ? 1.0f / static_cast<float>(lmH_) : 1.0f);
-    glUniform3f(uFlashPos_, flashPos_.x, flashPos_.y, flashPos_.z);
-    glUniform3f(uFlashCol_, flashCol_.x, flashCol_.y, flashCol_.z);
-    glUniform1f(uFlashR_, flashR_);
-    glUniform4fv(uFlutter_, 1, flutter_);
-    if (lmTex_) {
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, lmTex_);
+// Binds a world program and brings the uniforms it shares with the others up to date.
+void GLESRenderer::Use(World& p) {
+    if (cur_ != &p) {
+        glUseProgram(p.id);
+        cur_ = &p;
     }
-    UploadSurface(true);
+    if (p.rev != rev_) {
+        glUniformMatrix4fv(p.vp, 1, GL_FALSE, viewProj_.m);
+        glUniform3f(p.eye, eye_.x, eye_.y, eye_.z);
+        glUniform3fv(p.bMin, 12, occMin_);
+        glUniform3fv(p.bMax, 12, occMax_);
+        glUniform3fv(p.gMin, 4, grpMin_);
+        glUniform3fv(p.gMax, 4, grpMax_);
+        glUniform1i(p.boxN, occN_);
+        glUniform1f(p.exposure, exposure_);
+        glUniform1f(p.baked, baked_ ? 1.0f : 0.0f);
+        glUniform2f(p.lmInv, lmW_ > 0 ? 1.0f / static_cast<float>(lmW_) : 1.0f, lmH_ > 0 ? 1.0f / static_cast<float>(lmH_) : 1.0f);
+        glUniform3f(p.flashPos, flashPos_.x, flashPos_.y, flashPos_.z);
+        glUniform3f(p.flashCol, flashCol_.x, flashCol_.y, flashCol_.z);
+        glUniform1f(p.flashR, flashR_);
+        if (lmTex_) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, lmTex_);
+        }
+        p.rev = rev_;
+    }
+    if (p.probeSent[0] != probe_[0] || p.probeSent[1] != probe_[1]) {
+        glUniform2f(p.probe, probe_[0], probe_[1]);
+        p.probeSent[0] = probe_[0];
+        p.probeSent[1] = probe_[1];
+    }
+    if (std::memcmp(p.flutterSent, flutter_, sizeof(flutter_)) != 0) {
+        glUniform4fv(p.flutter, 1, flutter_);
+        std::memcpy(p.flutterSent, flutter_, sizeof(flutter_));
+    }
 }
 
-void GLESRenderer::UploadSurface(bool force) {
-    const bool lit = lit_ && lmTex_;
-    if (force || surfSent_ != surf_) {
-        glUniform1i(uSurf_, surf_);
-        surfSent_ = surf_;
+// Only the programs that still choose at run time have these uniforms; the others ignore them.
+void GLESRenderer::Material(World& p, int surf, bool lit, bool unlit) {
+    if (p.surf >= 0 && p.surfSent != surf) {
+        glUniform1i(p.surf, surf);
+        p.surfSent = surf;
     }
-    if (force || litSent_ != static_cast<int>(lit)) {
-        glUniform1i(uLit_, lit ? 1 : 0);
-        litSent_ = static_cast<int>(lit);
+    if (p.lit >= 0 && p.litSent != static_cast<int>(lit)) {
+        glUniform1i(p.lit, lit ? 1 : 0);
+        p.litSent = static_cast<int>(lit);
     }
-    if (force || probeSent_[0] != probe_[0] || probeSent_[1] != probe_[1]) {
-        glUniform2f(uProbe_, probe_[0], probe_[1]);
-        probeSent_[0] = probe_[0];
-        probeSent_[1] = probe_[1];
+    if (p.unlit >= 0 && p.unlitSent != static_cast<int>(unlit)) {
+        glUniform1f(p.unlit, unlit ? 1.0f : 0.0f);
+        p.unlitSent = static_cast<int>(unlit);
     }
 }
 
 void GLESRenderer::Enter3d() {
     if (mode_ == 1) return;
-    Use3dProgram();
+    FlushRects();
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_CULL_FACE);  // winding of the blockout cube is not relied upon yet
-    glUniform1f(uUnlit_, 0.0f);
-    glUniform1f(uAlpha_, 1.0f);
     mode_ = 1;
 }
 
 void GLESRenderer::EnterBlend(Blend mode) {
     if (mode_ == 3 && blend_ == mode) return;
-    Use3dProgram();
+    if (mode_ != 1 && mode_ != 3) {
+        FlushRects();
+        drawnSurf_ = surf_;
+        drawnLit_ = lit_ && lmTex_;
+    }
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
@@ -561,7 +643,6 @@ void GLESRenderer::EnterBlend(Blend mode) {
     } else {
         glDisable(GL_STENCIL_TEST);
     }
-    glUniform1f(uUnlit_, 1.0f);
     mode_ = 3;
     blend_ = mode;
 }
@@ -572,74 +653,84 @@ void GLESRenderer::SetOccluders(const float (*boxes)[6], int count) {
         for (int k = 0; k < 3; ++k) {
             occMin_[i * 3 + k] = boxes[i][k];
             occMax_[i * 3 + k] = boxes[i][3 + k];
+            float& lo = grpMin_[i / 3 * 3 + k];
+            float& hi = grpMax_[i / 3 * 3 + k];
+            lo = i % 3 == 0 ? boxes[i][k] : std::min(lo, boxes[i][k]);
+            hi = i % 3 == 0 ? boxes[i][3 + k] : std::max(hi, boxes[i][3 + k]);
         }
     mode_ = (mode_ == 2) ? 2 : 0;
+    ++rev_;
 }
 
 void GLESRenderer::SetBrightness(float b) {
     exposure_ = b;
     mode_ = (mode_ == 2) ? 2 : 0;
+    ++rev_;
+}
+
+void GLESRenderer::EnterSprites() {
+    if (mode_ == 4) return;
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glEnable(GL_BLEND);
+    glBindVertexArray(vaoFx_);
+    mode_ = 4;
+    fxBlend_ = -1;
+    curFx_ = nullptr;
+}
+
+void GLESRenderer::UseFx(Fx& f) {
+    if (curFx_ != &f) {
+        glUseProgram(f.id);
+        curFx_ = &f;
+        cur_ = nullptr;
+    }
+    if (f.rev != rev_) {
+        glUniformMatrix4fv(f.vp, 1, GL_FALSE, viewProj_.m);
+        f.rev = rev_;
+    }
 }
 
 void GLESRenderer::DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) {
-    if (!ready_ || !inFrame_ || !progFx_) return;
+    if (!ready_ || !inFrame_ || !fxAll_.id) return;
     FlushRects();
-    if (mode_ != 4 || fxSurf_) {
-        fxSurf_ = false;
-        glUseProgram(progFx_);
-        glUniformMatrix4fv(fxVP_, 1, GL_FALSE, viewProj_.m);
-        glUniform3f(fxR_, camRight_.x, camRight_.y, camRight_.z);
-        glUniform3f(fxU_, camUp_.x, camUp_.y, camUp_.z);
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(GL_LEQUAL);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);
-        glDisable(GL_STENCIL_TEST);
-        glEnable(GL_BLEND);
-        glBindVertexArray(vaoFx_);
-        mode_ = 4;
-        fxBlend_ = -1;
-    }
+    EnterSprites();
+    Fx& f = FxFor(kind);
+    UseFx(f);
     if (fxBlend_ != static_cast<int>(mode)) {
         glBlendFunc(GL_SRC_ALPHA, mode == Blend::Add ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
         fxBlend_ = static_cast<int>(mode);
     }
-    glUniform3f(fxC_, center.x, center.y, center.z);
-    glUniform1f(fxS_, size);
-    glUniform4f(fxCol_, rgba[0], rgba[1], rgba[2], rgba[3]);
-    glUniform1f(fxSeed_, seed);
-    glUniform1i(fxKind_, kind);
+    glUniform3f(f.r, camRight_.x, camRight_.y, camRight_.z);
+    glUniform3f(f.u, camUp_.x, camUp_.y, camUp_.z);
+    glUniform3f(f.c, center.x, center.y, center.z);
+    glUniform1f(f.s, size);
+    glUniform4f(f.col, rgba[0], rgba[1], rgba[2], rgba[3]);
+    glUniform1f(f.seed, seed);
+    glUniform1i(f.kind, kind);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 bool GLESRenderer::DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) {
-    if (!ready_ || !inFrame_ || !progFx_) return false;
+    if (!ready_ || !inFrame_ || !fxAll_.id) return false;
     FlushRects();
-    if (mode_ != 4) {
-        glUseProgram(progFx_);
-        glUniformMatrix4fv(fxVP_, 1, GL_FALSE, viewProj_.m);
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(GL_LEQUAL);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);
-        glDisable(GL_STENCIL_TEST);
-        glEnable(GL_BLEND);
-        glBindVertexArray(vaoFx_);
-        mode_ = 4;
-        fxBlend_ = -1;
-    }
-    fxSurf_ = true;  // the next camera-facing sprite has to restore the camera axes
+    EnterSprites();
+    Fx& f = FxFor(kind);
+    UseFx(f);
     if (fxBlend_ != static_cast<int>(Blend::Alpha)) {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         fxBlend_ = static_cast<int>(Blend::Alpha);
     }
-    glUniform3f(fxR_, u.x, u.y, u.z);
-    glUniform3f(fxU_, v.x, v.y, v.z);
-    glUniform3f(fxC_, center.x, center.y, center.z);
-    glUniform1f(fxS_, 1.0f);
-    glUniform4f(fxCol_, rgba[0], rgba[1], rgba[2], rgba[3]);
-    glUniform1f(fxSeed_, seed);
-    glUniform1i(fxKind_, kind);
+    glUniform3f(f.r, u.x, u.y, u.z);
+    glUniform3f(f.u, v.x, v.y, v.z);
+    glUniform3f(f.c, center.x, center.y, center.z);
+    glUniform1f(f.s, 1.0f);
+    glUniform4f(f.col, rgba[0], rgba[1], rgba[2], rgba[3]);
+    glUniform1f(f.seed, seed);
+    glUniform1i(f.kind, kind);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     return true;
 }
@@ -647,35 +738,39 @@ bool GLESRenderer::DrawSurfaceSprite(const Float3& center, const Float3& u, cons
 void GLESRenderer::DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {
     if (!ready_ || !inFrame_) return;
     EnterBlend(mode);
+    World& p = Flat();
+    Use(p);
+    Material(p, drawnSurf_, drawnLit_, true);
     glBindVertexArray(vao_);
     const Float3 colors[3] = {color, color, color};
-    DrawIndexed(world, colors);
-    glUniform1f(uAlpha_, alpha);
+    DrawIndexed(p, world, colors);
+    glUniform1f(p.alpha, alpha);
     glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
 }
 
-void GLESRenderer::DrawIndexed(const Mat4& world, const Float3 colors[3]) {
+void GLESRenderer::DrawIndexed(const World& p, const Mat4& world, const Float3 colors[3]) {
     float nm[9];
     NormalMatrix(world, nm);
-    glUniformMatrix4fv(uWorld_, 1, GL_FALSE, world.m);
-    glUniformMatrix3fv(uNormal_, 1, GL_FALSE, nm);
+    glUniformMatrix4fv(p.world, 1, GL_FALSE, world.m);
+    glUniformMatrix3fv(p.normal, 1, GL_FALSE, nm);
     const float c[9] = {colors[0].x, colors[0].y, colors[0].z, colors[1].x, colors[1].y,
                         colors[1].z, colors[2].x, colors[2].y, colors[2].z};
-    glUniform3fv(uColor_, 3, c);
+    glUniform3fv(p.colors, 3, c);
 }
 
 void GLESRenderer::DrawBox(const Mat4& world, const Float3& color, bool grid) {
     if (!ready_ || !inFrame_) return;
     Enter3d();
+    World& p = WorldFor(surf_, false);  // the shared cube has no lightmap coordinates
+    Use(p);
+    Material(p, surf_, false, false);
+    drawnSurf_ = surf_;
+    drawnLit_ = false;
     glBindVertexArray(vao_);
     const Float3 colors[3] = {color, color, color};
     (void)grid;
-    DrawIndexed(world, colors);
-    const bool lit = lit_;
-    lit_ = false;  // the shared cube has no lightmap coordinates
-    UploadSurface(false);
+    DrawIndexed(p, world, colors);
     glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
-    lit_ = lit;
 }
 
 int GLESRenderer::CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) {
@@ -709,10 +804,15 @@ void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3],
     if (!ready_ || !inFrame_ || mesh < 0 || static_cast<size_t>(mesh) >= meshes_.size()) return;
     Enter3d();
     const GpuMesh& m = meshes_[static_cast<size_t>(mesh)];
+    const bool lit = lit_ && lmTex_;
+    World& p = WorldFor(surf_, lit);
+    Use(p);
+    Material(p, surf_, lit, false);
+    drawnSurf_ = surf_;
+    drawnLit_ = lit;
     glBindVertexArray(m.vao);
     (void)grid;
-    DrawIndexed(world, colors);
-    UploadSurface(false);
+    DrawIndexed(p, world, colors);
     glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_SHORT, nullptr);
 }
 
@@ -757,6 +857,7 @@ void GLESRenderer::DrawGradient2D(float x, float y, float w, float h, const floa
 void GLESRenderer::FlushRects() {
     if (batch_.empty()) return;
     glUseProgram(prog2d_);
+    cur_ = nullptr;
     glUniform2f(uScreen_, static_cast<float>(width_), static_cast<float>(height_));
     glBindVertexArray(vao2d_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo2d_);
@@ -790,6 +891,7 @@ bool GLESRenderer::EnsureScene(int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 5);  // the bloom reads levels 3 and 5, nothing deeper
     glGenerateMipmap(GL_TEXTURE_2D);
     glGenRenderbuffers(1, &sceneDepth_);
     glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth_);
@@ -837,6 +939,9 @@ void GLESRenderer::EndScene() {
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, drop);  // depth never leaves the tile
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     sceneActive_ = false;
+    // the post pass covers every pixel: tell the tiled GPU not to fetch the old screen back first
+    const GLenum old[3] = {GL_COLOR, GL_DEPTH, GL_STENCIL};
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 3, old);
     glViewport(0, 0, width_, height_);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_STENCIL_TEST);
@@ -863,12 +968,15 @@ void GLESRenderer::EndScene() {
     glBindVertexArray(vaoFx_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     mode_ = 0;
+    cur_ = nullptr;
+    ++rev_;  // texture unit 0 holds the scene now: the lightmap has to be bound again
 }
 
 bool GLESRenderer::DrawSkyDome(const Float3& f, const Float3& r, const Float3& u, float tanX, float tanY, float time) {
     if (!ready_ || !inFrame_ || !progSky_) return false;
     FlushRects();
     glUseProgram(progSky_);
+    cur_ = nullptr;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
@@ -906,6 +1014,7 @@ bool GLESRenderer::SetLightmap(const uint8_t* rgba, int width, int height) {
     lmW_ = width;
     lmH_ = height;
     mode_ = 0;
+    ++rev_;
     return true;
 }
 
@@ -913,6 +1022,7 @@ void GLESRenderer::SetBakedShadows(bool enabled) {
     if (baked_ == enabled) return;
     baked_ = enabled;
     mode_ = (mode_ == 2) ? 2 : 0;
+    ++rev_;
 }
 
 void GLESRenderer::SetSurface(int surface, bool lit) {
@@ -925,7 +1035,6 @@ void GLESRenderer::SetFlutter(float amplitude, float time, float height, float h
     flutter_[1] = time;
     flutter_[2] = height;
     flutter_[3] = halfWidth;
-    if (mode_ == 1) glUniform4fv(uFlutter_, 1, flutter_);
 }
 
 void GLESRenderer::SetProbe(float sun, float ambient) {
@@ -938,6 +1047,7 @@ void GLESRenderer::SetFlashLight(const Float3& pos, const Float3& color, float r
     flashCol_ = color;
     flashR_ = radius;
     mode_ = (mode_ == 2) ? 2 : 0;
+    ++rev_;
 }
 
 void GLESRenderer::EndFrame() {
@@ -946,6 +1056,8 @@ void GLESRenderer::EndFrame() {
     FlushRects();
     inFrame_ = false;
     glBindVertexArray(0);
+    const GLenum done[2] = {GL_DEPTH, GL_STENCIL};  // only the picture has to reach memory
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, done);
     if (!eglSwapBuffers(display_, surface_)) {
         const EGLint err = eglGetError();
         core::Log("GLES: eglSwapBuffers failed (0x%x)", err);
@@ -963,7 +1075,14 @@ void GLESRenderer::Shutdown() {
     display_ = EGL_NO_DISPLAY;
     context_ = EGL_NO_CONTEXT;
     surface_ = EGL_NO_SURFACE;
-    prog3d_ = prog2d_ = vao_ = vbo_ = ibo_ = vao2d_ = vbo2d_ = 0;  // GL objects die with the context
+    prog2d_ = vao_ = vbo_ = ibo_ = vao2d_ = vbo2d_ = 0;  // GL objects die with the context
+    for (auto& pair : world_)
+        for (World& p : pair) p = World{};
+    flat_ = generic_ = World{};
+    for (Fx& f : fx_) f = Fx{};
+    fxAll_ = Fx{};
+    cur_ = nullptr;
+    curFx_ = nullptr;
     progSky_ = progPost_ = lmTex_ = fbo_ = sceneTex_ = sceneDepth_ = 0;
     sceneW_ = sceneH_ = lmW_ = lmH_ = 0;
     sceneActive_ = postBroken_ = false;

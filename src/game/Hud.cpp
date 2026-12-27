@@ -597,8 +597,8 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         }
     }
     if (cfg.showFps) {
-        char fb[24];
-        std::snprintf(fb, sizeof(fb), "FPS %d", static_cast<int>(g.Fps() + 0.5f));
+        char fb[48];  // the size the picture is drawn at, too: it tells a slow phone's story
+        std::snprintf(fb, sizeof(fb), "FPS %d  %dX%d", static_cast<int>(g.Fps() + 0.5f), r.Width(), r.Height());
         Text(ui, fb, W * 0.5f, 0.012f * u, 0.0034f * u, 1, 0.6f, 1.0f, 0.6f, 0.9f);
     }
 

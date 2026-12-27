@@ -5,6 +5,8 @@
 
     <application
         android:allowBackup="false"
+        android:appCategory="game"
+        android:isGame="true"
         android:hasCode="false"
         android:label="Tactical FPS"
         android:theme="@style/GameTheme">

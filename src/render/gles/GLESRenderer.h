@@ -3,6 +3,8 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
+#include <cstdint>
+#include <string>
 #include <vector>
 
 #include "render/IRenderer.h"
@@ -32,7 +34,6 @@ public:
     void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) override;
     void DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) override;
     bool DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) override;
-    bool fxSurf_ = false;
     void SetOccluders(const float (*boxes)[6], int count) override;
     void SetBrightness(float b) override;
     bool SetPostFx(const PostFx& fx) override;
@@ -52,16 +53,45 @@ public:
     int Height() const override { return sceneActive_ ? sceneH_ : height_; }
 
 private:
+    // The world shader, compiled once per material (with and without the baked lightmap) from the same
+    // source: a phone GPU runs a small program far faster than one that branches over every material.
+    struct World {
+        GLuint id = 0;
+        bool failed = false;
+        GLint world = -1, vp = -1, normal = -1, colors = -1, eye = -1, alpha = -1, unlit = -1, lit = -1, surf = -1, baked = -1,
+              probe = -1, lmInv = -1, flashPos = -1, flashCol = -1, flashR = -1, flutter = -1, exposure = -1, boxN = -1, bMin = -1,
+              bMax = -1, gMin = -1, gMax = -1;
+        // what this program was last told
+        uint32_t rev = 0;
+        int surfSent = -1, litSent = -1, unlitSent = -1;
+        float probeSent[2] = {-1.0f, -1.0f};
+        float flutterSent[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+    };
+    // blood, smoke and fire sprites, likewise one program per kind
+    struct Fx {
+        GLuint id = 0;
+        bool failed = false;
+        GLint vp = -1, c = -1, r = -1, u = -1, s = -1, col = -1, seed = -1, kind = -1;
+        uint32_t rev = 0;
+    };
+
     void Shutdown();
     bool BuildResources();
     GLuint Compile(GLenum type, const char* src);
     GLuint Link(const char* vs, const char* fs);
-    void Use3dProgram();
+    bool BuildWorld(World& p, int surf, int lit, bool flat);
+    World& WorldFor(int surf, bool lit);
+    World& Flat();
+    void Use(World& p);
+    void Material(World& p, int surf, bool lit, bool unlit);
+    bool BuildFx(Fx& f, int kind);
+    Fx& FxFor(int kind);
+    void UseFx(Fx& f);
+    void EnterSprites();
     void Enter3d();
     void EnterBlend(Blend mode);
     void FlushRects();
-    void DrawIndexed(const Mat4& world, const Float3 colors[3]);
-    void UploadSurface(bool force);
+    void DrawIndexed(const World& p, const Mat4& world, const Float3 colors[3]);
     bool EnsureScene(int w, int h);
     void DropScene();
 
@@ -73,11 +103,13 @@ private:
     static constexpr int kPostUniforms = 14;
     GLint post_[kPostUniforms] = {};
     GLint skyF_ = -1, skyR_ = -1, skyU_ = -1, skyTan_ = -1, skyTime_ = -1, skyExp_ = -1, skyDepth_ = -1;
-    GLint uLit_ = -1, uSurf_ = -1, uBaked_ = -1, uProbe_ = -1, uLmInv_ = -1, uFlashPos_ = -1, uFlashCol_ = -1, uFlashR_ = -1, uFlutter_ = -1;
     float flutter_[4] = {0, 0, 1, 1};
-    int surf_ = 0, surfSent_ = -1, litSent_ = -1;
+    int surf_ = 0;
     bool lit_ = false;
-    float probe_[2] = {1.0f, 1.0f}, probeSent_[2] = {-1.0f, -1.0f};
+    float probe_[2] = {1.0f, 1.0f};
+    int drawnSurf_ = 0;  // material of the last solid draw: blended shapes keep it
+    bool drawnLit_ = false;
+    uint32_t rev_ = 1;  // goes up whenever the camera or the lights change
     Float3 flashPos_{0, 0, 0}, flashCol_{0, 0, 0};
     float flashR_ = 0.0f;
 
@@ -93,13 +125,15 @@ private:
     Blend blend_ = Blend::Alpha;
     bool hasStencil_ = false;
     float occMin_[12 * 3] = {}, occMax_[12 * 3] = {};
+    float grpMin_[4 * 3] = {}, grpMax_[4 * 3] = {};  // around each three of them
     int occN_ = 0;
     float exposure_ = 1.0f;
-    GLuint progFx_ = 0, vaoFx_ = 0;
-    GLint fxVP_ = -1, fxC_ = -1, fxR_ = -1, fxU_ = -1, fxS_ = -1, fxCol_ = -1, fxSeed_ = -1, fxKind_ = -1;
+    static constexpr int kFxKinds = 9;
+    Fx fx_[kFxKinds], fxAll_;
+    Fx* curFx_ = nullptr;
+    GLuint vaoFx_ = 0;
     Float3 camRight_{1, 0, 0}, camUp_{0, 1, 0};
     int fxBlend_ = -1;
-    GLint uBMin_ = -1, uBMax_ = -1, uBoxN_ = -1, uExposure_ = -1;
 
     struct GpuMesh {
         GLuint vao = 0, vbo = 0, ibo = 0;
@@ -109,9 +143,10 @@ private:
     std::vector<float> batch_;  // 2D rectangles: 6 vertices of (x, y, r, g, b, a)
     GLuint vbo2d_ = 0;
 
-    GLuint prog3d_ = 0, prog2d_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0, vao2d_ = 0;
-    GLint uWorld_ = -1, uVP_ = -1, uNormal_ = -1, uColor_ = -1, uEye_ = -1;
-    GLint uUnlit_ = -1, uAlpha_ = -1;
+    static constexpr int kSurfaceCount = 15;
+    World world_[kSurfaceCount][2], flat_, generic_;  // generic_: every material in one, if a variant will not compile
+    World* cur_ = nullptr;
+    GLuint prog2d_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0, vao2d_ = 0;
     GLint uScreen_ = -1;
     Mat4 viewProj_{};
     Float3 eye_{0, 0, 0};

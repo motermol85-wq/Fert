@@ -2,6 +2,7 @@
 // Touch controls: left half = move stick, right half = look, buttons on the right = jump / fire.
 #include <cstring>
 #include <aaudio/AAudio.h>
+#include <dlfcn.h>
 #include <android/asset_manager.h>
 #include <android/input.h>
 #include <android/looper.h>
@@ -149,6 +150,17 @@ void StopAudio(App& a) {
     a.audio = nullptr;
 }
 
+// Ask for the panel's fastest refresh rate: a finished frame then waits at most 8 ms for its turn instead
+// of 16, which keeps motion even when the game runs between 30 and 60 frames a second. (Android 11+.)
+void RequestFastDisplay(ANativeWindow* win) {
+    using Fn = int32_t (*)(ANativeWindow*, float, int8_t);
+    void* sym = dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+    if (!sym) {
+        if (void* lib = dlopen("libandroid.so", RTLD_NOW)) sym = dlsym(lib, "ANativeWindow_setFrameRate");
+    }
+    if (sym) reinterpret_cast<Fn>(sym)(win, 120.0f, 0);  // 0: whatever rate suits, not a fixed video rate
+}
+
 void StartRenderer(App& a) {
     ANativeWindow* win = a.app->window;
     if (!win) return;
@@ -168,6 +180,7 @@ void StartRenderer(App& a) {
     if (!a.renderer) return;
     render::NativeWindow nw;
     nw.handle = win;
+    RequestFastDisplay(win);
     if (!a.renderer->Init(nw, bw, bh, true)) {
         core::Log("Renderer init failed");
         a.renderer.reset();

@@ -91,6 +91,8 @@ uniform float uAlpha;
 uniform vec3 uBMin[12];     // per pixel ray traced shadows of characters
 uniform vec3 uBMax[12];
 uniform int uBoxN;
+uniform vec3 uGMin[4];      // one box around each character's three: most pixels miss it
+uniform vec3 uGMax[4];
 uniform float uExposure;
 uniform vec3 uFlashPos;     // muzzle flash / explosion light
 uniform vec3 uFlashCol;
@@ -225,16 +227,20 @@ void main() {
         float seam = slabZone * max(joint(uv.x, 3.0, 0.012, px), joint(uv.y, 3.0, 0.012, px));
         albedo *= 1.0 - 0.55 * seam;
         if (detail > 0.01) {  // far away the cracks and grain are smaller than a pixel: skip the work
-            float c = abs(vnoise(uv * 0.75 + vnoise(uv * 2.3) * 0.9) - 0.5);
-            float crack = (1.0 - smoothstep(0.002, 0.004 + px * 0.4, c)) * smoothstep(0.60, 0.74, vnoise(uv * 0.23)) * detail;
-            albedo *= 1.0 - 0.45 * crack;
+            float cracked = smoothstep(0.60, 0.74, vnoise(uv * 0.23));
+            if (cracked > 0.0) {  // the crack lines are only worked out where there are any
+                float c = abs(vnoise(uv * 0.75 + vnoise(uv * 2.3) * 0.9) - 0.5);
+                float crack = (1.0 - smoothstep(0.002, 0.004 + px * 0.4, c)) * cracked * detail;
+                albedo *= 1.0 - 0.45 * crack;
+            }
             n = normalize(n + vec3(vnoise(uv * 9.0) - 0.5, 0.0, vnoise(uv * 9.0 + 5.0) - 0.5) * 0.30 * detail);
         }
         float dust = smoothstep(0.55, 0.85, vnoise(uv * 0.45 + 31.0));
         albedo = mix(albedo, vec3(0.19, 0.155, 0.105), dust * 0.35);
         spec = 0.06;
         // oil stains: irregular soft blotches, only here and there
-        float oil = smoothstep(0.66, 0.78, vnoise(uv * 0.85 + 71.0) * 0.72 + vnoise(uv * 3.1) * 0.28) * smoothstep(0.58, 0.74, vnoise(uv * 0.13 + 9.0));
+        float oil = smoothstep(0.58, 0.74, vnoise(uv * 0.13 + 9.0));
+        if (oil > 0.0) oil *= smoothstep(0.66, 0.78, vnoise(uv * 0.85 + 71.0) * 0.72 + vnoise(uv * 3.1) * 0.28);
         albedo *= 1.0 - 0.55 * oil;
         spec = mix(spec, 0.35, oil);
         // round cast iron manhole covers
@@ -372,7 +378,8 @@ void main() {
     // wet ground: puddles that darken the concrete and mirror the sky
     float puddle = 0.0;
     if (uSurf == 5 && n.y > 0.8 && vWorld.y < 0.06) {
-        float pn = vnoise(vWorld.xz * 0.23) * 0.65 + vnoise(vWorld.xz * 0.9) * 0.35;
+        float pn = vnoise(vWorld.xz * 0.23) * 0.65;
+        if (pn + 0.35 > 0.66) pn += vnoise(vWorld.xz * 0.9) * 0.35;  // else no puddle whatever the second octave says
         puddle = smoothstep(0.66, 0.72, pn);
         albedo *= 1.0 - 0.60 * puddle;
         n = normalize(mix(n, vec3(0.0, 1.0, 0.0), puddle));
@@ -398,14 +405,22 @@ void main() {
     if (uBoxN > 0 && diff > 0.0 && sun > 0.05) {
         vec3 ro = vWorld + normalize(vN) * 0.03;
         vec3 inv = 1.0 / (L + vec3(1e-5));
-        for (int i = 0; i < 12; ++i) {
-            if (i >= uBoxN) break;
-            vec3 t0 = (uBMin[i] - ro) * inv;
-            vec3 t1 = (uBMax[i] - ro) * inv;
-            vec3 tn = min(t0, t1), tf = max(t0, t1);
-            float tNear = max(max(tn.x, tn.y), max(tn.z, 0.0));
-            float tFar = min(min(tf.x, tf.y), tf.z);
-            sun *= 1.0 - 0.75 * smoothstep(0.0, 0.22, tFar - tNear);
+        for (int g = 0; g < 4; ++g) {
+            if (g * 3 >= uBoxN) break;
+            vec3 g0 = (uGMin[g] - ro) * inv;
+            vec3 g1 = (uGMax[g] - ro) * inv;
+            vec3 gn = min(g0, g1), gf = max(g0, g1);
+            if (min(min(gf.x, gf.y), gf.z) <= max(max(gn.x, gn.y), max(gn.z, 0.0))) continue;
+            for (int k = 0; k < 3; ++k) {
+                int i = g * 3 + k;
+                if (i >= uBoxN) break;
+                vec3 t0 = (uBMin[i] - ro) * inv;
+                vec3 t1 = (uBMax[i] - ro) * inv;
+                vec3 tn = min(t0, t1), tf = max(t0, t1);
+                float tNear = max(max(tn.x, tn.y), max(tn.z, 0.0));
+                float tFar = min(min(tf.x, tf.y), tf.z);
+                sun *= 1.0 - 0.75 * smoothstep(0.0, 0.22, tFar - tNear);
+            }
         }
     }
 
