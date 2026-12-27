@@ -81,6 +81,8 @@ struct Builder {
     }
 };
 
+bool Near(const Float3& a, const Float3& b);
+
 void Windows(Builder& b, const Side& w, float first, int count) {
     const Float3 frame{0.13f, 0.14f, 0.15f};
     for (int i = 0; i < count; ++i) {
@@ -615,6 +617,173 @@ void Backdrop(Builder& b, Rng& rng) {
     }
 }
 
+// The two free standing cover walls on the sites: coping, plinth, pilasters, a conduit with
+// junction boxes and paper on both faces.
+void SiteWalls(Builder& b) {
+    const Float3 pilaster{kWallTone.x * 0.86f, kWallTone.y * 0.86f, kWallTone.z * 0.86f};
+    for (const float x0 : {-38.0f, 26.0f}) {
+        const float x1 = x0 == -38.0f ? -30.0f : 38.0f;
+        const Side front{true, 10.0f, -1.0f}, back{true, 10.6f, 1.0f};
+        b.Deco(x0 - 0.07f, 3.0f, 9.91f, x1 + 0.07f, 3.11f, 10.69f, kSill);
+        b.Deco(x0 - 0.03f, 3.11f, 9.97f, x1 + 0.03f, 3.15f, 10.63f, kConcrete);
+        for (const Side& w : {front, back}) {
+            b.On(w, x0, x1, 0.0f, 0.24f, 0.0f, 0.05f, kDarkTone);
+            const float len = x1 - x0;
+            const int bays = static_cast<int>(len / 4.0f);
+            for (int i = 0; i <= bays; ++i) {
+                const float u = x0 + len * static_cast<float>(i) / static_cast<float>(bays);
+                const float c = std::clamp(u, x0 + 0.17f, x1 - 0.17f);
+                b.On(w, c - 0.17f, c + 0.17f, 0.24f, 3.0f, 0.0f, 0.07f, pilaster);
+            }
+            b.On(w, x0 + 0.1f, x1 - 0.1f, 2.80f, 2.84f, 0.07f, 0.11f, kZinc);  // conduit
+            for (float u = x0 + 1.4f; u < x1 - 1.0f; u += 3.1f) {
+                b.On(w, u - 0.11f, u + 0.11f, 2.74f, 2.92f, 0.0f, 0.13f, kSteel);
+                b.On(w, u - 0.02f, u + 0.02f, 2.80f, 2.84f, 0.13f, 0.14f, kYellow);
+            }
+            const float drop = w.in < 0 ? x0 + 1.4f : x1 - 1.7f;
+            b.On(w, drop - 0.02f, drop + 0.02f, 1.55f, 2.74f, 0.0f, 0.035f, kBlack);
+            b.On(w, drop - 0.16f, drop + 0.16f, 1.10f, 1.55f, 0.0f, 0.12f, {0.50f, 0.52f, 0.50f});
+            b.On(w, drop - 0.08f, drop + 0.08f, 1.30f, 1.42f, 0.12f, 0.126f, kYellow);
+        }
+        const bool west = x0 < 0;
+        Notice(b, front, x0 + (west ? 3.0f : 5.0f), 2.25f, west ? 3 : 6);
+        Notice(b, front, x0 + (west ? 5.3f : 6.6f), 2.12f, west ? 0 : 4);
+        Notice(b, back, x0 + (west ? 4.6f : 3.2f), 2.20f, west ? 5 : 1);
+    }
+}
+
+// Steel nosing with warning stripes, handrails and a framed edge for both raised walkways.
+void Walkways(Builder& b) {
+    for (const float dir : {1.0f, -1.0f}) {  // +1 east, -1 west: mirrored in x
+        auto box = [&](float u0, float y0, float z0, float u1, float y1, float z1, Float3 c, int surface = 0) {
+            b.Deco(std::min(u0 * dir, u1 * dir), y0, z0, std::max(u0 * dir, u1 * dir), y1, z1, c, surface);
+        };
+        for (int step = 0; step < 4; ++step) {
+            const float u = 27.0f + static_cast<float>(step), h = 0.35f * static_cast<float>(step + 1);
+            const float top = step == 3 ? 1.5f : h;
+            box(u - 0.025f, top - 0.045f, -6.0f, u + 0.09f, top + 0.012f, -2.0f, kSteel);
+            for (float z = -5.8f; z < -2.3f; z += 0.8f) box(u - 0.028f, top - 0.043f, z, u + 0.06f, top + 0.015f, z + 0.4f, kYellow);
+            box(u - 0.004f, top - 0.30f, -5.7f, u, top - 0.27f, -2.3f, kDarkTone);  // shadow gap under the nosing
+        }
+        for (const float z : {-5.93f, -2.07f}) {  // handrails at both sides of the stairs
+            auto rail = [](float u) { return 1.32f + (std::clamp(u, 27.16f, 30.16f) - 27.16f) * 0.385f; };
+            for (const float u : {27.16f, 28.16f, 29.16f, 30.16f}) {
+                const float h = u > 30.0f ? 1.5f : 0.35f * (std::floor(u - 27.0f) + 1.0f);
+                box(u - 0.028f, h, z - 0.028f, u + 0.028f, rail(u), z + 0.028f, kSteel);
+                box(u - 0.06f, h, z - 0.06f, u + 0.06f, h + 0.012f, z + 0.06f, kZinc);
+            }
+            // the sloped tubes, in slices short enough to read as straight
+            for (float u = 27.06f; u < 30.25f; u += 0.1f) {
+                const float y = rail(u + 0.05f);
+                box(u, y - 0.01f, z - 0.033f, u + 0.102f, y + 0.055f, z + 0.033f, kYellow);
+                box(u, y - 0.47f, z - 0.016f, u + 0.102f, y - 0.435f, z + 0.016f, kSteel);
+            }
+        }
+        // framed edge and braced sides of the deck
+        box(29.96f, 1.27f, -8.04f, 30.0f, 1.40f, -6.0f, kSteel);
+        box(29.96f, 1.27f, -2.0f, 30.0f, 1.40f, 0.04f, kSteel);
+        for (const float z : {-8.0f, 0.0f}) {
+            const float out = z < -4.0f ? -0.045f : 0.045f;
+            const float za = std::min(z, z + out), zb = std::max(z, z + out);
+            box(30.0f, 1.27f, za, 38.0f, 1.40f, zb, kSteel);
+            box(30.0f, 0.0f, za, 38.0f, 0.10f, zb, kSteel);
+            for (float u = 30.0f; u < 38.01f; u += 1.6f) {
+                const float c = std::min(u, 37.92f);
+                box(c, 0.10f, za, c + 0.08f, 1.27f, zb, kSteel);
+                for (float y : {0.16f, 1.21f}) box(c + 0.025f, y, z + out * 1.2f, c + 0.055f, y + 0.03f, z + out * 0.2f, kZinc);
+            }
+            for (float u : {31.0f, 34.2f}) {  // vent grilles
+                box(u, 0.34f, za, u + 0.7f, 0.90f, zb, kBlack);
+                for (float y = 0.40f; y < 0.86f; y += 0.10f) box(u + 0.04f, y, z + out * 1.3f, u + 0.66f, y + 0.035f, z, kZinc);
+            }
+        }
+    }
+}
+
+// Angle irons and stencils on the wooden cover, straps round the pallet stacks (the planks themselves
+// are drawn by the wood material).
+void CrateFittings(Builder& b) {
+    const size_t count = b.m.boxes.size();
+    const Float3 iron{0.24f, 0.24f, 0.25f}, stencil{0.09f, 0.08f, 0.07f}, pallet{0.58f, 0.50f, 0.36f};
+    for (size_t n = 0; n < count; ++n) {
+        const MapBox c = b.m.boxes[n];  // a copy: the list grows below
+        const bool stack = Near(c.color, pallet);
+        if (!c.solid || c.invisible || (!Near(c.color, kWood) && !stack)) continue;
+        const Aabb& a = c.b;
+        const float h = a.y1 - a.y0;
+        if (h < 0.3f || a.x1 - a.x0 < 0.7f) continue;
+        const Side faces[4] = {{true, a.z0, -1.0f}, {true, a.z1, 1.0f}, {false, a.x0, -1.0f}, {false, a.x1, 1.0f}};
+        for (int f = 0; f < 4; ++f) {
+            const Side& w = faces[f];
+            const float u0 = w.alongX ? a.x0 : a.z0, u1 = w.alongX ? a.x1 : a.z1;
+            if (stack) {
+                for (float k : {0.22f, 0.78f}) {
+                    const float u = u0 + (u1 - u0) * k;
+                    b.On(w, u - 0.022f, u + 0.022f, a.y0, a.y1, 0.0f, 0.008f, kBlack);
+                }
+                continue;
+            }
+            for (float y : {a.y0 + 0.02f, a.y1 - 0.11f})  // corner irons
+                for (float u : {u0 - 0.026f, u1 - 0.094f}) b.On(w, u, u + 0.12f, y, y + 0.09f, 0.0f, 0.027f, iron);
+            if (h < 0.9f || f != static_cast<int>(n % 2)) continue;
+            // two rows of stencilled lettering between the planks
+            const float mid = 0.5f * (u0 + u1);
+            for (int row = 0; row < 2; ++row) {
+                float u = mid - 0.36f + 0.09f * static_cast<float>(row);
+                const float y = a.y0 + h * 0.74f - 0.15f * static_cast<float>(row);
+                for (int ch = 0; ch < 7 - 3 * row; ++ch) {
+                    b.On(w, u, u + 0.055f, y, y + 0.018f, 0.0f, 0.005f, stencil);
+                    b.On(w, u, u + 0.055f, y + 0.074f, y + 0.092f, 0.0f, 0.005f, stencil);
+                    const float side = (ch * 5 + row + static_cast<int>(n)) % 3 == 0 ? 0.037f : 0.0f;
+                    b.On(w, u + side, u + side + 0.018f, y + 0.018f, y + 0.074f, 0.0f, 0.005f, stencil);
+                    u += 0.082f;
+                }
+            }
+        }
+    }
+}
+
+// Drain grates in the yard, and hanging chains and a hose reel in the warehouse.
+void Grates(Builder& b) {
+    for (const Float3& p : {Float3{-12.0f, 0.0f, -13.9f}, Float3{12.0f, 0.0f, -13.9f}, Float3{-30.0f, 0.0f, -14.3f},
+                            Float3{30.0f, 0.0f, -14.3f}, Float3{-20.0f, 0.0f, 8.5f}, Float3{20.0f, 0.0f, 8.5f},
+                            Float3{-6.0f, 0.0f, 14.2f}, Float3{6.0f, 0.0f, 14.2f}, Float3{-9.0f, 0.0f, -18.5f}}) {
+        b.Deco(p.x - 0.42f, 0.0f, p.z - 0.24f, p.x + 0.42f, 0.014f, p.z + 0.24f, kSteel);
+        b.Deco(p.x - 0.36f, 0.0f, p.z - 0.19f, p.x + 0.36f, 0.018f, p.z + 0.19f, kBlack);
+        for (float x = p.x - 0.33f; x < p.x + 0.32f; x += 0.082f) b.Deco(x, 0.0f, p.z - 0.19f, x + 0.026f, 0.023f, p.z + 0.19f, kSteel);
+    }
+    for (const Float3& p : {Float3{-3.6f, 3.55f, 19.2f}, Float3{4.4f, 3.55f, 21.4f}}) {  // chains off the roof beams
+        float y = p.y;
+        for (int i = 0; i < 17; ++i, y -= 0.062f) {
+            const bool turned = i % 2;
+            b.Deco(p.x - (turned ? 0.008f : 0.022f), y - 0.075f, p.z - (turned ? 0.022f : 0.008f), p.x + (turned ? 0.008f : 0.022f), y,
+                   p.z + (turned ? 0.022f : 0.008f), kZinc);
+        }
+        b.Deco(p.x - 0.07f, y - 0.12f, p.z - 0.04f, p.x + 0.07f, y - 0.01f, p.z + 0.04f, kYellow);
+        b.Deco(p.x - 0.015f, y - 0.22f, p.z - 0.015f, p.x + 0.015f, y - 0.12f, p.z + 0.015f, kSteel);
+        b.Deco(p.x - 0.015f, y - 0.22f, p.z - 0.015f, p.x + 0.09f, y - 0.19f, p.z + 0.015f, kSteel);
+    }
+    const Side inner{true, 16.6f, 1.0f};
+    // fire hose reel: discs built from thin rows
+    auto disc = [&](float radius, float d0, float d1, Float3 c) {
+        constexpr int kRows = 11;
+        for (int i = 0; i < kRows; ++i) {
+            const float h = 2.0f * radius / kRows, y0 = -radius + h * static_cast<float>(i);
+            const float mid = y0 + 0.5f * h, half = std::sqrt(std::max(0.0f, radius * radius - mid * mid));
+            b.On(inner, -8.9f - half, -8.9f + half, 1.25f + y0, 1.25f + y0 + h, d0, d1, c);
+        }
+    };
+    disc(0.40f, 0.0f, 0.04f, kRed);
+    disc(0.32f, 0.04f, 0.09f, {0.55f, 0.48f, 0.36f});
+    disc(0.22f, 0.09f, 0.11f, {0.42f, 0.36f, 0.26f});
+    disc(0.12f, 0.11f, 0.13f, kRed);
+    b.On(inner, -8.93f, -8.87f, 1.22f, 1.28f, 0.13f, 0.18f, kZinc);
+    b.On(inner, -8.61f, -8.57f, 0.45f, 1.20f, 0.04f, 0.09f, {0.55f, 0.48f, 0.36f});  // the loose end
+    b.On(inner, -8.63f, -8.55f, 0.34f, 0.46f, 0.035f, 0.095f, kZinc);
+    Notice(b, inner, -6.2f, 2.20f, 1);
+    Notice(b, inner, 7.9f, 2.25f, 5);
+}
+
 bool Near(const Float3& a, const Float3& b) {
     return std::fabs(a.x - b.x) < 0.006f && std::fabs(a.y - b.y) < 0.006f && std::fabs(a.z - b.z) < 0.006f;
 }
@@ -670,6 +839,10 @@ void DressYard(Map& m) {
     ContainerFittings(b);
     Scatter(b, rng);
     Props(b);
+    SiteWalls(b);
+    Walkways(b);
+    CrateFittings(b);
+    Grates(b);
     Backdrop(b, rng);
     Classify(m);
 }

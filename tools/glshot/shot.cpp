@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
         {"plat", 24, -4, 1.5708f, 0.0f},       {"north", 0, 4, 3.14159f, 0.0f},
         {"fuel", 31, 15, 0.0f, 0.0f},          {"car1", -3.3f, 10.6f, -0.82f, -0.25f},  {"car2", 14.2f, 10.4f, -0.82f, -0.25f},
         {"car3", -7.4f, 9.6f, 0.0f, -0.24f},   {"truck", 27.4f, -7.6f, 2.32f, -0.04f}, {"lift", -27.6f, 9.4f, -2.55f, -0.18f},          {"bridge", -2, -1, 0.1f, 0.15f},
+        {"deck", 33, -12.5f, 0.0f, -0.08f},    {"hose", -7.5f, 20.2f, 3.3f, 0.0f},
         {"sky", 0, -26, 0.3f, 0.45f},          {"sky2", 0, -26, 3.2f, 0.25f},   {"pole", -9.5f, -3, 3.1416f, 0.12f},   {"pole2", 20, 5, 1.5708f, 0.1f},
     };
     {   // gore scenes: a bot shot dead with limbs torn off, then a few ticks of physics
