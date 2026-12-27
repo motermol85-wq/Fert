@@ -15,4 +15,7 @@ enum GoreMat { kGoreDeep = 0, kGoreMeat = 1, kGoreFlesh = 2, kGorePale = 3, kGor
 // (skin colour 5 / cover colour 6 outside), bone shards.
 void BuildHeadGash(uint32_t seed, std::vector<render::MeshVertex>& verts, std::vector<uint32_t>& indices);
 
+// Half a brain, folds and grooves. Local frame: flat on x = 0, bulging toward +x, about [-1, 1] in y and z.
+void BuildHalfBrain(std::vector<render::MeshVertex>& verts, std::vector<uint32_t>& indices);
+
 }  // namespace game

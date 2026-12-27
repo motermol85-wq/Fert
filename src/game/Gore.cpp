@@ -144,4 +144,32 @@ void BuildHeadGash(uint32_t seed, std::vector<render::MeshVertex>& verts, std::v
     }
 }
 
+void BuildHalfBrain(std::vector<render::MeshVertex>& verts, std::vector<uint32_t>& indices) {
+    verts.clear();
+    indices.clear();
+    Mesh m{verts, indices, 1u};
+    constexpr int kRings = 12, kSeg = 28;
+    Float3 p[kRings + 1][kSeg];
+    float ridge[kRings + 1][kSeg];
+    for (int r = 0; r <= kRings; ++r)
+        for (int s = 0; s < kSeg; ++s) {
+            const float a = static_cast<float>(r) / kRings * gm::kPi * 0.62f;  // past the middle, so it tucks in underneath
+            const float b = static_cast<float>(s) * 2.0f * gm::kPi / kSeg;
+            const Float3 d{std::cos(a), std::sin(a) * std::cos(b), std::sin(a) * std::sin(b)};
+            const float v = std::sin(8.0f * d.y + 2.4f * std::sin(5.0f * d.z + 2.0f * d.x)) * std::cos(6.0f * d.z + 1.8f * std::sin(4.0f * d.y));
+            ridge[r][s] = std::sqrt(std::fabs(v));
+            const float k = 0.82f + 0.20f * ridge[r][s];
+            p[r][s] = {d.x * k, d.y * k, d.z * k};
+        }
+    auto colour = [](float v) { return v < 0.34f ? kGoreClot : v < 0.52f ? kGoreMeat : v < 0.78f ? kGoreFlesh : kGorePale; };
+    for (int r = 0; r < kRings; ++r)
+        for (int s = 0; s < kSeg; ++s) {
+            const int n = (s + 1) % kSeg;
+            const float a = (ridge[r][s] + ridge[r + 1][s] + ridge[r][n]) / 3.0f;
+            const float b = (ridge[r][n] + ridge[r + 1][s] + ridge[r + 1][n]) / 3.0f;
+            m.Tri(p[r][s], p[r + 1][s], p[r][n], colour(a), p[r + 1][s]);
+            m.Tri(p[r][n], p[r + 1][s], p[r + 1][n], colour(b), p[r + 1][n]);
+        }
+}
+
 }  // namespace game

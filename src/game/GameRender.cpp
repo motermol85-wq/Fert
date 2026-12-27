@@ -311,52 +311,85 @@ void Game::DrawWound(render::IRenderer& r, const Wound& w, const BotBox& host, c
     }
 }
 
-bool Game::OnOpenFace(const Bot& b, const BotBox& skull, const BotBox& part) const {
-    const Float3 d = gm::Sub(part.center, skull.center);
-    const float half[3] = {skull.half.x, skull.half.y, skull.half.z};
-    for (int f = 0; f < 6; ++f) {
-        if (b.gash[f] <= 0.0f) continue;
-        if (gm::Dot(d, skull.ax[f / 2]) * (f % 2 ? -1.0f : 1.0f) > half[f / 2] * 0.55f) return true;
-    }
-    return false;
-}
-
-// The head with pieces missing: the skull box pulled in on each wounded side and the torn flesh set into the gap.
-void Game::DrawOpenHead(render::IRenderer& r, const Bot& b, const BotBox& skull, const Mat4& place) const {
-    const float size[3] = {skull.half.x * 2.0f, skull.half.y * 2.0f, skull.half.z * 2.0f};
-    float lo[3] = {-skull.half.x, -skull.half.y, -skull.half.z}, hi[3] = {skull.half.x, skull.half.y, skull.half.z};
-    float depth[6] = {};
-    for (int f = 0; f < 6; ++f) {
-        if (b.gash[f] <= 0.0f) continue;
-        depth[f] = size[f / 2] * 0.36f * b.gash[f];
-        if (f % 2) lo[f / 2] += depth[f];
-        else hi[f / 2] -= depth[f];
-    }
+// Half a head: the jaw and one side of the skull are still on the neck, the other side is gone and the inside
+// lies open. Sizes are fractions of the skull box; x runs toward the side that was lost.
+void Game::DrawBrokenHead(render::IRenderer& r, const Bot& b, const BotBox& skull, const Mat4& place) const {
+    const float side = static_cast<float>(b.headBroke);
+    const Float3 half = skull.half;
+    auto scaled = [](Float3 v, float k) { return Float3{v.x * k, v.y * k, v.z * k}; };
+    auto at = [&](float x, float y, float z) {
+        const float lx = x * side * half.x, ly = y * half.y, lz = z * half.z;
+        return Float3{skull.center.x + skull.ax[0].x * lx + skull.ax[1].x * ly + skull.ax[2].x * lz,
+                      skull.center.y + skull.ax[0].y * lx + skull.ax[1].y * ly + skull.ax[2].y * lz,
+                      skull.center.z + skull.ax[0].z * lx + skull.ax[1].z * ly + skull.ax[2].z * lz};
+    };
     // a matrix that takes x, y, z to the three given axes and the origin to `o`
     auto frame = [](Float3 x, Float3 y, Float3 z, Float3 o) {
         return Mat4{{x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, o.x, o.y, o.z, 1}};
     };
-    auto along = [&](Float3 o, int a, float k) {
-        return Float3{o.x + skull.ax[a].x * k, o.y + skull.ax[a].y * k, o.z + skull.ax[a].z * k};
+    auto block = [&](float x0, float x1, float y0, float y1, float z0, float z1, Float3 color) {
+        r.DrawBox(gm::Mul(frame(scaled(skull.ax[0], (x1 - x0) * half.x), scaled(skull.ax[1], (y1 - y0) * half.y),
+                                scaled(skull.ax[2], (z1 - z0) * half.z), at((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f)),
+                          place),
+                  color);
     };
-    auto scaled = [](Float3 v, float k) { return Float3{v.x * k, v.y * k, v.z * k}; };
-    Float3 mid = skull.center;
-    for (int a = 0; a < 3; ++a) mid = along(mid, a, (lo[a] + hi[a]) * 0.5f);
-    r.DrawBox(gm::Mul(frame(scaled(skull.ax[0], hi[0] - lo[0]), scaled(skull.ax[1], hi[1] - lo[1]), scaled(skull.ax[2], hi[2] - lo[2]), mid), place),
-              skull.color);
+    const Float3 face = skull.color;                                                  // skin, or the balaclava
+    const Float3 cover = b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull.color;      // hair under the helmet
+    const Float3 skin{0.56f, 0.40f, 0.31f}, meat{0.42f, 0.03f, 0.035f}, torn{0.62f, 0.09f, 0.09f}, deep{0.16f, 0.008f, 0.01f},
+        bone{0.86f, 0.82f, 0.70f};
 
-    const Float3 colors[3] = {{0.56f, 0.40f, 0.31f}, b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull.color, {0.0f, 0.0f, 0.0f}};
-    r.SetSurface(render::kSurfGore);
-    for (int f = 0; f < 6; ++f) {
-        if (b.gash[f] <= 0.0f) continue;
-        const int a = f / 2;
-        const float sg = f % 2 ? -1.0f : 1.0f;
-        const Float3 n = scaled(skull.ax[a], sg);
-        const int ax = a == 0 ? 2 : 0, ay = a == 1 ? 2 : 1;
-        const Float3 origin = along(skull.center, a, sg * (size[a] * 0.5f - depth[f]));
-        const Mat4 m = frame(scaled(skull.ax[ax], size[ax] * 1.02f), scaled(skull.ax[ay], size[ay] * 1.02f), scaled(n, depth[f] * 1.12f), origin);
-        r.DrawMesh(gashMeshes_[(b.id + f) % 3], gm::Mul(m, place), colors);
+    // what is left: the jaw and cheeks, the far side of the skull, a stub of the back
+    block(-1.0f, 1.0f, -1.0f, -0.34f, -1.0f, 1.0f, face);
+    block(-1.0f, 0.22f, -0.34f, -0.04f, -1.0f, 1.0f, face);
+    block(-1.0f, -0.20f, -0.04f, 0.62f, -1.0f, 0.95f, face);
+    block(-1.02f, -0.48f, 0.62f, 0.86f, -0.92f, 0.55f, cover);
+    block(-0.20f, 0.55f, -0.04f, 0.34f, -1.0f, -0.55f, cover);
+    block(-0.48f, -0.22f, 0.62f, 1.02f, -0.85f, -0.35f, cover);  // jagged points of the broken crown
+    block(-0.48f, -0.30f, 0.62f, 0.78f, 0.10f, 0.42f, cover);
+    block(-0.20f, 0.02f, -0.04f, 0.24f, 0.55f, 0.92f, face);
+    // the one eye that is left
+    block(-0.86f, -0.24f, 0.14f, 0.44f, 0.94f, 1.05f, skin);
+    block(-0.68f, -0.44f, 0.23f, 0.36f, 1.00f, 1.08f, {0.85f, 0.83f, 0.80f});
+    block(-0.60f, -0.50f, 0.24f, 0.34f, 1.05f, 1.11f, {0.04f, 0.025f, 0.02f});
+    // edge of bone along the break
+    for (int i = 0; i < 6; ++i) {
+        const float z = -0.82f + static_cast<float>(i) * 0.31f;
+        const float tip = 0.62f + 0.07f * static_cast<float>((i * 5 + b.id) % 4);
+        block(-0.29f, -0.18f, 0.50f, tip, z, z + 0.17f, bone);
     }
+    // what is inside: half a brain in folds, torn flesh over the cut
+    block(-0.10f, 0.20f, -0.10f, 0.10f, -0.70f, 0.20f, torn);
+    block(0.10f, 0.50f, -0.12f, 0.02f, -0.20f, 0.45f, meat);
+    block(0.22f, 0.62f, -0.34f, -0.24f, -0.55f, 0.15f, deep);
+    block(0.60f, 0.92f, -0.46f, -0.28f, 0.30f, 0.70f, torn);  // a flap hanging over the edge
+    block(0.90f, 1.04f, -0.72f, -0.36f, 0.36f, 0.62f, meat);
+    for (int i = 0; i < 4; ++i) {  // splinters standing up out of the wound
+        const float x = 0.30f + 0.17f * static_cast<float>(i), z = -0.75f + 0.45f * static_cast<float>((i * 3 + b.id) % 4);
+        block(x, x + 0.06f, -0.34f, -0.34f + 0.20f + 0.06f * static_cast<float>(i % 2), z, z + 0.08f, bone);
+    }
+
+    // ragged flesh over the two cut faces
+    const Float3 colors[3] = {skin, cover, {0.0f, 0.0f, 0.0f}};
+    r.SetSurface(render::kSurfGore);
+    // what is inside: half a brain, standing open
+    if (brainMesh_ >= 0)
+        r.DrawMesh(brainMesh_,
+                   gm::Mul(frame(scaled(skull.ax[0], side * half.x * 0.46f), scaled(skull.ax[1], half.y * 0.46f),
+                                 scaled(skull.ax[2], half.z * 0.80f), at(-0.22f, 0.22f, -0.04f)),
+                           place),
+                   colors);
+    // the floor of the opening
+    r.DrawMesh(gashMeshes_[b.id % 3],
+               gm::Mul(frame(scaled(skull.ax[0], half.x * 0.78f), scaled(skull.ax[2], half.z * 2.0f), scaled(skull.ax[1], half.y * 0.30f),
+                             at(0.61f, -0.36f, 0.0f)),
+                       place),
+               colors);
+    // the face of the half that stayed
+    r.DrawMesh(gashMeshes_[(b.id + 1) % 3],
+               gm::Mul(frame(scaled(skull.ax[2], half.z * 1.9f), scaled(skull.ax[1], half.y * 0.70f), scaled(skull.ax[0], side * half.x * 0.28f),
+                             at(-0.21f, 0.30f, -0.02f)),
+                       place),
+               colors);
     r.SetSurface(render::kSurfCloth);
 }
 
@@ -373,25 +406,24 @@ void Game::DrawBots(render::IRenderer& r) {
         const Mat4 place = BotPlace(b);
         Probe(r, {b.x, b.alive ? 1.2f : 0.35f, b.z});
         r.SetSurface(render::kSurfCloth);
-        bool gashed = false;
-        for (float g : b.gash) gashed = gashed || g > 0.0f;
-        gashed = gashed && cfg_.blood && !(b.severed & kCutHead) && gashMeshes_[0] >= 0;
+        const bool broke = b.headBroke != 0 && cfg_.blood && !(b.severed & kCutHead) && gashMeshes_[0] >= 0;
         const BotBox* skull = nullptr;
         int headBox = 0;
         for (const BotBox& bx : rig.boxes) {
             if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
             if (bx.seg == kSegHead) {
                 const int k = headBox++;
-                if (k == 0 && gashed) {  // the skull is drawn cut open below
+                if (k == 0 && broke) {  // the skull is drawn broken open below
                     skull = &bx;
                     continue;
                 }
                 if (k == 1 && b.team == 1 && b.helmetOff) continue;
-                if (skull && OnOpenFace(b, *skull, bx)) continue;  // goggles and the like went with that side
+                // goggles, lens and eye slit sat on the part that is gone; the cover over the mouth stays
+                if (skull && gm::Dot(gm::Sub(bx.center, skull->center), skull->ax[1]) > -skull->half.y * 0.2f) continue;
             }
             r.DrawBox(gm::Mul(bx.world, place), bx.color);
         }
-        if (skull) DrawOpenHead(r, b, *skull, place);
+        if (skull) DrawBrokenHead(r, b, *skull, place);
         r.SetSurface(render::kSurfPlain);
         if (b.spine) {  // the back laid open: torn muscle, rib stumps, vertebrae and the marrow inside them
             auto piece = [&](float x, float y, float z, float w, float h, float d, Float3 col, float tilt = 0.0f) {

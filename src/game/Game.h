@@ -144,10 +144,8 @@ struct Bot {
     float phase = 0, speed = 0, aimT = 0, flinch = 0, fall = 0, fallDir = 1, bleedT = 0;
     int team = 0;
     std::vector<Wound> wounds;
-    float gash[6] = {};       // skull laid open per face (+x -x +y -y +z -z), 0 intact
     bool helmetOff = false;
-    float headT = 0;          // a piece of the skull is off: the rest of the head goes when this runs out
-    Float3 headDir{};         // the way that round was going
+    int headBroke = 0;        // 0 whole; +1 / -1: a pistol or rifle round took that side of the head away
     // dismemberment: bit set per severed part (see kCut*), stump positions in bot-local space
     unsigned severed = 0;
     Float3 stump[5]{};
@@ -481,9 +479,8 @@ private:
     void Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst = false);
     void UpdateGibs(float dt);
     void DrawGibs(render::IRenderer& r);
-    bool OnOpenFace(const Bot& b, const BotBox& skull, const BotBox& part) const;
     void DrawWound(render::IRenderer& r, const Wound& w, const BotBox& host, const Mat4& place) const;
-    void DrawOpenHead(render::IRenderer& r, const Bot& b, const BotBox& skull, const Mat4& place) const;
+    void DrawBrokenHead(render::IRenderer& r, const Bot& b, const BotBox& skull, const Mat4& place) const;
     void AddBloodDecal(Float3 p, int axis, float sign, float size, bool pool);
     void AddSmear(Float3 p, float yaw, float len, float width);
     void TrySlump(Bot& b);
@@ -497,11 +494,11 @@ private:
     int FindCorpse() const;
     void UpdateBlood(float dt);
     void AddWound(Bot& b, Float3 worldHit, float angle, Float3 dir);  // dir: the way the shot or blade travelled
-    void OpenHead(Bot& b, Float3 dir, Float3 hit);  // the wound on the side the round went in
-    void BreakHead(Bot& b, Float3 dir, Float3 hit);  // pistol and rifle: one piece flies off, then the rest
-    void HeadPieces(Bot& b, Float3 dir);             // what is left of a bursting head, flying apart
+    void KnockHelmet(Bot& b, Float3 dir);
+    void BreakHead(Bot& b, Float3 dir, Float3 hit);  // pistol and rifle: half the head on one round, the rest on the next
+    void HeadPieces(Bot& b, Float3 dir, int count = 7, float side = 0.0f);  // skull, jaw and brain flying apart
     void AddGib(const Gib& g);
-    bool DestroysHead(int damage) const { return damage >= 80 || (shotKind_ == kShotPellet && headPellets_ >= 4); }
+    bool DestroysHead(int damage) const { return damage >= 100 || (shotKind_ == kShotPellet && headPellets_ >= 4); }  // heavy snipers, a close shotgun
     void AddSplats(int n);
     BotPoseIn PoseOf(const Bot& b, bool lod) const;
     bool InView(Float3 p, float radius) const;
@@ -629,6 +626,7 @@ private:
     std::vector<int> posterMeshes_;  // one per map_.posters
     int vehicleMeshes_[4] = {-1, -1, -1, -1};  // by VehicleKind
     int gashMeshes_[3] = {-1, -1, -1};
+    int brainMesh_ = -1;
     int shotKind_ = kShotBullet;
     bool shotExits_ = false;  // a rifle round also bursts out of the far side
     int headPellets_ = 0;

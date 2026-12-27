@@ -505,19 +505,31 @@ int main(int argc, char** argv) {
             CHECK(hb.TestGibs() >= 6);  // the head comes apart into pieces
         }
         {
-            // a pistol round to the head: one piece flies off, a moment later the rest bursts
+            // a pistol round to the head: half of it goes, the rest stays on the neck however long one waits
             game::Game ps;
             game::Bot& pb = OneBot(ps, 0.0f, -17.0f);
             pb.path = -1;
             ps.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
             const game::Bot& a = ps.Bots()[0];
-            CHECK(!a.alive && a.headT > 0.0f && (a.severed & game::kCutHead) == 0);
+            CHECK(!a.alive && a.headBroke != 0 && (a.severed & game::kCutHead) == 0);
             const size_t first = ps.TestGibs();
-            CHECK(first >= 1 && first <= 2);  // the piece (and a helmet, if worn)
-            Run(ps, {}, 1.0f);
-            CHECK((ps.Bots()[0].severed & game::kCutHead) != 0 && ps.TestGibs() >= first + 6);
+            CHECK(first >= 6);
+            Run(ps, {}, 1.5f);
+            CHECK(ps.Bots()[0].headBroke != 0 && (ps.Bots()[0].severed & game::kCutHead) == 0);
 
-            game::Game twice;  // a second round does not wait
+            game::Game heavy;  // a heavy sniper takes the whole head at once
+            game::Bot& hv = OneBot(heavy, 0.0f, -17.0f);
+            hv.path = -1;
+            heavy.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 115);
+            CHECK((heavy.Bots()[0].severed & game::kCutHead) != 0);
+
+            game::Game smg;  // a weak round that takes a side of the head is still fatal
+            game::Bot& wb = OneBot(smg, 0.0f, -17.0f);
+            wb.path = -1;
+            smg.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 22);
+            CHECK(!smg.Bots()[0].alive && smg.Bots()[0].headBroke != 0);
+
+            game::Game twice;  // the second round leaves nothing
             game::Bot& tb = OneBot(twice, 0.0f, -17.0f);
             tb.path = -1;
             twice.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
@@ -536,7 +548,7 @@ int main(int argc, char** argv) {
             cb.path = -1;
             clean.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
             Run(clean, {}, 1.0f);
-            CHECK(clean.TestGibs() == 0 && clean.Bots()[0].severed == 0 && clean.Bots()[0].headT == 0.0f);
+            CHECK(clean.TestGibs() == 0 && clean.Bots()[0].severed == 0 && clean.Bots()[0].headBroke == 0);
         }
 
         {
