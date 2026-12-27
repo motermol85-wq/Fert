@@ -81,24 +81,23 @@ def _min_width(h):
 
 
 def round_corners(h, cut, keep):
-    """Cuts sharp corners off a convex outline. Returns the new points and, per edge,
-    True where the edge is one of those cuts (it gets smooth normals)."""
+    """Turns the sharp corners of a convex outline into short arcs."""
     n = len(h)
-    pts, soft = [], []
+    pts = []
     for i in range(n):
         p, a, b = h[i], h[i - 1], h[(i + 1) % n]
         din, dout = _unit(p[0] - a[0], p[1] - a[1]), _unit(b[0] - p[0], b[1] - p[1])
         turn = math.acos(max(-1.0, min(1.0, din[0] * dout[0] + din[1] * dout[1])))
-        d = min(cut, 0.3 * math.hypot(p[0] - a[0], p[1] - a[1]), 0.3 * math.hypot(b[0] - p[0], b[1] - p[1]))
+        d = min(cut, 0.36 * math.hypot(p[0] - a[0], p[1] - a[1]), 0.36 * math.hypot(b[0] - p[0], b[1] - p[1]))
         if turn > math.radians(30) and d > keep:
-            pts.append((p[0] - din[0] * d, p[1] - din[1] * d))
-            soft.append(True)
-            pts.append((p[0] + dout[0] * d, p[1] + dout[1] * d))
-            soft.append(False)
+            s = (p[0] - din[0] * d, p[1] - din[1] * d)
+            e = (p[0] + dout[0] * d, p[1] + dout[1] * d)
+            pts.append(s)
+            pts.append((0.25 * s[0] + 0.5 * p[0] + 0.25 * e[0], 0.25 * s[1] + 0.5 * p[1] + 0.25 * e[1]))
+            pts.append(e)
         else:
             pts.append(p)
-            soft.append(False)
-    return pts, soft
+    return pts
 
 
 def inset(h, d):
@@ -190,35 +189,62 @@ class Builder:
         self._rounded(mat, h, z0, z1, min(z1 - z0, _min_width(h)), lambda e, a, b: (a, b, e), self.hi)
 
     def octagon(self, mat, z0, z1, y, rx, ry, xc=0.0, k=0.55):
-        self.prism_z(mat, [(xc + sx * a, y + sy * c) for sx in (-1, 1) for sy in (-1, 1) for a, c in ((rx, ry * k), (rx * k, ry))], z0, z1)
+        if not self.hi:
+            pts = [(xc + sx * a, y + sy * c) for sx in (-1, 1) for sy in (-1, 1) for a, c in ((rx, ry * k), (rx * k, ry))]
+            self.prism_z(mat, pts, z0, z1)
+            return
+        p = 2.0 + 1.6 * k  # superellipse: between a circle and the old octagon
+        pts = []
+        for i in range(20):
+            a = 2.0 * math.pi * (i + 0.5) / 20
+            ca, sa = math.cos(a), math.sin(a)
+            pts.append((xc + math.copysign(abs(ca) ** (2 / p), ca) * rx, y + math.copysign(abs(sa) ** (2 / p), sa) * ry))
+        self.prism_z(mat, pts, z0, z1)
 
     def _rounded(self, mat, h, x0, x1, small, tr=None, bevel=True):
-        """h = convex outline, extruded along a third axis from x0 to x1; tr maps (along, a, b) to model space."""
+        """h = convex outline, extruded along a third axis from x0 to x1; tr maps (along, a, b) to model space.
+        Corners of the outline become arcs, the rims at both ends are rounded over."""
         tr = tr or (lambda e, a, b: (e, b, a))
-        b = min(0.0026, 0.2 * small) if bevel else 0.0
-        soft = [False] * len(h)
-        if bevel and small > 0.012:
-            h, soft = round_corners(h, min(0.007, 0.28 * small), b * 0.8)
+        b = min(0.0052, 0.28 * small, 0.3 * (x1 - x0)) if bevel else 0.0
+        if bevel and small > 0.009:
+            h = round_corners(h, min(0.013, 0.38 * small), 0.0012)
         n = len(h)
         nrm = _outward(h)
-        inner = inset(h, b) if b > 0 else h
+        # normals at the corners of the outline: averaged where it curves, split where it really turns
+        smooth = [nrm[i - 1][0] * nrm[i][0] + nrm[i - 1][1] * nrm[i][1] > 0.72 for i in range(n)]
+        avg = [_unit(nrm[i - 1][0] + nrm[i][0], nrm[i - 1][1] + nrm[i][1]) for i in range(n)]
+        # rings from the flank to the end face: (inset of the outline, distance from the end, share of side normal)
+        rings = [(0.0, b, 1.0, 0.0)]
+        if b > 0.0022:
+            rings.append((0.29 * b, 0.29 * b, 0.707, 0.707))
+        if b > 0:
+            rings.append((b, 0.0, 0.0, 1.0))
+        outlines = [h if r[0] == 0 else inset(h, r[0]) for r in rings]
+        cap = outlines[-1]
         for x, s in ((x1, 1.0), (x0, -1.0)):
-            self._add(mat, [tr(x, z, y) for z, y in inner], [tr(s, 0.0, 0.0)] * n, [(0, i, i + 1) for i in range(1, n - 1)])
+            self._add(mat, [tr(x, z, y) for z, y in cap], [tr(s, 0.0, 0.0)] * n, [(0, i, i + 1) for i in range(1, n - 1)])
         quad = [(0, 1, 2), (0, 2, 3)]
         for i in range(n):
             j = (i + 1) % n
+            na = avg[i] if smooth[i] else nrm[i]
+            nb = avg[j] if smooth[j] else nrm[i]
             (za, ya), (zb, yb) = h[i], h[j]
-            na, nb = (nrm[i - 1], nrm[j]) if soft[i] else (nrm[i], nrm[i])
             va, vb = tr(0.0, na[0], na[1]), tr(0.0, nb[0], nb[1])
             self._add(mat, [tr(x0 + b, za, ya), tr(x1 - b, za, ya), tr(x1 - b, zb, yb), tr(x0 + b, zb, yb)], [va, va, vb, vb], quad)
             if b <= 0:
                 continue
-            for x, xs, side in ((x1, x1 - b, 1.0), (x0, x0 + b, -1.0)):
-                (ia, iya), (ib, iyb) = inner[i], inner[j]
-                e = tr(side, 0.0, 0.0)
-                self.edge = True
-                self._add(mat, [tr(xs, za, ya), tr(x, ia, iya), tr(x, ib, iyb), tr(xs, zb, yb)], [va, e, e, vb], quad)
-                self.edge = False
+            for end, side in ((x1, 1.0), (x0, -1.0)):
+                for k in range(len(rings) - 1):
+                    o0, o1 = outlines[k], outlines[k + 1]
+                    xa, xb = end - side * rings[k][1], end - side * rings[k + 1][1]
+
+                    def normal(v, k2):
+                        return tr(side * rings[k2][3], v[0] * rings[k2][2], v[1] * rings[k2][2])
+
+                    self.edge = True
+                    self._add(mat, [tr(xa, *o0[i]), tr(xb, *o1[i]), tr(xb, *o1[j]), tr(xa, *o0[j])],
+                              [normal(na, k), normal(na, k + 1), normal(nb, k + 1), normal(nb, k)], quad)
+                    self.edge = False
 
     def cartridge(self, x, y, z, r=0.0047, length=0.046):
         """A live round lying along the barrel, rim at the back, centred on z."""
@@ -249,7 +275,7 @@ class Builder:
             normals.append(np.array([-d[1], d[0]]))
         small = min(2 * xh, min(thick))
         if self.hi and small >= 0.0032:
-            self._ribbon(mat, pts, thick, normals, xc - xh, xc + xh, min(0.0026, 0.2 * small))
+            self._ribbon(mat, pts, thick, normals, xc - xh, xc + xh, min(0.0048, 0.27 * small))
             return
         for i in range(len(pts) - 1):
             quad = [
@@ -328,7 +354,7 @@ class Builder:
         pr = [(float(r), float(h)) for r, h in profile]
         rmax = max(r for r, _ in pr)
         if self.hi and rmax > 0.004:
-            segs = max(segs, min(24, int(round(segs * (1.3 if rmax < 0.008 else 1.7)))))
+            segs = max(segs, min(30, int(round(segs * (1.6 if rmax < 0.008 else 2.1)))))
         seg_n = []
         for (r0, h0), (r1, h1) in zip(pr[:-1], pr[1:]):
             dr, dh = r1 - r0, h1 - h0
