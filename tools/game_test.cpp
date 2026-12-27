@@ -447,7 +447,41 @@ int main(int argc, char** argv) {
             bb.path = -1;
             hb.TestBurst(0);
             CHECK((hb.TestBots()[0].severed & game::kCutHead) != 0);
-            CHECK(hb.TestGibs() == 0);
+            CHECK(hb.TestGibs() >= 6);  // the head comes apart into pieces
+        }
+        {
+            // a pistol round to the head: one piece flies off, a moment later the rest bursts
+            game::Game ps;
+            game::Bot& pb = OneBot(ps, 0.0f, -17.0f);
+            pb.path = -1;
+            ps.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
+            const game::Bot& a = ps.Bots()[0];
+            CHECK(!a.alive && a.headT > 0.0f && (a.severed & game::kCutHead) == 0);
+            const size_t first = ps.TestGibs();
+            CHECK(first >= 1 && first <= 2);  // the piece (and a helmet, if worn)
+            Run(ps, {}, 1.0f);
+            CHECK((ps.Bots()[0].severed & game::kCutHead) != 0 && ps.TestGibs() >= first + 6);
+
+            game::Game twice;  // a second round does not wait
+            game::Bot& tb = OneBot(twice, 0.0f, -17.0f);
+            tb.path = -1;
+            twice.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
+            twice.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
+            const bool stillThere = (twice.Bots()[0].severed & game::kCutHead) == 0;
+            // the body may already have sagged out of that line: aim at where the head is now
+            if (stillThere && twice.Bots()[0].rag.on) {
+                const auto h = twice.Bots()[0].rag.p[game::kJHead];
+                twice.TestCast({h.x, h.y, h.z - 3.0f}, {0.0f, 0.0f, 1.0f}, 28);
+            }
+            CHECK((twice.Bots()[0].severed & game::kCutHead) != 0);
+
+            game::Game clean;  // with blood off nothing comes off
+            clean.Cfg().blood = false;
+            game::Bot& cb = OneBot(clean, 0.0f, -17.0f);
+            cb.path = -1;
+            clean.TestCast({0.0f, 1.70f, -27.0f}, {0.0f, 0.0f, 1.0f}, 28);
+            Run(clean, {}, 1.0f);
+            CHECK(clean.TestGibs() == 0 && clean.Bots()[0].severed == 0 && clean.Bots()[0].headT == 0.0f);
         }
 
         {
@@ -739,7 +773,7 @@ int main(int argc, char** argv) {
         game::Game g;
         g.TestBots()[0].path = -1;
         g.TestSever(0, game::kCutHead | game::kCutArmR);
-        CHECK(g.TestGibs() == 1);  // the arm flies off, the head is destroyed instead
+        CHECK(g.TestGibs() == 8);  // the arm flies off, the head bursts into seven pieces
         CHECK((g.TestBots()[0].severed & game::kCutHead) != 0);
         CHECK(g.TestBloodDrops() > 40);
         Run(g, {}, 6.0f);

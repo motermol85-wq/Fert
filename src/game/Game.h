@@ -146,6 +146,8 @@ struct Bot {
     std::vector<Wound> wounds;
     float gash[6] = {};       // skull laid open per face (+x -x +y -y +z -z), 0 intact
     bool helmetOff = false;
+    float headT = 0;          // a piece of the skull is off: the rest of the head goes when this runs out
+    Float3 headDir{};         // the way that round was going
     // dismemberment: bit set per severed part (see kCut*), stump positions in bot-local space
     unsigned severed = 0;
     Float3 stump[5]{};
@@ -494,7 +496,10 @@ private:
     int FindCorpse() const;
     void UpdateBlood(float dt);
     void AddWound(Bot& b, Float3 worldHit, float angle, Float3 dir);  // dir: the way the shot or blade travelled
-    void OpenHead(Bot& b, Float3 dir, Float3 hit);  // a head wound that leaves the head on
+    void OpenHead(Bot& b, Float3 dir, Float3 hit);  // the wound on the side the round went in
+    void BreakHead(Bot& b, Float3 dir, Float3 hit);  // pistol and rifle: one piece flies off, then the rest
+    void HeadPieces(Bot& b, Float3 dir);             // what is left of a bursting head, flying apart
+    void AddGib(const Gib& g);
     bool DestroysHead(int damage) const { return damage >= 80 || (shotKind_ == kShotPellet && headPellets_ >= 4); }
     void AddSplats(int n);
     BotPoseIn PoseOf(const Bot& b, bool lod) const;

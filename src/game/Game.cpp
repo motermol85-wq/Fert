@@ -909,6 +909,8 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
 
         if (burst && bit == kCutHead) {  // the head is destroyed: no head flies off, a cloud of gore does
             const Float3 hp = gm::TransformPoint(place, cl);
+            HeadPieces(b, dir);
+            b.headT = 0;
             SpawnBlood(hp, dir, 46, 6.5f, 2.0f);
             SpawnBlood(hp, {0, 1, 0}, 30, 5.0f, 1.8f);
             SpawnBlood(hp, {-dir.x, 0.3f, -dir.z}, 20, 3.0f, 1.2f);
@@ -950,8 +952,7 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
         g.w = {(Rand() - 0.5f) * 20.0f, (Rand() - 0.5f) * 14.0f, (Rand() - 0.5f) * 20.0f};
         g.bleed = 3.5f;
         g.life = 0;
-        if (gibs_.size() >= 14) gibs_.erase(gibs_.begin());
-        gibs_.push_back(g);
+        AddGib(g);
 
         // fountain, chunks, mist and a bigger pool
         const Float3 up = gm::Normalize(gm::Sub(gm::TransformPoint(place, {cut.x, cut.y + 0.3f, cut.z}), cutW));
@@ -965,6 +966,113 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
     AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.5f, true);
     Emit(Snd::Splat, 1.0f);
     trauma_ = std::min(1.0f, trauma_ + 0.12f);
+}
+
+void Game::AddGib(const Gib& g) {
+    if (gibs_.size() >= 32) gibs_.erase(gibs_.begin());
+    gibs_.push_back(g);
+}
+
+namespace {
+const Float3 kHeadSkin{0.56f, 0.40f, 0.31f}, kHeadMeat{0.42f, 0.03f, 0.035f}, kHeadBone{0.86f, 0.82f, 0.70f}, kHeadBrain{0.74f, 0.46f, 0.46f};
+
+// a small box of a head piece, placed against the piece's own centre
+GibBox HeadBit(Float3 size, Float3 at, Float3 color) {
+    return {gm::Mul(gm::Scaling(size.x, size.y, size.z), gm::Translation(at.x, at.y, at.z)), color};
+}
+}  // namespace
+
+// The rest of the head comes apart: pieces of skull with skin or headgear still on them, bone and brain.
+void Game::HeadPieces(Bot& b, Float3 dir) {
+    BotRig rig;
+    BotRigOf(b, false, rig);
+    const BotBox* skull = nullptr;
+    for (const BotBox& bx : rig.boxes)
+        if (bx.seg == kSegHead) {
+            skull = &bx;
+            break;
+        }
+    if (!skull) return;
+    const Float3 mid = gm::TransformPoint(BotPlace(b), skull->center);
+    const Float3 cover = b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull->color;  // hair under a helmet, or the balaclava
+    const Float3 face = b.team == 1 ? kHeadSkin : skull->color;
+    for (int i = 0; i < 7; ++i) {
+        const float a = static_cast<float>(i) * 0.898f + Rand() * 0.7f;  // spread all the way round
+        const Float3 out{std::cos(a), Rand() * 0.9f - 0.1f, std::sin(a)};
+        Gib g;
+        g.p = {mid.x + out.x * 0.06f, mid.y + out.y * 0.06f, mid.z + out.z * 0.06f};
+        if (i == 5) {  // a lump of brain
+            g.boxes.push_back(HeadBit({0.060f, 0.045f, 0.055f}, {0, 0, 0}, kHeadBrain));
+            g.boxes.push_back(HeadBit({0.035f, 0.050f, 0.030f}, {0.02f, 0.008f, 0.012f}, kHeadMeat));
+        } else if (i == 6) {  // the jaw
+            g.boxes.push_back(HeadBit({0.085f, 0.028f, 0.070f}, {0, 0, 0}, face));
+            g.boxes.push_back(HeadBit({0.070f, 0.010f, 0.050f}, {0, 0.018f, 0}, kHeadBone));
+            g.boxes.push_back(HeadBit({0.060f, 0.014f, 0.040f}, {0, -0.016f, -0.010f}, kHeadMeat));
+        } else {  // a plate of skull: outside, the bone, the torn inside
+            const float w = 0.055f + 0.035f * Rand(), h = 0.045f + 0.035f * Rand();
+            g.boxes.push_back(HeadBit({w, h, 0.016f}, {0, 0, 0.012f}, i % 2 ? cover : face));
+            g.boxes.push_back(HeadBit({w * 0.92f, h * 0.90f, 0.010f}, {0.004f, 0, -0.001f}, kHeadBone));
+            g.boxes.push_back(HeadBit({w * 0.70f, h * 0.65f, 0.012f}, {-0.006f, 0.004f, -0.011f}, kHeadMeat));
+        }
+        g.rot = gm::Mul(gm::RotationX(Rand() * 6.0f), gm::RotationY(Rand() * 6.0f));
+        const float f = 1.4f + Rand() * 2.2f;
+        g.v = {out.x * f + dir.x * 1.6f, 1.4f + Rand() * 2.6f + out.y, out.z * f + dir.z * 1.6f};
+        g.w = {(Rand() - 0.5f) * 24.0f, (Rand() - 0.5f) * 18.0f, (Rand() - 0.5f) * 24.0f};
+        g.rad = 0.05f;
+        g.bleed = 1.6f;
+        g.life = 6.0f;  // small pieces are cleared away sooner than limbs
+        AddGib(g);
+    }
+}
+
+// A pistol or rifle round to the head: it blows a piece of the skull away, and a moment later what is left
+// bursts apart. Another round in between finishes it at once.
+void Game::BreakHead(Bot& b, Float3 dir, Float3 hit) {
+    if (!cfg_.blood || (b.severed & kCutHead)) return;
+    if (b.headT > 0.0f) {
+        Sever(b, kCutHead, dir, 4.0f, true);
+        return;
+    }
+    OpenHead(b, dir, hit);
+    BotRig rig;
+    BotRigOf(b, false, rig);
+    const BotBox* skull = nullptr;
+    for (const BotBox& bx : rig.boxes)
+        if (bx.seg == kSegHead) {
+            skull = &bx;
+            break;
+        }
+    if (!skull) return;
+    // the top of the skull is gone too, not just a hole where it went in
+    b.gash[2] = 1.0f;
+    for (float& g : b.gash)
+        if (g > 0.0f) g = 1.0f;
+    const Mat4 place = BotPlace(b);
+    const Float3 mid = gm::TransformPoint(place, skull->center);
+    const Float3 cover = b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull->color;
+    const Float3 face = b.team == 1 ? kHeadSkin : skull->color;
+    float side = Rand() < 0.5f ? -1.0f : 1.0f;
+    const Float3 across{dir.z * side, 0.0f, -dir.x * side};
+    Gib g;  // the piece: scalp and forehead on a curve of bone
+    g.p = {mid.x + across.x * 0.08f, mid.y + 0.09f, mid.z + across.z * 0.08f};
+    g.boxes.push_back(HeadBit({0.125f, 0.030f, 0.120f}, {0, 0.022f, 0}, cover));
+    g.boxes.push_back(HeadBit({0.110f, 0.052f, 0.022f}, {0, -0.008f, 0.055f}, face));
+    g.boxes.push_back(HeadBit({0.022f, 0.052f, 0.100f}, {0.055f, -0.008f, 0.0f}, cover));
+    g.boxes.push_back(HeadBit({0.108f, 0.012f, 0.104f}, {0, 0.001f, 0}, kHeadBone));
+    g.boxes.push_back(HeadBit({0.085f, 0.022f, 0.080f}, {-0.006f, -0.014f, -0.004f}, kHeadMeat));
+    g.boxes.push_back(HeadBit({0.040f, 0.024f, 0.036f}, {0.016f, -0.030f, 0.012f}, kHeadBrain));
+    g.rot = gm::Identity();
+    g.v = {across.x * 1.7f + dir.x * 1.4f, 2.6f + Rand() * 0.8f, across.z * 1.7f + dir.z * 1.4f};
+    g.w = {(Rand() - 0.5f) * 14.0f, (Rand() - 0.5f) * 8.0f, side * (6.0f + Rand() * 6.0f)};
+    g.rad = 0.08f;
+    g.bleed = 2.5f;
+    g.life = 4.0f;
+    AddGib(g);
+    SpawnBlood({mid.x, mid.y + 0.08f, mid.z}, {across.x, 0.8f, across.z}, 24, 3.8f, 1.4f);
+    SpawnChunks({mid.x, mid.y + 0.05f, mid.z}, {across.x, 0.6f, across.z}, 7, true);
+    BloodPuffs({mid.x, mid.y + 0.08f, mid.z}, {across.x, 0.5f, across.z}, 5, 0.6f);
+    b.headDir = dir;
+    b.headT = 0.32f + 0.12f * Rand();
 }
 
 void Game::UpdateGibs(float dt) {
@@ -1141,15 +1249,25 @@ void Game::OpenHead(Bot& b, Float3 dir, Float3 hit) {
         for (const BotBox& bx : rig.boxes) {
             if (bx.seg != kSegHead || k++ != 1) continue;
             Gib g;
-            const Float3 cw = gm::TransformPoint(place, bx.center);
-            g.boxes.push_back({gm::Mul(bx.world, gm::Mul(place, gm::Translation(-cw.x, -cw.y, -cw.z))), bx.color});
+            const Float3 cw = gm::TransformPoint(place, bx.center), col = bx.color;
+            const Float3 dark{col.x * 0.55f, col.y * 0.55f, col.z * 0.55f}, pad{0.05f, 0.04f, 0.035f};
+            auto slab = [&](float w, float h, float d, float y, float z, Float3 c2) {
+                g.boxes.push_back({gm::Mul(gm::Scaling(w, h, d), gm::Translation(0.0f, y, z)), c2});
+            };
+            slab(0.250f, 0.022f, 0.285f, -0.040f, 0.0f, dark);   // rim
+            slab(0.232f, 0.050f, 0.262f, -0.005f, 0.0f, col);    // shell, stepping in to a rounded crown
+            slab(0.196f, 0.032f, 0.224f, 0.034f, 0.0f, col);
+            slab(0.130f, 0.018f, 0.156f, 0.058f, 0.0f, col);
+            slab(0.196f, 0.010f, 0.222f, -0.054f, 0.0f, pad);    // padding inside
+            slab(0.090f, 0.030f, 0.012f, -0.004f, 0.136f, dark);  // night vision mount
+            for (float x : {-0.105f, 0.105f})  // torn chin straps
+                g.boxes.push_back({gm::Mul(gm::Scaling(0.008f, 0.085f, 0.022f), gm::Translation(x, -0.092f, 0.02f)), pad});
             g.p = cw;
-            g.rot = gm::Identity();
+            g.rot = gm::RotationY(b.yaw);
             g.rad = 0.12f;
             g.v = {dir.x * 2.5f + (Rand() - 0.5f), 2.2f + Rand(), dir.z * 2.5f + (Rand() - 0.5f)};
             g.w = {(Rand() - 0.5f) * 12.0f, (Rand() - 0.5f) * 8.0f, (Rand() - 0.5f) * 12.0f};
-            if (gibs_.size() >= 14) gibs_.erase(gibs_.begin());
-            gibs_.push_back(g);
+            AddGib(g);
             break;
         }
     }
@@ -1272,7 +1390,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
                 if (bit == kCutHead) {
                     if (shotKind_ == kShotPellet) ++headPellets_;
                     if (DestroysHead(damage)) Sever(b, bit, d, 4.0f);
-                    else OpenHead(b, d, hitP);
+                    else BreakHead(b, d, hitP);
                 } else if (bit && (damage >= 80 || shotKind_ == kShotPellet) && Rand() < 0.4f) {
                     Sever(b, bit, d, 4.0f);
                 }
@@ -1355,8 +1473,8 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             SpawnBlood(hitP, blade ? side : d, blade ? 14 : head ? 40 : 24, blade ? 2.6f : head ? 7.0f : 5.0f, 1.8f);
             AddBloodDecal({b.x, 0.0f, b.z}, 1, 1.0f, 0.35f, true);
             trauma_ = std::min(1.0f, trauma_ + 0.1f);
-            // Only a sniper round or a shotgun at arm's length tears parts off. Pistols and rifles
-            // leave the head on, laid open where they hit; a blade leaves cuts.
+            // A sniper round or a shotgun at arm's length bursts the head at once and can tear off limbs.
+            // Pistols and rifles take the head apart in two stages; a blade leaves cuts and nothing else.
             const float over = static_cast<float>(-b.hp);
             unsigned cut = 0;
             const bool blade = shotKind_ == kShotStab || shotKind_ == kShotSlash;
@@ -1365,7 +1483,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
                 case 3:
                     if (blade) break;
                     if (DestroysHead(damage)) cut = kCutHead;
-                    else OpenHead(b, d, hitP);
+                    else BreakHead(b, d, hitP);
                     break;
                 case 4:
                 case 5:
@@ -1620,6 +1738,10 @@ void Game::UpdateBots(float dt) {
                 while (da < -gm::kPi) da += 2.0f * gm::kPi;
                 b.yaw += da * k;
             }
+            if (b.headT > 0.0f && (b.headT -= dt) <= 0.0f) {  // and now the rest of the head
+                b.headT = 0;
+                Sever(b, kCutHead, b.headDir, 3.0f, true);
+            }
             if (b.writheT > 0.0f && b.fall > 0.5f) {  // twitching, moaning on the ground
                 b.writheT -= dt;
                 b.writhePhase += dt * (6.0f + 4.0f * std::min(1.0f, b.writheT));
@@ -1682,6 +1804,7 @@ void Game::UpdateBots(float dt) {
                 b.wounds.clear();
                 std::fill(std::begin(b.gash), std::end(b.gash), 0.0f);
                 b.helmetOff = false;
+                b.headT = 0;
                 b.severed = 0;
                 b.spurt = 0;
                 b.state = kBotNormal;
