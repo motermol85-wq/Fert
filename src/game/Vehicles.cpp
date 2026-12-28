@@ -10,7 +10,7 @@ namespace game {
 namespace {
 
 constexpr float kPi = 3.14159265f;
-enum Mat { kPaint = 0, kMetal = 1, kRed = 2, kRubber = 3, kGlass = 4, kLamp = 5, kAmber = 6 };
+enum Mat { kPaint = 0, kMetal = 1, kRed = 2, kRubber = 3, kGlass = 4, kLamp = 5, kAmber = 6, kCabinGlass = 7 };
 
 Float3 Sub(const Float3& a, const Float3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 Float3 Add(const Float3& a, const Float3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -26,6 +26,7 @@ float Clamp01(float v) { return std::min(1.0f, std::max(0.0f, v)); }
 struct Mesh {
     std::vector<render::MeshVertex>& v;
     std::vector<uint32_t>& idx;
+    float splitX = 0.0f;  // wide boxes are cut across so that they can bend with a rounded nose
 
     void Tri(const Float3& a, const Float3& na, const Float3& b, const Float3& nb, const Float3& c, const Float3& nc, int mat) {
         const Float3 g = Cross(Sub(b, a), Sub(c, a));
@@ -59,6 +60,16 @@ struct Mesh {
                     for (float t : {1.0f, 0.5f, 0.0f}) out.push_back(h[a] - r * t);
                 } else {  // a small chamfer needs one step
                     out = {l[a], l[a] + r, h[a] - r, h[a]};
+                }
+                if (a == 0 && splitX > 0.0f) {
+                    std::vector<float> fine;
+                    for (size_t i = 0; i + 1 < out.size(); ++i) {
+                        const float gap = out[i + 1] - out[i];
+                        const int cuts = std::max(1, static_cast<int>(std::ceil(gap / splitX)));
+                        for (int c = 0; c < cuts; ++c) fine.push_back(out[i] + gap * static_cast<float>(c) / static_cast<float>(cuts));
+                    }
+                    fine.push_back(out.back());
+                    return fine;
                 }
                 return out;
             };
@@ -251,7 +262,15 @@ void Loft(Mesh& m, std::vector<float> zs, MakeFn make, MatFn mat) {
         for (size_t j = 0; j + 1 < np; ++j)
             for (float mirror : {1.0f, -1.0f}) {
                 const Float3 a{mirror * s[i].pts[j].x, s[i].pts[j].y, zs[i]}, b{mirror * s[i].pts[j + 1].x, s[i].pts[j + 1].y, zs[i]};
-                m.Tri(c, n, a, n, b, n, kPaint);
+                constexpr int kRings = 3;
+                for (int k = 0; k < kRings; ++k) {
+                    const float t0 = static_cast<float>(k) / kRings, t1 = static_cast<float>(k + 1) / kRings;
+                    auto at = [&](const Float3& e, float t) { return Add(c, Times(Sub(e, c), t)); };
+                    if (k == 0)
+                        m.Tri(c, n, at(a, t1), n, at(b, t1), n, kPaint);
+                    else
+                        m.Quad(at(a, t0), n, at(a, t1), n, at(b, t1), n, at(b, t0), n, kPaint);
+                }
             }
     }
 }
@@ -277,7 +296,28 @@ struct CarShape {
     float roofTop;
 };
 
+// Rounds the nose and tail in plan view: the corners are drawn back and every detail on them bends along.
+void Bow(std::vector<render::MeshVertex>& v) {
+    constexpr float kStart = 1.74f, kLength = 0.42f, kDepth = 0.19f, kHalf = 0.945f;
+    for (render::MeshVertex& p : v) {
+        const float az = std::fabs(p.p[2]);
+        if (az <= kStart) continue;
+        const float side = p.p[2] > 0.0f ? 1.0f : -1.0f;
+        const float t = std::min(1.0f, (az - kStart) / kLength), f = t * t * (3.0f - 2.0f * t);
+        const float slope = t < 1.0f ? 6.0f * t * (1.0f - t) / kLength : 0.0f;
+        const float u = p.p[0] / kHalf;
+        const float gx = side * kDepth * 2.0f * p.p[0] / (kHalf * kHalf) * f, gz = kDepth * u * u * slope;
+        p.p[2] -= side * kDepth * u * u * f;
+        const float nz = p.n[2] / std::max(0.3f, 1.0f - gz);
+        const Float3 n = Unit({p.n[0] + gx * nz, p.n[1], nz});
+        p.n[0] = n.x;
+        p.n[1] = n.y;
+        p.n[2] = n.z;
+    }
+}
+
 void BuildCar(Mesh& m, const CarShape& c) {
+    m.splitX = 0.20f;
     constexpr float kWheelZ = 1.36f, kWheelR = 0.34f, kArch = 0.43f;
     auto bottom = [&](float z) {
         float b = std::fabs(z) > 1.95f ? 0.30f + (std::fabs(z) - 1.95f) * 0.55f : 0.30f;
@@ -323,18 +363,65 @@ void BuildCar(Mesh& m, const CarShape& c) {
             return s;
         },
         [&](size_t j, float z) {
-            if (j == 0) return static_cast<int>(kRubber);  // window seal
+            if (j == 0) return static_cast<int>(z > c.side0 - 0.08f && z < c.side1 + 0.08f ? kRubber : kPaint);  // window seal
             if (j == 1) {
                 if (std::fabs(z - c.pillar) < 0.05f) return static_cast<int>(kRubber);
-                return static_cast<int>(z > c.side0 && z < c.side1 ? kGlass : kPaint);
+                return static_cast<int>(z > c.side0 && z < c.side1 ? kCabinGlass : kPaint);
             }
             if (j == 2) return static_cast<int>(kPaint);  // roof rail and pillars
             const bool glass = (z > c.rearGlass0 && z < c.rearGlass1) || (z > c.frontGlass0 && z < c.frontGlass1);
-            return static_cast<int>(glass ? kGlass : kPaint);
+            return static_cast<int>(glass ? kCabinGlass : kPaint);
         });
 
+    // shut lines of the bonnet (and of the boot lid on a saloon), following the panels
+    auto deck = [&](float z, float x) {
+        const float w = c.width(z), belt = c.belt(z);
+        const float y5 = std::max(bottom(z) + 0.09f, 0.66f), y6 = std::max(y5 + 0.01f, belt - 0.085f);
+        const float ya = std::max(y6 + 0.008f, belt - 0.012f), yb = std::max(y6 + 0.012f, belt + 0.022f);
+        const float yc = std::max(y6 + 0.015f, belt + 0.036f), xa = w - 0.075f, xb = w * 0.55f, ax = std::fabs(x);
+        const float y = ax > xb ? yb + (ya - yb) * Clamp01((ax - xb) / (xa - xb)) : yc + (yb - yc) * (ax / xb);
+        return Float3{x, y + 0.002f, z};
+    };
+    auto seam = [&](float z0, float z1) {  // two along the sides and one across the far end
+        const float zFar = std::fabs(z1) > std::fabs(z0) ? z1 : z0;
+        auto edge = [&](float z) { return std::min(c.width(z) - 0.13f, 0.76f); };
+        for (float side : {-1.0f, 1.0f}) {
+            Float3 prev{};
+            for (int i = 0; i <= 8; ++i) {
+                const float z = z0 + (z1 - z0) * static_cast<float>(i) / 8.0f;
+                const Float3 p = deck(z, side * edge(z));
+                if (i > 0) m.Rod(prev, p, 0.0055f, kRubber, 4);
+                prev = p;
+            }
+        }
+        Float3 prev{};
+        for (int i = 0; i <= 12; ++i) {
+            const Float3 p = deck(zFar, edge(zFar) * (static_cast<float>(i) / 6.0f - 1.0f));
+            if (i > 0) m.Rod(prev, p, 0.0055f, kRubber, 4);
+            prev = p;
+        }
+    };
+    seam(c.cabinFront + 0.04f, 2.05f);
+    if (c.cabinRear > -1.8f) seam(-2.08f, c.cabinRear - 0.04f);
+
+    // windscreen wipers, parked along the foot of the glass
+    auto screen = [&](float x, float z) {
+        const float belt = c.belt(z), t = Clamp01((c.roof(z) - belt) / std::max(0.05f, c.roofTop - belt));
+        const float base = c.width(z) - 0.085f, top = base + (c.width(z) - 0.255f - base) * t;
+        const float roof = std::max(c.roof(z), belt + 0.02f);
+        const float u = Clamp01(std::fabs(x) / std::max(0.1f, top - 0.065f));
+        const float mid = std::max(belt + 0.05f, roof + 0.030f), rim = std::max(belt + 0.045f, roof - 0.008f);
+        return Float3{x, mid + (rim - mid) * u * u + 0.012f, z};
+    };
+    for (float x0 : {0.50f, -0.02f}) {
+        const float z = c.frontGlass1 - 0.06f;
+        const Float3 pivot = screen(x0, z + 0.04f), elbow = screen(x0 - 0.20f, z - 0.01f), tip = screen(x0 - 0.52f, z - 0.05f);
+        m.Rod(pivot, elbow, 0.010f, kRubber, 6);
+        m.Rod(elbow, tip, 0.008f, kRubber, 6);
+        m.Rod(screen(x0 - 0.06f, z - 0.015f), screen(x0 - 0.50f, z - 0.075f), 0.009f, kRubber, 4);  // the blade
+    }
+
     for (float side : {-1.0f, 1.0f}) {
-        for (float end : {-1.0f, 1.0f}) m.Wheel(side * 0.82f, kWheelR, end * kWheelZ, kWheelR, 0.115f, side, true);
         // chrome surround of the side windows
         {
             Float3 lowPrev{}, highPrev{};
@@ -368,8 +455,8 @@ void BuildCar(Mesh& m, const CarShape& c) {
         m.Box(side * (mw + 0.11f), my + 0.01f, mz - 0.047f, 0.060f, 0.045f, 0.004f, 0.0f, kGlass);
         // door seams and handles
         for (float z : {c.side1 - 0.02f, c.pillar, c.side0 + 0.22f}) {
-            const float w = c.width(z);
-            m.Box(side * (w + 0.004f), 0.66f, z, 0.010f, 0.20f, 0.004f, 0.0f, kRubber);
+            const float w = c.width(z), up = c.belt(z) - 0.02f;
+            m.Box(side * (w + 0.004f), 0.5f * (0.40f + up), z, 0.010f, 0.5f * (up - 0.40f), 0.004f, 0.0f, kRubber);
         }
         for (float z : {c.pillar + 0.16f, c.side0 + 0.38f})
             m.Box(side * (c.width(z) + 0.004f), c.belt(z) - 0.14f, z, 0.016f, 0.018f, 0.075f, 0.012f, kMetal);
@@ -420,11 +507,11 @@ void BuildCar(Mesh& m, const CarShape& c) {
     // high brake light, roof antenna, boot seam
     m.Box(0.0f, c.roof(c.rearGlass1) - 0.012f, c.rearGlass1 - 0.015f, 0.13f, 0.014f, 0.022f, 0.008f, kRed);
     m.Rod({0.0f, c.roof(c.rearGlass1 + 0.15f) + 0.020f, c.rearGlass1 + 0.15f}, {0.0f, c.roofTop + 0.11f, c.rearGlass1 - 0.02f}, 0.011f, kRubber, 6);
-    // wipers
-    for (float x : {-0.30f, 0.22f}) {
-        const float z = c.frontGlass1 - 0.05f;
-        m.Rod({x, c.roof(z) + 0.045f, z}, {x + 0.42f, c.roof(z - 0.06f) + 0.045f, z - 0.06f}, 0.010f, kRubber, 5);
-    }
+    // everything so far is bodywork: round its ends, then put the (round) wheels on
+    Bow(m.v);
+    m.splitX = 0.0f;
+    for (float side : {-1.0f, 1.0f})
+        for (float end : {-1.0f, 1.0f}) m.Wheel(side * 0.82f, kWheelR, end * kWheelZ, kWheelR, 0.115f, side, true);
 }
 
 // ---------------------------------------------------------------- truck (cab towards +z)
@@ -599,9 +686,9 @@ void BuildVehicle(VehicleKind kind, std::vector<render::MeshVertex>& vertices, s
             const CarShape c{{{{-2.15f, 0.96f}, {-2.06f, 1.02f}, {-1.45f, 1.01f}, {0.90f, 0.94f}, {1.35f, 0.89f}, {1.92f, 0.79f},
                                {2.08f, 0.72f}, {2.15f, 0.66f}}},
                              width,
-                             {{{-2.08f, 1.02f}, {-1.86f, 1.46f}, {-1.60f, 1.57f}, {-0.30f, 1.59f}, {0.15f, 1.53f}, {0.30f, 1.46f},
-                               {0.95f, 0.94f}}},
-                             -2.08f, 0.95f, -2.04f, -1.70f, 0.22f, 0.90f, -1.55f, 0.70f, -0.35f, 1.59f};
+                             {{{-2.08f, 1.02f}, {-1.82f, 1.32f}, {-1.55f, 1.47f}, {-1.15f, 1.54f}, {-0.45f, 1.55f}, {0.15f, 1.49f},
+                               {0.30f, 1.43f}, {0.95f, 0.94f}}},
+                             -2.08f, 0.95f, -2.02f, -1.56f, 0.22f, 0.90f, -1.40f, 0.70f, -0.35f, 1.55f};
             BuildCar(m, c);
             break;
         }
