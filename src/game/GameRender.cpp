@@ -855,6 +855,8 @@ void Game::DrawViewmodel(render::IRenderer& r) {
                                                        gm::Translation(0.0f, 0.0f, -0.04f)), world)
                                       : world;
     r.DrawMesh(mi.handle, gunWorld, mi.colors);
+    ejectWorld_ = gm::TransformPoint(gunWorld, {mi.ejector.x - 0.008f, mi.ejector.y, mi.ejector.z});
+    ejectSeen_ = true;
     auto part = [&](int k, Float3 o) {
         if (mi.part[k] >= 0) r.DrawMesh(mi.part[k], gm::Mul(gm::Translation(o.x, o.y, o.z), world), mi.colors);
     };

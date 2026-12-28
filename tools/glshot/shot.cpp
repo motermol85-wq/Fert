@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"hs4", 0, 0.14f, 105}, {"hs5", 0, 0.28f, 105}, {"hs6", 0, 0.46f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}, {"gashT", 0, 0.03f, 120}, {"gashC", 0, 0.03f, 121}, {"gashG", 0, 3.0f, 122}, {"gashS", 0, 3.0f, 123}, {"half0", 0, 0.03f, 140}, {"half1", 0, 0.03f, 141}, {"half2", 0, 0.03f, 142}, {"half3", 0, 0.03f, 143}, {"cutA", 0, 0.05f, 130}, {"cutB", 0, 1.5f, 131}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"hs4", 0, 0.14f, 105}, {"hs5", 0, 0.28f, 105}, {"hs6", 0, 0.46f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}, {"gashT", 0, 0.03f, 120}, {"gashC", 0, 0.03f, 121}, {"gashG", 0, 3.0f, 122}, {"gashS", 0, 3.0f, 123}, {"half0", 0, 0.03f, 140}, {"half1", 0, 0.03f, 141}, {"half2", 0, 0.03f, 142}, {"half3", 0, 0.03f, 143}, {"brass0", 0, 0.01f, 150}, {"brass1", 0, 0.01f, 151}, {"cutA", 0, 0.05f, 130}, {"cutB", 0, 1.5f, 131}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -152,6 +152,19 @@ int main(int argc, char** argv) {
                 const float ang = gr.kill == 142 ? 0.70f : gr.kill == 143 ? 1.40f : -0.10f;  // round to the broken side
                 body.x = -0.62f * std::sin(ang); body.z = -20.0f - 0.62f * std::cos(ang); body.y = 0; gg.TestSetView(ang, 0.04f);
                 for (int i = 0; i < 40; ++i) { gg.TestSetView(ang, 0.04f); game::InputState c; gg.Update(1.0f / 64.0f, c); bb[0].x = 0; bb[0].z = -20; bb[0].yaw = 3.14159f; }
+            }
+            else if (gr.kill == 150 || gr.kill == 151) {  // cases from four kinds of gun: flying, then lying
+                gg.TestBots().clear(); body.x = 0.0f; body.z = -24.0f; gg.TestSetView(0.0f, -0.55f);
+                const char* guns[] = {"sentinel_9", "kodiak_7", "osprey", "breaker_auto"};
+                for (int g2 = 0; g2 < (gr.kill == 150 ? 2 : 4); ++g2) {
+                    gg.TestView(guns[g2], 10, -1.0f, -1.0f);
+                    for (int i = 0; i < 90; ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); gg.Render(r, static_cast<float>(W), static_cast<float>(H)); }
+                    for (int k = 0; k < 3; ++k) {
+                        game::InputState fi; fi.fireEdge = true; fi.fireHeld = true; gg.Update(1.0f / 64.0f, fi);
+                        for (int i = 0; i < (gr.kill == 150 && k == 2 && g2 == 1 ? 7 : 80); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); gg.Render(r, static_cast<float>(W), static_cast<float>(H)); }
+                    }
+                }
+                if (gr.kill == 151) { body.x = 1.45f; body.z = -24.45f; gg.TestSetView(0.0f, -1.05f); for (int i = 0; i < 40; ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); } }
             }
             else if (gr.kill == 130 || gr.kill == 131) {
                 body.x = 0.0f; body.z = -21.25f; gg.TestSetView(0.0f, -0.27f); gg.TestSelect(2);

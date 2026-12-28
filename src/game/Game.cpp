@@ -89,6 +89,8 @@ void Game::Reset() {
     InitSupplies();
     puffs_.clear();
     casings_.clear();
+    ejectIn_ = 0.0f;
+    ejectSeen_ = false;
     blastFlash_ = 0;
     fly_ = false;
 
@@ -202,6 +204,7 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         }
         for (int k = 0; k < 3; ++k) mi.colors[k] = wm.colors[k];
         mi.muzzle = wm.muzzle;
+        mi.ejector = wm.ejector;
 
         // sight line and handguard position, read from the geometry
         float topY = -1e9f, topZ = 0.0f, minY = 1e9f;
@@ -246,6 +249,7 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
         }
         BuildHalfBrain(verts, inds);
         brainMesh_ = r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size());
+        BuildCasingMeshes(r);
     }
     {
         std::vector<render::MeshVertex> verts;
@@ -411,6 +415,8 @@ void Game::StartReload() {
     reloadT_ = w.st->reload;
     adsToggle_ = false;
     Emit(w.st->slot == 1 ? Snd::ReloadPistol : Snd::Reload);
+    if (std::string_view(w.st->id) == "thumper")
+        for (int i = w.ammo; i < w.st->mag; ++i) EjectCasing();
 }
 
 void Game::FinishReload() {
@@ -1526,7 +1532,13 @@ void Game::Fire() {
     swayRoll_ += (Rand() - 0.5f) * 0.10f;
     flash_ = 0.06f;
     muzzleSmoke_ = true;
-    EjectCasing();
+    const std::string_view id = st.id;
+    if (id == "longbow" || id == "osprey" || id == "breaker_pump") {  // worked by hand after the shot
+        ejectIn_ = 0.47f * 60.0f / static_cast<float>(st.rpm);
+        ejectSlot_ = cur_;
+    } else if (id != "thumper") {  // the double barrel keeps its hulls until it is broken open
+        EjectCasing();
+    }
 }
 
 // Starts the next knife move; the blade does its damage part of the way through (UpdateMelee).
@@ -2174,29 +2186,7 @@ void Game::Update(float dt, InputState& in) {
     blastFlash_ = std::max(0.0f, blastFlash_ - dt * 1.4f);
     jitX_ *= std::max(0.0f, 1.0f - dt * 14.0f);
     jitY_ *= std::max(0.0f, 1.0f - dt * 14.0f);
-    for (size_t i = 0; i < casings_.size();) {  // brass tumbles, bounces on the floor and clinks
-        Casing& k = casings_[i];
-        k.life -= dt;
-        k.v.y -= 16.0f * dt;
-        k.p = {k.p.x + k.v.x * dt, k.p.y + k.v.y * dt, k.p.z + k.v.z * dt};
-        k.rot = {k.rot.x + k.w.x * dt, k.rot.y + k.w.y * dt, k.rot.z + k.w.z * dt};
-        const float fl = FloorBelow2(k.p) + 0.01f;
-        if (k.p.y < fl) {
-            k.p.y = fl;
-            if (!k.clinked && k.v.y < -1.0f) {
-                k.clinked = true;
-                Emit(Snd::Casing, 0.35f);
-            }
-            k.v = {k.v.x * 0.45f, std::fabs(k.v.y) * 0.3f, k.v.z * 0.45f};
-            k.w = {k.w.x * 0.4f, k.w.y * 0.4f, k.w.z * 0.4f};
-        }
-        if (k.life <= 0.0f) {
-            casings_[i] = casings_.back();
-            casings_.pop_back();
-            continue;
-        }
-        ++i;
-    }
+    UpdateCasings(dt);
 
     // look speed (for the weapon sway): smoothed rate of the yaw / pitch the player applied
     {

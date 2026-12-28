@@ -81,10 +81,14 @@ struct Puff {
     bool add = false;
 };
 
-struct Casing {  // ejected brass
+enum CasingKind { kCasePistol = 0, kCaseBigPistol, kCaseRifle, kCaseSniper, kCaseShell, kCaseKinds };
+
+struct Casing {  // ejected brass and spent shotgun hulls
     Float3 p{}, v{}, rot{}, w{};
     float life = 0;
-    bool clinked = false;
+    int kind = kCasePistol;
+    int bounces = 0;
+    bool rest = false;  // lying still on the floor
 };
 
 enum WoundKind { kWoundBullet = 0, kWoundStab, kWoundSlash };
@@ -407,6 +411,7 @@ private:
         int handle = -1;
         Float3 colors[3]{};
         Float3 muzzle{0, 0.04f, 0.5f};
+        Float3 ejector{-0.02f, 0.05f, 0.0f};  // the ejection port
         float sightY = 0.06f, sightZ = 0.0f;  // iron sight line, weapon space
         float foreZ = 0.25f, foreBottom = -0.04f;
         float minY = -0.1f;
@@ -528,6 +533,8 @@ private:
     void InitSupplies();
     float FloorBelow2(Float3 p) const;
     void EjectCasing();
+    void UpdateCasings(float dt);
+    void BuildCasingMeshes(render::IRenderer& r);
     void FinishBleedOut(Bot& b);
     float VoiceGain(const Bot& b) const;
     Snd PickCry(int mode);  // 0 pain/clutch, 1 death, 2 moan: scream, plea (help / no no / stop please) or yelp
@@ -571,6 +578,11 @@ private:
     std::vector<Grenade> thrown_;
     std::vector<Puff> puffs_;
     std::vector<Casing> casings_;
+    int casingMesh_[kCaseKinds] = {-1, -1, -1, -1, -1};
+    float ejectIn_ = 0.0f;  // a bolt or a pump throws the case out when it is worked, not at the shot
+    int ejectSlot_ = -1;
+    Float3 ejectWorld_{};   // where the port of the gun in hand was when it was last drawn
+    bool ejectSeen_ = false;
     Float3 muzzleWorld_{}, blastPos_{};
     std::unique_ptr<LevelGeometry> level_;  // baked once, re-uploaded after the surface is recreated
     std::vector<Aabb> sunBlockers_;

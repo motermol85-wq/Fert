@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <string_view>
 
 #include "game/Game.h"
 
@@ -495,28 +497,157 @@ void Game::DrawGrenades(render::IRenderer& r) {
 
 // ------------------------------------------------------------------ brass
 
+namespace {
+
+// weapon materials fixed in the shader (+32: rubbed bright on an edge)
+constexpr float kMatDark = 3.0f, kMatBrass = 5.0f, kMatRed = 6.0f, kMatCopper = 7.0f, kMatEdge = 32.0f;
+
+struct CaseSize {
+    float radius, length;  // metres, real cartridge sizes a little enlarged so they can be seen
+};
+constexpr CaseSize kCaseSize[kCaseKinds] = {
+    {0.0056f, 0.023f}, {0.0075f, 0.038f}, {0.0063f, 0.046f}, {0.0086f, 0.076f}, {0.0112f, 0.070f}};
+
+struct ProfilePoint {
+    float r, z, mat;  // radius and height as fractions of the case; mat colours the ring that follows
+};
+
+// a surface of revolution about +Z, centred on the middle of the case
+void Turn(std::vector<render::MeshVertex>& v, std::vector<uint32_t>& idx, const ProfilePoint* p, int n, CaseSize size) {
+    constexpr int kSeg = 14;
+    for (int k = 0; k + 1 < n; ++k) {
+        const float r0 = p[k].r * size.radius, r1 = p[k + 1].r * size.radius;
+        const float z0 = (p[k].z - 0.5f) * size.length, z1 = (p[k + 1].z - 0.5f) * size.length;
+        const float dr = r1 - r0, dz = z1 - z0, len = std::sqrt(dr * dr + dz * dz);
+        if (len < 1e-6f) continue;
+        const float nr = dz / len, nz = -dr / len;
+        const uint32_t base = static_cast<uint32_t>(v.size());
+        for (int s = 0; s <= kSeg; ++s) {
+            const float a = static_cast<float>(s) * 2.0f * gm::kPi / kSeg, ca = std::cos(a), sa = std::sin(a);
+            v.push_back({{r0 * ca, r0 * sa, z0}, {nr * ca, nr * sa, nz}, p[k].mat});
+            v.push_back({{r1 * ca, r1 * sa, z1}, {nr * ca, nr * sa, nz}, p[k].mat});
+        }
+        for (int s = 0; s < kSeg; ++s) {
+            const uint32_t i = base + static_cast<uint32_t>(s) * 2;
+            for (uint32_t o : {0u, 2u, 3u, 0u, 3u, 1u}) idx.push_back(i + o);
+        }
+    }
+}
+
+int CasingOf(const WeaponStats& st) {
+    const std::string_view id = st.id;
+    if (st.pellets > 1) return kCaseShell;
+    if (id == "longbow" || id == "osprey") return kCaseSniper;
+    if (id == "hammer_50") return kCaseBigPistol;
+    if (st.slot == 1 || id == "wasp_9" || id == "hornet" || id == "badger_45" || id == "mantis") return kCasePistol;
+    return kCaseRifle;
+}
+
+}  // namespace
+
+void Game::BuildCasingMeshes(render::IRenderer& r) {
+    // head of the case: copper primer, rim, extractor groove
+    const ProfilePoint straight[] = {
+        {0.0f, 0.0f, kMatCopper},        {0.42f, 0.0f, kMatDark},          {0.50f, 0.0f, kMatBrass + kMatEdge},
+        {0.96f, 0.0f, kMatBrass + kMatEdge}, {1.0f, 0.03f, kMatBrass},     {1.0f, 0.09f, kMatBrass},
+        {0.82f, 0.13f, kMatBrass},       {0.82f, 0.17f, kMatBrass},        {0.99f, 0.22f, kMatBrass},
+        {0.95f, 0.97f, kMatBrass + kMatEdge}, {0.93f, 1.0f, kMatBrass + kMatEdge}, {0.82f, 1.0f, kMatDark},
+        {0.80f, 0.50f, kMatDark},        {0.0f, 0.50f, kMatDark}};
+    const ProfilePoint bottle[] = {  // rifle and sniper cases: a shoulder and a neck
+        {0.0f, 0.0f, kMatCopper},        {0.40f, 0.0f, kMatDark},          {0.50f, 0.0f, kMatBrass + kMatEdge},
+        {0.95f, 0.0f, kMatBrass + kMatEdge}, {1.0f, 0.02f, kMatBrass},     {1.0f, 0.05f, kMatBrass},
+        {0.83f, 0.07f, kMatBrass},       {0.83f, 0.09f, kMatBrass},        {0.99f, 0.12f, kMatBrass},
+        {0.92f, 0.70f, kMatBrass},       {0.68f, 0.80f, kMatBrass},        {0.67f, 0.97f, kMatBrass + kMatEdge},
+        {0.65f, 1.0f, kMatBrass + kMatEdge}, {0.55f, 1.0f, kMatDark},      {0.54f, 0.72f, kMatDark},
+        {0.0f, 0.72f, kMatDark}};
+    const ProfilePoint shell[] = {  // a fired 12 gauge: brass head, red hull, the crimp opened out
+        {0.0f, 0.0f, kMatCopper},        {0.34f, 0.0f, kMatDark},          {0.42f, 0.0f, kMatBrass + kMatEdge},
+        {0.96f, 0.0f, kMatBrass + kMatEdge}, {1.0f, 0.02f, kMatBrass},     {1.0f, 0.05f, kMatBrass},
+        {0.90f, 0.07f, kMatBrass},       {0.93f, 0.23f, kMatBrass + kMatEdge}, {0.89f, 0.24f, kMatRed},
+        {0.89f, 0.30f, kMatRed},         {0.91f, 0.31f, kMatRed},          {0.91f, 0.88f, kMatRed + kMatEdge},
+        {0.80f, 0.93f, kMatRed},         {0.93f, 1.0f, kMatRed + kMatEdge}, {0.80f, 0.99f, kMatDark},
+        {0.74f, 0.55f, kMatDark},        {0.0f, 0.55f, kMatDark}};
+    for (int kind = 0; kind < kCaseKinds; ++kind) {
+        std::vector<render::MeshVertex> v;
+        std::vector<uint32_t> idx;
+        if (kind == kCaseShell)
+            Turn(v, idx, shell, static_cast<int>(std::size(shell)), kCaseSize[kind]);
+        else if (kind == kCaseRifle || kind == kCaseSniper)
+            Turn(v, idx, bottle, static_cast<int>(std::size(bottle)), kCaseSize[kind]);
+        else
+            Turn(v, idx, straight, static_cast<int>(std::size(straight)), kCaseSize[kind]);
+        casingMesh_[kind] = r.CreateMesh(v.data(), v.size(), idx.data(), idx.size());
+    }
+}
+
 void Game::EjectCasing() {
+    if (cur_ < 0 || !slots_[cur_].st || slots_[cur_].st->melee) return;
     const WeaponStats& st = *slots_[cur_].st;
-    if (st.melee || st.pellets > 1) return;
-    if (casings_.size() >= 40) casings_.erase(casings_.begin());
+    if (casings_.size() >= 48) casings_.erase(casings_.begin());
     const Float3 vd = ViewDir();
     const Float3 rt = gm::Normalize(gm::Cross({0, 1, 0}, vd));
     const Float3 e = CamEye();
     Casing c;
+    c.kind = CasingOf(st);
     c.p = {e.x + rt.x * 0.17f + vd.x * 0.42f, e.y - 0.12f + vd.y * 0.42f, e.z + rt.z * 0.17f + vd.z * 0.42f};
-    const float sp = 2.0f + Rand() * 1.2f;
-    c.v = {rt.x * sp + vd.x * 0.3f + (Rand() - 0.5f) * 0.6f, 1.4f + Rand() * 1.2f, rt.z * sp + vd.z * 0.3f + (Rand() - 0.5f) * 0.6f};
-    c.rot = {Rand() * 6.0f, Rand() * 6.0f, Rand() * 6.0f};
-    c.w = {(Rand() - 0.5f) * 40.0f, (Rand() - 0.5f) * 40.0f, (Rand() - 0.5f) * 40.0f};
-    c.life = 6.0f;
+    const Float3 off = gm::Sub(ejectWorld_, e);
+    if (ejectSeen_ && off.x * off.x + off.y * off.y + off.z * off.z < 1.0f) c.p = ejectWorld_;  // out of the port itself
+    // up and to the right, a touch back, the way an extractor throws it
+    const float side = (c.kind == kCaseShell ? 1.3f : 1.7f) + Rand() * 0.8f;
+    const float back = -0.25f - Rand() * 0.45f;
+    c.v = {rt.x * side + vd.x * back + (Rand() - 0.5f) * 0.3f, 1.3f + Rand() * 0.9f, rt.z * side + vd.z * back + (Rand() - 0.5f) * 0.3f};
+    c.rot = {-std::asin(std::clamp(vd.y, -1.0f, 1.0f)), std::atan2(vd.x, vd.z), 0.0f};  // lying along the barrel
+    c.w = {(Rand() < 0.5f ? -1.0f : 1.0f) * (14.0f + Rand() * 16.0f), -(6.0f + Rand() * 9.0f), (Rand() - 0.5f) * 6.0f};
+    c.life = 25.0f;
     casings_.push_back(c);
 }
 
-void Game::DrawCasings(render::IRenderer& r) {
-    for (const Casing& c : casings_) {
-        const Mat4 rot = gm::Mul(gm::Mul(gm::RotationX(c.rot.x), gm::RotationY(c.rot.y)), gm::RotationZ(c.rot.z));
-        r.DrawBox(gm::Mul(gm::Mul(gm::Scaling(0.013f, 0.013f, 0.045f), rot), gm::Translation(c.p.x, c.p.y, c.p.z)), {0.86f, 0.64f, 0.22f});
+void Game::UpdateCasings(float dt) {
+    if (ejectIn_ > 0.0f && (ejectIn_ -= dt) <= 0.0f && cur_ == ejectSlot_) EjectCasing();
+    for (size_t i = 0; i < casings_.size();) {  // brass tumbles, bounces, rolls a little and comes to rest
+        Casing& k = casings_[i];
+        k.life -= dt;
+        if (k.life <= 0.0f) {
+            casings_[i] = casings_.back();
+            casings_.pop_back();
+            continue;
+        }
+        ++i;
+        if (k.rest) continue;
+        k.v.y -= 9.8f * dt;
+        k.p = {k.p.x + k.v.x * dt, k.p.y + k.v.y * dt, k.p.z + k.v.z * dt};
+        k.rot = {k.rot.x + k.w.x * dt, k.rot.y + k.w.y * dt, k.rot.z + k.w.z * dt};
+        const float fl = FloorBelow2(k.p) + kCaseSize[k.kind].radius;
+        if (k.p.y >= fl) continue;
+        k.p.y = fl;
+        const float hit = -k.v.y;
+        if (hit > 0.7f && k.bounces < 3) {
+            ++k.bounces;
+            if (k.bounces < 3) Emit(Snd::Casing, (k.kind == kCaseShell ? 0.22f : 0.38f) / static_cast<float>(k.bounces));
+            k.v = {k.v.x * 0.55f + (Rand() - 0.5f) * 0.5f, hit * (k.kind == kCaseShell ? 0.24f : 0.36f), k.v.z * 0.55f + (Rand() - 0.5f) * 0.5f};
+            k.w = {k.w.x * 0.55f, (Rand() - 0.5f) * 30.0f, 0.0f};
+        } else {  // flat on the ground, sliding to a stop
+            k.v = {k.v.x * std::max(0.0f, 1.0f - dt * 6.0f), 0.0f, k.v.z * std::max(0.0f, 1.0f - dt * 6.0f)};
+            k.rot.x = 0.0f;
+            k.rot.z = 0.0f;
+            k.w = {0.0f, k.w.y * std::max(0.0f, 1.0f - dt * 5.0f), 0.0f};
+            if (k.v.x * k.v.x + k.v.z * k.v.z < 0.004f) k.rest = true;
+        }
     }
+}
+
+void Game::DrawCasings(render::IRenderer& r) {
+    const Float3 eye = CamEye();
+    static const Float3 kColors[3]{};  // only the fixed weapon materials are used
+    r.SetSurface(render::kSurfWeapon);
+    for (const Casing& c : casings_) {
+        const float dx = c.p.x - eye.x, dz = c.p.z - eye.z;
+        if (casingMesh_[c.kind] < 0 || dx * dx + dz * dz > 18.0f * 18.0f) continue;  // too small to see far off
+        const Mat4 rot = gm::Mul(gm::Mul(gm::RotationX(c.rot.x), gm::RotationY(c.rot.y)), gm::RotationZ(c.rot.z));
+        Probe(r, {c.p.x, c.p.y + 0.1f, c.p.z});
+        r.DrawMesh(casingMesh_[c.kind], gm::Mul(rot, gm::Translation(c.p.x, c.p.y, c.p.z)), kColors);
+    }
+    r.SetSurface(render::kSurfPlain);
 }
 
 }  // namespace game
