@@ -62,20 +62,40 @@ Map BuildHarborYard() {
         m.boxes.back().invisible = true;
         m.boxes.back().shades = true;
     };
+    // collision of an upright drum: three hidden boxes that follow the circle closely
+    auto drumBlock = [&](float cx, float cz, float r, float h) {
+        const float k = 0.42f * r, d = 0.74f * r;
+        const float half[3][2] = {{r, k}, {k, r}, {d, d}};
+        for (const auto& s : half) {
+            box(cx - s[0], cz - s[1], cx + s[0], cz + s[1], h, {0.2f, 0.2f, 0.2f});
+            m.boxes.back().invisible = true;
+        }
+    };
+    auto drum = [&](float x0, float y0, float z0, float x1, float y1, float z1, Float3 c, float bevel = 0.02f, float hole = 0.0f,
+                    float taper = 1.0f) {
+        deco(x0, y0, z0, x1, y1, z1, c);
+        MakeRound(m.boxes.back(), 1, bevel, hole, taper);
+    };
     auto barrel = [&](float cx, float cz, Float3 c) {
-        box(cx - 0.29f, cz - 0.29f, cx + 0.29f, cz + 0.29f, 0.95f, c);
-        deco(cx - 0.31f, 0.2f, cz - 0.31f, cx + 0.31f, 0.27f, cz + 0.31f, Mul(c, 0.6f));
-        deco(cx - 0.31f, 0.66f, cz - 0.31f, cx + 0.31f, 0.73f, cz + 0.31f, Mul(c, 0.6f));
-        deco(cx - 0.25f, 0.95f, cz - 0.25f, cx + 0.25f, 0.98f, cz + 0.25f, black);
+        drumBlock(cx, cz, 0.29f, 0.95f);
+        drum(cx - 0.29f, 0.0f, cz - 0.29f, cx + 0.29f, 0.93f, cz + 0.29f, c, 0.03f);
+        for (float y : {0.27f, 0.63f}) drum(cx - 0.31f, y, cz - 0.31f, cx + 0.31f, y + 0.045f, cz + 0.31f, Mul(c, 0.75f), 0.018f, -1.0f);  // hoops
+        drum(cx - 0.30f, 0.0f, cz - 0.30f, cx + 0.30f, 0.055f, cz + 0.30f, Mul(c, 0.6f), 0.012f, -1.0f);  // chimes
+        drum(cx - 0.30f, 0.90f, cz - 0.30f, cx + 0.30f, 0.955f, cz + 0.30f, Mul(c, 0.6f), 0.0f, 0.86f);
+        drum(cx - 0.14f, 0.93f, cz - 0.09f, cx - 0.04f, 0.955f, cz + 0.01f, steel);  // bungs
+        drum(cx + 0.08f, 0.93f, cz + 0.06f, cx + 0.15f, 0.950f, cz + 0.13f, steel);
     };
     auto pole = [&](float cx, float cz) {
         const Float3 zinc{0.055f, 0.057f, 0.062f}, zincDark{0.035f, 0.036f, 0.040f};
-        box(cx - 0.1f, cz - 0.1f, cx + 0.1f, cz + 0.1f, 5.2f, zinc);                                        // galvanised steel mast
-        deco(cx - 0.16f, 0.25f, cz - 0.16f, cx + 0.16f, 1.1f, cz + 0.16f, zincDark);                         // thicker base section
-        deco(cx - 0.24f, 0.0f, cz - 0.24f, cx + 0.24f, 0.25f, cz + 0.24f, {0.58f, 0.58f, 0.57f});            // concrete footing
-        deco(cx - 0.20f, 0.25f, cz - 0.20f, cx + 0.20f, 0.30f, cz + 0.20f, zincDark);                        // base plate
+        box(cx - 0.11f, cz - 0.11f, cx + 0.11f, cz + 0.11f, 5.2f, zinc);                                    // galvanised steel mast
+        MakeRound(m.boxes.back(), 1, 0.01f, 0.0f, 0.8f);
+        drum(cx - 0.16f, 0.25f, cz - 0.16f, cx + 0.16f, 1.1f, cz + 0.16f, zincDark, 0.04f);                  // thicker base section
+        drum(cx - 0.24f, 0.0f, cz - 0.24f, cx + 0.24f, 0.25f, cz + 0.24f, {0.58f, 0.58f, 0.57f}, 0.04f);     // concrete footing
+        drum(cx - 0.20f, 0.25f, cz - 0.20f, cx + 0.20f, 0.30f, cz + 0.20f, zincDark, 0.008f);                // base plate
         deco(cx - 0.45f, 5.1f, cz - 0.07f, cx + 0.12f, 5.2f, cz + 0.07f, zinc);                              // arm
-        deco(cx - 0.55f, 4.98f, cz - 0.17f, cx - 0.02f, 5.10f, cz + 0.17f, {0.10f, 0.105f, 0.115f});           // lamp housing
+        MakeRound(m.boxes.back(), 0, 0.01f);
+        deco(cx - 0.55f, 4.98f, cz - 0.17f, cx - 0.02f, 5.10f, cz + 0.17f, {0.10f, 0.105f, 0.115f});         // lamp housing
+        MakeSoft(m.boxes.back(), 0.05f);
         deco(cx - 0.50f, 4.93f, cz - 0.13f, cx - 0.07f, 4.98f, cz + 0.13f, {1.0f, 0.93f, 0.72f});            // lamp glass
     };
     auto pallet = [&](float cx, float cz, int stack) {
@@ -190,10 +210,18 @@ Map BuildHarborYard() {
     box(-11.5f, -7.5f, -10.5f, -6.5f, 2.0f, wood, 1.0f);
     box(10, -8, 12, -6, 1.0f, wood);
     box(12, -6, 14, -4, 1.0f, wood);
-    box(-8, -10, -4, -9.4f, 1.2f, concrete, 0.0f, true);   // jersey barriers
-    box(4, -10, 8, -9.4f, 1.2f, concrete, 0.0f, true);
-    deco(-8, 1.2f, -10.05f, -4, 1.3f, -9.35f, Mul(concrete, 0.8f));
-    deco(4, 1.2f, -10.05f, 8, 1.3f, -9.35f, Mul(concrete, 0.8f));
+    for (float x0 : {-8.0f, 4.0f}) {  // road barriers: hidden blocks to collide with, two cast sections drawn on each
+        box(x0, -10.0f, x0 + 4.0f, -9.4f, 0.36f, concrete);
+        m.boxes.back().invisible = true;
+        box(x0, -9.84f, x0 + 4.0f, -9.56f, 1.2f, concrete, 0.36f);
+        m.boxes.back().invisible = true;
+        for (int i = 0; i < 2; ++i) {
+            const float a = x0 + 2.0f * static_cast<float>(i) + 0.012f;
+            deco(a, 0.0f, -10.0f, a + 1.976f, 1.2f, -9.4f, concrete);
+            m.boxes.back().shape = Shape::Barrier;
+            m.boxes.back().surface = render::kSurfConcrete;
+        }
+    }
     container(-3, -3, 3, 3, 2.6f, red);                    // central container
     container(-22, -2, -16, 0.6f, 2.6f, blue);
     container(16, -4, 22, -1.4f, 2.6f, green);
@@ -294,8 +322,16 @@ Map BuildHarborYard() {
     pallet(-9.2f, 26.8f, 1);
     crate(-4.5f, 27, 1.2f);
     barrel(-10.5f, 23, red);
-    deco(-12.0f, 2.45f, 16.62f, 12.0f, 2.65f, 16.72f, steel);   // pipes along the north wall
-    deco(-12.0f, 2.80f, 16.62f, 12.0f, 2.95f, 16.75f, {0.55f, 0.20f, 0.16f});
+    deco(-12.0f, 2.45f, 16.62f, 12.0f, 2.65f, 16.82f, steel);   // pipes along the north wall
+    MakeRound(m.boxes.back(), 0, 0.0f);
+    deco(-12.0f, 2.80f, 16.62f, 12.0f, 2.95f, 16.77f, {0.55f, 0.20f, 0.16f});
+    MakeRound(m.boxes.back(), 0, 0.0f);
+    for (float x = -10.0f; x < 11.0f; x += 4.0f) {  // flanges and clamps
+        deco(x, 2.43f, 16.60f, x + 0.07f, 2.67f, 16.84f, Mul(steel, 0.7f));
+        MakeRound(m.boxes.back(), 0, 0.008f);
+        deco(x + 1.6f, 2.78f, 16.60f, x + 1.66f, 2.97f, 16.79f, Mul(steel, 0.7f));
+        MakeRound(m.boxes.back(), 0, 0.008f);
+    }
 
     // ================= v3 additions: second sniper walkway, booths, vehicles, wall detail, ground detail
     const Float3 sand{0.66f, 0.58f, 0.40f};
@@ -303,20 +339,36 @@ Map BuildHarborYard() {
     const Float3 safety{0.92f, 0.62f, 0.10f};
     const Float3 white{0.82f, 0.83f, 0.82f};
 
+    // a wall of bags laid like bricks: one hidden block to collide with, the bags themselves drawn
     auto sandbags = [&](float x0, float z0, float x1, float z1, float h) {
         box(x0, z0, x1, z1, h, sand);
+        m.boxes.back().invisible = true;
         const bool alongX = (x1 - x0) >= (z1 - z0);
-        for (float y = 0.25f; y < h; y += 0.25f) {
-            if (alongX) {
-                deco(x0 - 0.04f, y - 0.03f, z0 - 0.05f, x1 + 0.04f, y + 0.03f, z1 + 0.05f, Mul(sand, 0.72f));
-            } else {
-                deco(x0 - 0.05f, y - 0.03f, z0 - 0.04f, x1 + 0.05f, y + 0.03f, z1 + 0.04f, Mul(sand, 0.72f));
+        const float len = alongX ? x1 - x0 : z1 - z0;
+        const int rows = std::max(1, static_cast<int>(h / 0.25f + 0.5f)), bags = std::max(1, static_cast<int>(len / 0.55f + 0.5f));
+        const float high = h / static_cast<float>(rows), one = len / static_cast<float>(bags);
+        for (int row = 0; row < rows; ++row)
+            for (int i = 0; i <= bags; ++i) {
+                const float off = row % 2 ? 0.5f : 0.0f;
+                const float a = std::max(0.0f, (static_cast<float>(i) - off) * one), e = std::min(len, (static_cast<float>(i + 1) - off) * one);
+                if (e - a < 0.18f) continue;
+                const float shift = 0.022f * std::sin(7.3f * static_cast<float>(i) + 3.1f * static_cast<float>(row) + x0);
+                const float y0 = high * static_cast<float>(row), y1 = y0 + high + 0.025f;
+                const Float3 c = (i * 3 + row) % 4 == 0 ? Mul(sand, 0.72f) : sand;
+                if (alongX)
+                    deco(x0 + a, y0, z0 - 0.03f + shift, x0 + e, y1, z1 + 0.03f + shift, c);
+                else
+                    deco(x0 - 0.03f + shift, y0, z0 + a, x1 + 0.03f + shift, y1, z0 + e, c);
+                MakeSoft(m.boxes.back(), 0.11f);
+                m.boxes.back().hole = 1.0f;  // rests on the bags below
             }
-        }
     };
     auto tires = [&](float cx, float cz, int n) {
-        for (int i = 0; i < n; ++i)
-            box(cx - 0.42f, cz - 0.42f, cx + 0.42f, cz + 0.42f, 0.28f * static_cast<float>(i + 1), {0.08f, 0.08f, 0.09f}, 0.28f * static_cast<float>(i));
+        for (int i = 0; i < n; ++i) {
+            const float y = 0.28f * static_cast<float>(i), ox = 0.025f * std::sin(5.0f * static_cast<float>(i) + cz);
+            box(cx + ox - 0.42f, cz - 0.42f, cx + ox + 0.42f, cz + 0.42f, y + 0.27f, {0.08f, 0.08f, 0.09f}, y);
+            MakeRound(m.boxes.back(), 1, 0.09f, 0.56f);
+        }
     };
     auto letter = [&](char ch, float x, float zc, float dir) {  // block letter on a side wall; dir = +1 inwards from the west wall
         const float t = 0.10f;
@@ -386,8 +438,12 @@ Map BuildHarborYard() {
     box(-38.4f, -13.2f, -36.0f, -11.6f, 1.4f, {0.22f, 0.30f, 0.46f});                            // utility cabinet
     deco(-38.3f, 1.4f, -13.1f, -36.1f, 1.46f, -11.7f, black);
     // concrete pipes
-    box(16, 13.2f, 19.2f, 14.4f, 1.2f, concrete, 0.0f, true);
-    box(16.4f, 14.4f, 18.8f, 15.4f, 1.0f, concrete, 0.0f, true);
+    for (int i = 0; i < 2; ++i) {  // lying on the ground, open at both ends
+        const float x0 = i ? 16.4f : 16.0f, x1 = i ? 18.8f : 19.2f, z0 = i ? 14.4f : 13.2f, z1 = i ? 15.4f : 14.4f, h = i ? 1.0f : 1.2f;
+        box(x0, z0, x1, z1, h, concrete, 0.0f, true);
+        MakeRound(m.boxes.back(), 0, 0.04f, 0.80f);
+        m.boxes.back().surface = render::kSurfConcrete;
+    }
     // sandbag lines and barrels
     sandbags(-34, -13.2f, -30, -12.6f, 1.0f);
     sandbags(34, -12.6f, 36, -12.0f, 0.75f);
@@ -460,8 +516,10 @@ Map BuildHarborYard() {
     m.v4Start = m.boxes.size();
     {
         // catwalk bridge over the middle lane: overhead cover, walk underneath
-        box(-9.4f, 3.0f, -8.8f, 3.6f, 2.9f, steel);
-        box(8.8f, 3.0f, 9.4f, 3.6f, 2.9f, steel);
+        for (float x : {-9.4f, 8.8f}) {
+            box(x, 3.0f, x + 0.6f, 3.6f, 2.9f, steel);
+            MakeRound(m.boxes.back(), 1, 0.02f);
+        }
         box(-9.4f, 3.0f, 9.4f, 4.4f, 2.95f, steel, 2.70f);
         deco(-9.4f, 2.95f, 3.0f, 9.4f, 3.05f, 3.06f, yellow);
         deco(-9.4f, 2.95f, 4.34f, 9.4f, 3.05f, 4.4f, yellow);
@@ -479,13 +537,24 @@ Map BuildHarborYard() {
         // fuel depot in the north-east corner: two tanks, pipe rack, pump house
         for (int k = 0; k < 2; ++k) {
             const float x0 = 26.0f + 4.2f * static_cast<float>(k);
-            box(x0, 23.6f, x0 + 3.6f, 27.2f, 3.0f, k == 0 ? Float3{0.66f, 0.66f, 0.62f} : Float3{0.60f, 0.62f, 0.64f});
-            deco(x0 - 0.04f, 0.0f, 23.56f, x0 + 3.64f, 0.5f, 27.24f, Mul(steel, 0.8f));
-            deco(x0 - 0.04f, 1.4f, 23.56f, x0 + 3.64f, 1.55f, 27.24f, red);
-            deco(x0 + 0.2f, 3.0f, 24.0f, x0 + 3.4f, 3.12f, 26.8f, Mul(steel, 0.7f));
-            deco(x0 + 1.7f, 3.12f, 25.2f, x0 + 2.1f, 3.5f, 25.6f, steel);
+            const Float3 shell = k == 0 ? Float3{0.66f, 0.66f, 0.62f} : Float3{0.60f, 0.62f, 0.64f};
+            drumBlock(x0 + 1.8f, 25.4f, 1.8f, 3.0f);
+            drum(x0, 0.0f, 23.6f, x0 + 3.6f, 3.0f, 27.2f, shell, 0.07f);
+            drum(x0 - 0.04f, 0.0f, 23.56f, x0 + 3.64f, 0.45f, 27.24f, Mul(steel, 0.8f), 0.04f, -1.0f);
+            for (float y : {1.4f, 2.85f})
+                drum(x0 - 0.02f, y, 23.58f, x0 + 3.62f, y + 0.14f, 27.22f, y < 2.0f ? red : Mul(steel, 0.7f), 0.02f, -1.0f);
+            drum(x0 + 0.12f, 3.0f, 23.72f, x0 + 3.48f, 3.22f, 27.08f, Mul(shell, 0.85f), 0.03f, 0.0f, 0.62f);  // domed lid
+            drum(x0 + 0.75f, 3.22f, 24.35f, x0 + 2.85f, 3.34f, 26.45f, Mul(shell, 0.85f), 0.03f, 0.0f, 0.4f);
+            drum(x0 + 1.62f, 3.30f, 25.22f, x0 + 1.98f, 3.52f, 25.58f, steel, 0.03f);                          // hatch
+            for (float x : {x0 + 1.55f, x0 + 2.0f}) deco(x, 0.0f, 23.46f, x + 0.05f, 3.35f, 23.51f, steel);    // ladder
+            for (float y = 0.3f; y < 3.25f; y += 0.3f) deco(x0 + 1.55f, y, 23.47f, x0 + 2.05f, y + 0.03f, 23.50f, steel);
         }
-        deco(29.5f, 1.0f, 24.6f, 30.3f, 1.2f, 25.0f, steel);  // pipe between the tanks
+        deco(29.5f, 1.0f, 24.66f, 30.3f, 1.24f, 24.90f, steel);  // pipe between the tanks
+        MakeRound(m.boxes.back(), 0, 0.0f);
+        for (float x : {29.6f, 30.14f}) {
+            deco(x, 0.96f, 24.62f, x + 0.06f, 1.28f, 24.94f, Mul(steel, 0.7f));
+            MakeRound(m.boxes.back(), 0, 0.01f);
+        }
         box(37.0f, 22.8f, 39.2f, 25.6f, 2.4f, {0.46f, 0.48f, 0.44f});  // pump house
         deco(36.9f, 2.4f, 22.7f, 39.3f, 2.55f, 25.7f, steel);
         deco(36.96f, 0.0f, 24.0f, 37.0f, 2.0f, 24.9f, black);
@@ -507,11 +576,14 @@ Map BuildHarborYard() {
         const Float3 zinc{0.055f, 0.057f, 0.062f}, zincDark{0.035f, 0.036f, 0.040f};
         for (const auto& pl : poles) {
             const float x = pl[0], z = pl[1];
-            box(x - 0.12f, z - 0.12f, x + 0.12f, z + 0.12f, 5.2f, zinc);
-            deco(x - 0.18f, 0.3f, z - 0.18f, x + 0.18f, 1.2f, z + 0.18f, zincDark);
-            deco(x - 0.28f, 0.0f, z - 0.28f, x + 0.28f, 0.3f, z + 0.28f, concrete);
+            box(x - 0.13f, z - 0.13f, x + 0.13f, z + 0.13f, 5.2f, zinc);
+            MakeRound(m.boxes.back(), 1, 0.01f, 0.0f, 0.75f);
+            drum(x - 0.18f, 0.3f, z - 0.18f, x + 0.18f, 1.2f, z + 0.18f, zincDark, 0.04f);
+            drum(x - 0.28f, 0.0f, z - 0.28f, x + 0.28f, 0.3f, z + 0.28f, concrete, 0.05f);
             deco(x - 0.55f, 5.1f, z - 0.08f, x + 0.14f, 5.2f, z + 0.08f, zinc);
+            MakeRound(m.boxes.back(), 0, 0.01f);
             deco(x - 0.65f, 4.98f, z - 0.19f, x - 0.02f, 5.10f, z + 0.19f, {0.10f, 0.105f, 0.115f});
+            MakeSoft(m.boxes.back(), 0.05f);
             deco(x - 0.60f, 4.93f, z - 0.15f, x - 0.07f, 4.98f, z + 0.15f, {1.0f, 0.93f, 0.72f});
         }
     }

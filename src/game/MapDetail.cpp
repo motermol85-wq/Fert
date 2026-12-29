@@ -54,6 +54,16 @@ struct Builder {
         b.surface = surface;
         m.boxes.push_back(b);
     }
+    // a drum, pipe or disc filling the box, turned about `axis`
+    void Cyl(int axis, float x0, float y0, float z0, float x1, float y1, float z1, Float3 c, float bevel = 0.0f, float hole = 0.0f,
+             float taper = 1.0f, int surface = 0) {
+        Deco(x0, y0, z0, x1, y1, z1, c, surface);
+        MakeRound(m.boxes.back(), axis, bevel, hole, taper);
+    }
+    // the same for an upright one, by its middle
+    void Post(float x, float z, float r, float y0, float y1, Float3 c, float bevel = 0.0f, float taper = 1.0f, int surface = 0) {
+        Cyl(1, x - r, y0, z - r, x + r, y1, z + r, c, bevel, 0.0f, taper, surface);
+    }
     // collision that is never drawn (the drawing is made of the pieces inside it)
     void Block(float x0, float y0, float z0, float x1, float y1, float z1) {
         MapBox b{{x0, y0, z0, x1, y1, z1}, kSteel, true, false, false};
@@ -101,6 +111,7 @@ void Windows(Builder& b, const Side& w, float first, int count) {
 
 void DrainPipe(Builder& b, const Side& w, float u) {
     b.On(w, u - 0.07f, u + 0.07f, 0.32f, 5.92f, 0.04f, 0.18f, kZinc);
+    MakeRound(b.m.boxes.back(), 1, 0.0f);
     for (float y : {1.0f, 2.6f, 4.2f, 5.5f}) b.On(w, u - 0.10f, u + 0.10f, y, y + 0.06f, 0.0f, 0.20f, kSteel);
     b.On(w, u - 0.07f, u + 0.07f, 0.18f, 0.32f, 0.04f, 0.34f, kZinc);
     b.On(w, u - 0.15f, u + 0.15f, 5.92f, 6.02f, 0.0f, 0.26f, kZinc);
@@ -336,7 +347,7 @@ void Warehouse(Builder& b, Rng& rng) {
         b.Deco(-9.22f, 3.46f, z + 0.01f, -9.18f, 4.0f, z + 0.05f, kBlack);
     }
     for (const Float3& p : {Float3{-11.4f, 0.0f, 20.72f}, Float3{11.24f, 0.0f, 25.2f}}) {
-        b.Deco(p.x, 0.85f, p.z, p.x + 0.16f, 1.38f, p.z + 0.16f, kRed);
+        b.Cyl(1, p.x, 0.85f, p.z, p.x + 0.16f, 1.40f, p.z + 0.16f, kRed, 0.045f);
         b.Deco(p.x + 0.05f, 1.38f, p.z + 0.05f, p.x + 0.11f, 1.47f, p.z + 0.11f, kBlack);
         b.Deco(p.x + 0.02f, 1.47f, p.z + 0.03f, p.x + 0.14f, 1.50f, p.z + 0.07f, kBlack);
     }
@@ -378,6 +389,7 @@ void Sheds(Builder& b) {
         for (float x : {x0 + 0.15f, x1 - 0.15f})
             for (float z : {-28.7f, -23.9f, -19.1f}) {
                 MapBox post{{x - 0.07f, 0.0f, z - 0.07f, x + 0.07f, 3.10f, z + 0.07f}, kSteel, true, false, false};
+                MakeRound(post, 1, 0.0f);
                 b.m.boxes.push_back(post);
                 b.Deco(x - 0.18f, 0.0f, z - 0.18f, x + 0.18f, 0.08f, z + 0.18f, kConcrete);
             }
@@ -477,7 +489,7 @@ void Litter(Builder& b, Rng& rng, float x, float z) {
             break;
         }
         default: {  // tin can
-            b.Deco(x, 0.0f, z, x + 0.07f, 0.11f, z + 0.07f, rng.Next() < 0.5f ? kRed : kZinc);
+            b.Cyl(1, x, 0.0f, z, x + 0.07f, 0.11f, z + 0.07f, rng.Next() < 0.5f ? kRed : kZinc, 0.006f);
             break;
         }
     }
@@ -525,10 +537,10 @@ void Scatter(Builder& b, Rng& rng) {
 void Props(Builder& b) {
     auto cone = [&](float x, float z) {
         b.Deco(x - 0.21f, 0.0f, z - 0.21f, x + 0.21f, 0.045f, z + 0.21f, kBlack);
-        b.Deco(x - 0.13f, 0.045f, z - 0.13f, x + 0.13f, 0.21f, z + 0.13f, kOrange);
-        b.Deco(x - 0.10f, 0.21f, z - 0.10f, x + 0.10f, 0.34f, z + 0.10f, kWhite);
-        b.Deco(x - 0.073f, 0.34f, z - 0.073f, x + 0.073f, 0.48f, z + 0.073f, kOrange);
-        b.Deco(x - 0.045f, 0.48f, z - 0.045f, x + 0.045f, 0.62f, z + 0.045f, kOrange);
+        MakeSoft(b.m.boxes.back(), 0.02f);
+        b.Post(x, z, 0.140f, 0.045f, 0.22f, kOrange, 0.0f, 0.76f);  // one straight taper, in three colours
+        b.Post(x, z, 0.106f, 0.22f, 0.36f, kWhite, 0.0f, 0.75f);
+        b.Post(x, z, 0.080f, 0.36f, 0.64f, kOrange, 0.012f, 0.40f);
     };
     cone(-28.6f, 8.8f);
     cone(-31.2f, 8.5f);
@@ -539,12 +551,10 @@ void Props(Builder& b) {
 
     auto spool = [&](float x, float z) {  // a cable drum standing on its rims
         for (float o : {-0.46f, 0.38f}) {
-            b.Deco(x - 0.52f, 0.24f, z + o, x + 0.52f, 0.80f, z + o + 0.08f, kWood);
-            b.Deco(x - 0.28f, 0.0f, z + o + 0.002f, x + 0.28f, 1.04f, z + o + 0.078f, kWood);
-            b.Deco(x - 0.42f, 0.10f, z + o + 0.001f, x + 0.42f, 0.94f, z + o + 0.079f, kWood);
-            b.Deco(x - 0.07f, 0.45f, z + o - 0.015f, x + 0.07f, 0.59f, z + o + 0.095f, kSteel);
+            b.Cyl(2, x - 0.52f, 0.0f, z + o, x + 0.52f, 1.04f, z + o + 0.08f, kWood, 0.015f);
+            b.Cyl(2, x - 0.09f, 0.43f, z + o - 0.015f, x + 0.09f, 0.61f, z + o + 0.095f, kSteel, 0.01f);
         }
-        b.Deco(x - 0.30f, 0.22f, z - 0.38f, x + 0.30f, 0.82f, z + 0.38f, kBlack);
+        b.Cyl(2, x - 0.30f, 0.22f, z - 0.38f, x + 0.30f, 0.82f, z + 0.38f, kBlack);
         b.Block(x - 0.52f, 0.0f, z - 0.46f, x + 0.52f, 1.0f, z + 0.46f);
     };
     spool(-17.0f, 28.0f);
@@ -591,7 +601,8 @@ void Backdrop(Builder& b, Rng& rng) {
     auto chimney = [&](float x, float z, float h) {
         for (int i = 0; i * 4.0f < h; ++i) {
             const float y = 4.0f * static_cast<float>(i), r = 1.5f - 0.05f * static_cast<float>(i);
-            b.Deco(x - r, y, z - r, x + r, y + 4.0f, z + r, i % 2 ? Float3{0.80f, 0.79f, 0.76f} : Float3{0.58f, 0.18f, 0.14f}, render::kSurfConcrete);
+            b.Post(x, z, r, y, y + 4.0f, i % 2 ? Float3{0.80f, 0.79f, 0.76f} : Float3{0.58f, 0.18f, 0.14f}, 0.0f, 1.0f - 0.05f / r,
+                   render::kSurfConcrete);
         }
     };
     chimney(-31.0f, 80.0f, 36.0f);
@@ -604,13 +615,13 @@ void Backdrop(Builder& b, Rng& rng) {
         b.Deco(53.0f, y, 33.9f, 57.0f, y + 0.18f, 34.1f, kSteel);
         b.Deco(53.0f, y, 37.9f, 57.0f, y + 0.18f, 38.1f, kSteel);
     }
-    b.Deco(52.2f, 11.0f, 33.2f, 57.8f, 14.6f, 38.8f, {0.52f, 0.54f, 0.52f}, render::kSurfRibbed);
-    b.Deco(52.8f, 14.6f, 33.8f, 57.2f, 15.4f, 38.2f, roof);
+    b.Post(55.0f, 36.0f, 2.8f, 11.0f, 14.6f, {0.52f, 0.54f, 0.52f}, 0.12f, 1.0f, render::kSurfRibbed);
+    b.Post(55.0f, 36.0f, 2.95f, 14.6f, 15.8f, roof, 0.0f, 0.08f);  // conical cap
 
     // power poles and sagging-free wires along both sides
     for (float x : {-44.0f, 44.0f}) {
         for (float z = -32.0f; z <= 32.1f; z += 16.0f) {
-            b.Deco(x - 0.14f, 0.0f, z - 0.14f, x + 0.14f, 9.4f, z + 0.14f, {0.28f, 0.20f, 0.13f}, render::kSurfWood);
+            b.Post(x, z, 0.15f, 0.0f, 9.4f, {0.28f, 0.20f, 0.13f}, 0.02f, 0.72f, render::kSurfWood);
             b.Deco(x - 0.9f, 8.8f, z - 0.07f, x + 0.9f, 8.95f, z + 0.07f, {0.28f, 0.20f, 0.13f}, render::kSurfWood);
         }
         for (float o : {-0.75f, 0.0f, 0.75f}) b.Deco(x + o, 9.0f, -32.0f, x + o + 0.035f, 9.035f, 32.0f, kBlack);
@@ -743,6 +754,86 @@ void CrateFittings(Builder& b) {
     }
 }
 
+// The small ironwork of a working yard: gas bottles, posts, cameras, vents, a dish, pipe stock.
+void Fittings(Builder& b) {
+    const Float3 bottle[3] = {{0.14f, 0.26f, 0.52f}, {0.55f, 0.11f, 0.08f}, {0.45f, 0.47f, 0.47f}};
+    for (int i = 0; i < 4; ++i) {  // gas bottles chained to the warehouse wall
+        const float x = 9.05f + 0.31f * static_cast<float>(i), z = 16.79f;
+        const Float3 c = bottle[(i * 2 + 1) % 3];
+        b.Post(x, z, 0.125f, 0.0f, 1.22f, c, 0.02f);
+        b.Post(x, z, 0.125f, 1.22f, 1.34f, c, 0.0f, 0.34f);  // shoulder
+        b.Post(x, z, 0.038f, 1.34f, 1.42f, kZinc, 0.006f);   // valve
+        b.Deco(x - 0.065f, 1.39f, z - 0.012f, x + 0.065f, 1.41f, z + 0.012f, kBlack);
+    }
+    b.Deco(8.9f, 0.86f, 16.90f, 10.14f, 0.88f, 16.93f, kBlack);
+    b.Block(8.9f, 0.0f, 16.62f, 10.14f, 1.35f, 16.93f);
+
+    for (float x : {-2.75f, 2.75f}) {  // striped posts guarding the warehouse door
+        b.Post(x, 15.72f, 0.09f, 0.0f, 0.95f, kYellow, 0.04f);
+        for (float y : {0.34f, 0.66f}) b.Post(x, 15.72f, 0.094f, y, y + 0.12f, kBlack);
+        b.Block(x - 0.08f, 0.0f, 15.64f, x + 0.08f, 0.95f, 15.80f);
+    }
+
+    // security cameras looking into the yard
+    auto camera = [&](const Side& w, float u) {
+        b.On(w, u - 0.05f, u + 0.05f, 3.56f, 3.68f, 0.0f, 0.03f, kSteel);
+        b.On(w, u - 0.022f, u + 0.022f, 3.56f, 3.61f, 0.03f, 0.20f, kSteel);
+        b.On(w, u - 0.07f, u + 0.07f, 3.44f, 3.57f, 0.12f, 0.40f, kWhite);
+        MakeSoft(b.m.boxes.back(), 0.035f);
+        b.On(w, u - 0.085f, u + 0.085f, 3.565f, 3.59f, 0.10f, 0.45f, kWhite);  // hood
+        const Float3 p = b.At(w, u, 3.505f, 0.41f);
+        b.Cyl(w.alongX ? 2 : 0, p.x - 0.042f, p.y - 0.042f, p.z - 0.042f, p.x + 0.042f, p.y + 0.042f, p.z + 0.042f, kBlack, 0.01f);
+    };
+    camera({true, -16.0f, -1.0f}, -18.2f);
+    camera({true, -15.0f, 1.0f}, 18.2f);
+    camera({true, -30.0f, 1.0f}, 0.6f);
+    camera({true, 16.0f, -1.0f}, 10.9f);
+    camera({false, -40.0f, 1.0f}, 15.2f);
+    camera({false, 40.0f, -1.0f}, 15.2f);
+
+    auto vent = [&](float x, float z, float y, float h) {  // a flue with its little roof
+        b.Post(x, z, 0.11f, y, y + h, kZinc);
+        b.Post(x, z, 0.13f, y, y + 0.06f, kSteel, 0.01f);
+        b.Post(x, z, 0.19f, y + h + 0.03f, y + h + 0.12f, kSteel, 0.0f, 0.3f);
+    };
+    vent(36.4f, 5.6f, 2.9f, 0.55f);
+    vent(-36.2f, 4.1f, 2.9f, 0.45f);
+    vent(-8.0f, 20.5f, 4.3f, 0.7f);
+    vent(-6.9f, 20.5f, 4.3f, 0.5f);
+    vent(6.0f, 25.0f, 4.3f, 0.6f);
+    // satellite dish on the warehouse roof
+    b.Post(8.0f, 17.6f, 0.04f, 4.3f, 5.0f, kSteel);
+    b.Cyl(2, 7.55f, 4.65f, 17.50f, 8.45f, 5.55f, 17.57f, kWhite, 0.025f);
+    b.Deco(7.99f, 5.08f, 17.20f, 8.01f, 5.11f, 17.50f, kSteel);
+    b.Cyl(2, 7.95f, 5.05f, 17.14f, 8.05f, 5.15f, 17.22f, kBlack, 0.012f);
+
+    // steel pipe stock resting on two timbers, by the west booth
+    for (float x : {-37.2f, -34.9f}) b.Deco(x, 0.0f, 7.55f, x + 0.16f, 0.09f, 8.55f, kWood);
+    auto length = [&](float z, float y, float shift) {
+        b.Cyl(0, -37.6f + shift, y, z, -34.4f + shift, y + 0.28f, z + 0.28f, {0.34f, 0.29f, 0.26f}, 0.008f, 0.82f);
+    };
+    for (int i = 0; i < 3; ++i) length(7.60f + 0.29f * static_cast<float>(i), 0.09f, i == 1 ? 0.22f : 0.0f);
+    length(7.745f, 0.335f, -0.1f);
+    length(8.035f, 0.335f, 0.12f);
+    b.Block(-37.6f, 0.0f, 7.58f, -34.3f, 0.60f, 8.46f);
+
+    // a fire hydrant at the foot of the divider
+    const float hx = 17.4f, hz = -14.62f;
+    b.Post(hx, hz, 0.19f, 0.0f, 0.07f, kRed, 0.02f);
+    b.Post(hx, hz, 0.13f, 0.07f, 0.60f, kRed, 0.02f);
+    b.Post(hx, hz, 0.16f, 0.52f, 0.60f, kRed, 0.02f);
+    b.Post(hx, hz, 0.14f, 0.60f, 0.74f, kRed, 0.0f, 0.35f);
+    b.Post(hx, hz, 0.035f, 0.73f, 0.79f, kZinc, 0.008f);
+    b.Cyl(0, hx - 0.21f, 0.36f, hz - 0.07f, hx + 0.21f, 0.50f, hz + 0.07f, kRed, 0.015f);
+    b.Cyl(2, hx - 0.085f, 0.30f, hz - 0.02f, hx + 0.085f, 0.47f, hz + 0.20f, kRed, 0.015f);
+    b.Block(hx - 0.17f, 0.0f, hz - 0.17f, hx + 0.17f, 0.76f, hz + 0.17f);
+
+    // an empty drum knocked over near site A
+    b.Cyl(0, -24.6f, 0.0f, 11.2f, -23.65f, 0.58f, 11.78f, {0.14f, 0.26f, 0.52f}, 0.025f);
+    for (float x : {-24.6f, -24.34f, -23.95f, -23.70f}) b.Cyl(0, x, -0.005f, 11.185f, x + 0.05f, 0.595f, 11.795f, {0.10f, 0.19f, 0.39f}, 0.012f);
+    b.Block(-24.6f, 0.0f, 11.24f, -23.65f, 0.55f, 11.74f);
+}
+
 // Drain grates in the yard, and hanging chains and a hose reel in the warehouse.
 void Grates(Builder& b) {
     for (const Float3& p : {Float3{-12.0f, 0.0f, -13.9f}, Float3{12.0f, 0.0f, -13.9f}, Float3{-30.0f, 0.0f, -14.3f},
@@ -764,14 +855,10 @@ void Grates(Builder& b) {
         b.Deco(p.x - 0.015f, y - 0.22f, p.z - 0.015f, p.x + 0.09f, y - 0.19f, p.z + 0.015f, kSteel);
     }
     const Side inner{true, 16.6f, 1.0f};
-    // fire hose reel: discs built from thin rows
+    // fire hose reel
     auto disc = [&](float radius, float d0, float d1, Float3 c) {
-        constexpr int kRows = 11;
-        for (int i = 0; i < kRows; ++i) {
-            const float h = 2.0f * radius / kRows, y0 = -radius + h * static_cast<float>(i);
-            const float mid = y0 + 0.5f * h, half = std::sqrt(std::max(0.0f, radius * radius - mid * mid));
-            b.On(inner, -8.9f - half, -8.9f + half, 1.25f + y0, 1.25f + y0 + h, d0, d1, c);
-        }
+        b.On(inner, -8.9f - radius, -8.9f + radius, 1.25f - radius, 1.25f + radius, d0, d1, c);
+        MakeRound(b.m.boxes.back(), 2, 0.012f);
     };
     disc(0.40f, 0.0f, 0.04f, kRed);
     disc(0.32f, 0.04f, 0.09f, {0.55f, 0.48f, 0.36f});
@@ -843,6 +930,7 @@ void DressYard(Map& m) {
     Walkways(b);
     CrateFittings(b);
     Grates(b);
+    Fittings(b);
     Backdrop(b, rng);
     Classify(m);
 }

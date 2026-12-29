@@ -285,7 +285,7 @@ bool Hidden(const Map& m, const Face& f) {
     const int a1 = (f.axis + 1) % 3, a2 = (f.axis + 2) % 3;
     const float probe = f.lo[f.axis] + static_cast<float>(f.sign) * 0.001f;
     for (size_t i = 0; i < m.boxes.size(); ++i) {
-        if (static_cast<int>(i) == f.box || m.boxes[i].invisible) continue;
+        if (static_cast<int>(i) == f.box || m.boxes[i].invisible || m.boxes[i].shape != Shape::Box) continue;
         const Aabb& o = m.boxes[i].b;
         if (probe > Comp(o, f.axis, false) && probe < Comp(o, f.axis, true) && Comp(o, a1, false) <= f.lo[a1] + 1e-4f &&
             Comp(o, a1, true) >= f.hi[a1] - 1e-4f && Comp(o, a2, false) <= f.lo[a2] + 1e-4f && Comp(o, a2, true) >= f.hi[a2] - 1e-4f)
@@ -293,6 +293,186 @@ bool Hidden(const Map& m, const Face& f) {
     }
     return false;
 }
+
+// ---- round things. They are baked like the box around them; every piece of their surface then borrows
+// the light of the box face it looks towards.
+struct Corner {
+    float p[3], n[3];
+};
+
+struct ShapeWriter {
+    const Face* faces[6] = {};  // +x, -x, +y, -y, +z, -z (missing where the box face is never seen)
+    const Face* yard = nullptr;
+    LevelBatch& batch;
+
+    void Quad(const Corner (&c)[4], int face = -1) {
+        float avg[3] = {0, 0, 0};
+        for (const Corner& k : c)
+            for (int i = 0; i < 3; ++i) avg[i] += k.n[i];
+        const Face* f = face >= 0 ? faces[face] : nullptr;
+        if (!f) {  // the face the piece looks at most, among those that exist
+            float best = 0.0f;
+            for (int side = 0; side < 6; ++side) {
+                const float d = avg[side / 2] * (side % 2 == 0 ? 1.0f : -1.0f);
+                if (faces[side] && d > best) {
+                    best = d;
+                    f = faces[side];
+                }
+            }
+        }
+        const uint32_t base = static_cast<uint32_t>(batch.vertices.size());
+        for (const Corner& k : c) {
+            render::MeshVertex mv{};
+            for (int i = 0; i < 3; ++i) {
+                mv.p[i] = k.p[i];
+                mv.n[i] = k.n[i];
+            }
+            int tu = 0, tv = 0;
+            if (f && f->lit) {
+                const int a1 = (f->axis + 1) % 3, a2 = (f->axis + 2) % 3;
+                const float u = std::clamp((k.p[a1] - f->lo[a1]) / std::max(1e-4f, f->hi[a1] - f->lo[a1]), 0.0f, 1.0f);
+                const float v = std::clamp((k.p[a2] - f->lo[a2]) / std::max(1e-4f, f->hi[a2] - f->lo[a2]), 0.0f, 1.0f);
+                tu = f->x + static_cast<int>(u * static_cast<float>(f->w - 1) + 0.5f);
+                tv = f->y + static_cast<int>(v * static_cast<float>(f->h - 1) + 0.5f);
+            } else if (f && f->onGround && yard && yard->lit) {
+                const float s = std::clamp((k.p[2] - yard->lo[2]) / (yard->hi[2] - yard->lo[2]), 0.0f, 1.0f);
+                const float t = std::clamp((k.p[0] - yard->lo[0]) / (yard->hi[0] - yard->lo[0]), 0.0f, 1.0f);
+                tu = yard->x + static_cast<int>(s * static_cast<float>(yard->w - 1) + 0.5f);
+                tv = yard->y + static_cast<int>(t * static_cast<float>(yard->h - 1) + 0.5f);
+            }
+            mv.mat = static_cast<float>(tu + 2048 * tv);
+            batch.vertices.push_back(mv);
+        }
+        for (uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) batch.indices.push_back(base + i);
+    }
+
+    void Round(const MapBox& m) {
+        const float lo[3] = {m.b.x0, m.b.y0, m.b.z0}, hi[3] = {m.b.x1, m.b.y1, m.b.z1};
+        const int A = m.axis, B = (A + 1) % 3, C = (A + 2) % 3;
+        const float cb = 0.5f * (lo[B] + hi[B]), cc = 0.5f * (lo[C] + hi[C]);
+        const float rb = 0.5f * (hi[B] - lo[B]), rc = 0.5f * (hi[C] - lo[C]), r = std::max(rb, rc);
+        const float len = hi[A] - lo[A];
+        const float bevel = std::min({m.bevel, 0.45f * std::min(rb, rc), 0.45f * len});
+        const int seg = std::clamp(static_cast<int>(4.5f + r * 28.0f), 6, 24);
+        const bool grounded = A == 1 && lo[1] <= 0.001f;
+        auto at = [&](float scale, float a, float angle, float nr, float na) {
+            const float k = scale * (1.0f + (m.taper - 1.0f) * (a - lo[A]) / std::max(1e-4f, len));
+            const float cs = std::cos(angle), sn = std::sin(angle);
+            Corner c{};
+            c.p[A] = a;
+            c.p[B] = cb + rb * k * cs;
+            c.p[C] = cc + rc * k * sn;
+            const float slope = na + (nr > 0.5f ? (1.0f - m.taper) * r / std::max(1e-4f, len) : 0.0f);
+            const float l = std::sqrt(nr * nr + slope * slope);
+            c.n[A] = slope / l;
+            c.n[B] = nr * cs / l;
+            c.n[C] = nr * sn / l;
+            return c;
+        };
+        struct Ring {
+            float scale, a, nr, na;
+        };
+        const float rim = 1.0f - bevel / std::max(1e-4f, std::min(rb, rc));
+        std::vector<Ring> rings;
+        if (!grounded && bevel > 0.0f) rings.push_back({rim, lo[A], 0.5f, -0.87f});
+        rings.push_back({1.0f, lo[A] + (grounded ? 0.0f : bevel), 1.0f, 0.0f});
+        rings.push_back({1.0f, hi[A] - bevel, 1.0f, 0.0f});
+        if (bevel > 0.0f) rings.push_back({rim, hi[A], 0.5f, 0.87f});
+        for (int i = 0; i < seg; ++i) {
+            const float t0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(seg);
+            const float t1 = 6.2831853f * static_cast<float>(i + 1) / static_cast<float>(seg);
+            for (size_t k = 0; k + 1 < rings.size(); ++k) {
+                const Ring &p = rings[k], &q = rings[k + 1];
+                const Corner c[4] = {at(p.scale, p.a, t0, p.nr, p.na), at(p.scale, p.a, t1, p.nr, p.na), at(q.scale, q.a, t1, q.nr, q.na),
+                                     at(q.scale, q.a, t0, q.nr, q.na)};
+                Quad(c);
+            }
+            for (int end = 0; end < 2; ++end) {  // the caps, or the rings and inner wall of a tube
+                if (m.hole < 0.0f || (end == 0 && grounded)) continue;
+                const float a = end ? hi[A] : lo[A], na = end ? 1.0f : -1.0f;
+                const float inner = m.hole;
+                const Corner c[4] = {at(inner, a, t0, 0.0f, na), at(rim, a, t0, 0.0f, na), at(rim, a, t1, 0.0f, na),
+                                     at(inner, a, t1, 0.0f, na)};
+                Quad(c, A * 2 + (end ? 0 : 1));
+            }
+            if (m.hole > 0.0f) {
+                Corner c[4] = {at(m.hole, lo[A], t0, 1.0f, 0.0f), at(m.hole, lo[A], t1, 1.0f, 0.0f), at(m.hole, hi[A], t1, 1.0f, 0.0f),
+                               at(m.hole, hi[A], t0, 1.0f, 0.0f)};
+                for (Corner& k : c) {  // looks towards the axis, and gets little light in there
+                    k.n[B] = -k.n[B];
+                    k.n[C] = -k.n[C];
+                }
+                Quad(c);
+            }
+        }
+    }
+
+    void Soft(const MapBox& m) {
+        const float lo[3] = {m.b.x0, m.b.y0, m.b.z0}, hi[3] = {m.b.x1, m.b.y1, m.b.z1};
+        const float r = std::min({m.bevel, 0.48f * (hi[0] - lo[0]), 0.48f * (hi[1] - lo[1]), 0.48f * (hi[2] - lo[2])});
+        for (int side = 0; side < 6; ++side) {
+            const int A = side / 2, B = (A + 1) % 3, C = (A + 2) % 3;
+            const bool up = side % 2 == 0;
+            if (A == 1 && !up && (lo[1] <= 0.001f || m.hole > 0.0f)) continue;
+            auto at = [&](float pb, float pc) {
+                float p[3], q[3], d[3], l = 0.0f;
+                p[A] = up ? hi[A] : lo[A];
+                p[B] = pb;
+                p[C] = pc;
+                for (int k = 0; k < 3; ++k) {
+                    q[k] = std::clamp(p[k], lo[k] + r, hi[k] - r);
+                    d[k] = p[k] - q[k];
+                    l += d[k] * d[k];
+                }
+                l = std::sqrt(l);
+                Corner c{};
+                for (int k = 0; k < 3; ++k) {
+                    c.n[k] = d[k] / l;
+                    c.p[k] = q[k] + c.n[k] * r;
+                }
+                return c;
+            };
+            const float u[4] = {lo[B], lo[B] + r, hi[B] - r, hi[B]}, v[4] = {lo[C], lo[C] + r, hi[C] - r, hi[C]};
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    const Corner c[4] = {at(u[i], v[j]), at(u[i + 1], v[j]), at(u[i + 1], v[j + 1]), at(u[i], v[j + 1])};
+                    Quad(c, side);
+                }
+        }
+    }
+
+    void Barrier(const MapBox& m) {
+        const float lo[3] = {m.b.x0, m.b.y0, m.b.z0}, hi[3] = {m.b.x1, m.b.y1, m.b.z1};
+        const int L = hi[0] - lo[0] >= hi[2] - lo[2] ? 0 : 2, W = 2 - L;
+        const float mid = 0.5f * (lo[W] + hi[W]), half = 0.5f * (hi[W] - lo[W]), h = hi[1] - lo[1];
+        // share of the half width, share of the height: kerb, slope, stem, rounded crown
+        const float prof[6][2] = {{1.0f, 0.0f}, {1.0f, 0.07f}, {0.60f, 0.30f}, {0.43f, 0.93f}, {0.33f, 1.0f}, {0.0f, 1.0f}};
+        auto at = [&](int i, float side, float along, float nw, float ny) {
+            Corner c{};
+            c.p[L] = along;
+            c.p[W] = mid + side * prof[i][0] * half;
+            c.p[1] = lo[1] + prof[i][1] * h;
+            c.n[W] = side * nw;
+            c.n[1] = ny;
+            return c;
+        };
+        for (float side : {-1.0f, 1.0f})
+            for (int i = 0; i < 5; ++i) {
+                const float dw = (prof[i + 1][0] - prof[i][0]) * half, dy = (prof[i + 1][1] - prof[i][1]) * h;
+                const float l = std::max(1e-4f, std::sqrt(dw * dw + dy * dy));
+                const float nw = dy / l, ny = -dw / l;
+                const Corner c[4] = {at(i, side, lo[L], nw, ny), at(i, side, hi[L], nw, ny), at(i + 1, side, hi[L], nw, ny),
+                                     at(i + 1, side, lo[L], nw, ny)};
+                Quad(c);
+                for (int end = 0; end < 2; ++end) {  // the two ends, sliced level with the profile points
+                    Corner e[4] = {at(i, side, end ? hi[L] : lo[L], 0, 0), at(i + 1, side, end ? hi[L] : lo[L], 0, 0),
+                                   at(i + 1, 0.0f, end ? hi[L] : lo[L], 0, 0), at(i, 0.0f, end ? hi[L] : lo[L], 0, 0)};
+                    for (Corner& k : e) k.n[L] = end ? 1.0f : -1.0f;
+                    Quad(e, L * 2 + (end ? 0 : 1));
+                }
+            }
+    }
+};
 
 bool Pack(std::vector<Face>& faces, std::vector<size_t>& order, float density, int& height) {
     for (size_t i : order) {
@@ -423,19 +603,33 @@ LevelGeometry BuildLevelGeometry(const Map& m, float density) {
 
     // ---- merge into one mesh per colour and surface
     const Face* yard = ground >= 0 ? &faces[static_cast<size_t>(ground)] : nullptr;
-    for (const Face& f : faces) {
-        const MapBox& mb = m.boxes[static_cast<size_t>(f.box)];
-        LevelBatch* batch = nullptr;
+    auto batchFor = [&](const MapBox& mb) {
         for (LevelBatch& b : g.batches)
             if (b.surface == mb.surface && b.vertices.size() < 60000 && std::fabs(b.color.x - mb.color.x) < kSameShade &&
-                std::fabs(b.color.y - mb.color.y) < kSameShade && std::fabs(b.color.z - mb.color.z) < kSameShade) {
-                batch = &b;
-                break;
-            }
-        if (!batch) {
-            g.batches.push_back({mb.color, mb.surface, {}, {}});
-            batch = &g.batches.back();
-        }
+                std::fabs(b.color.y - mb.color.y) < kSameShade && std::fabs(b.color.z - mb.color.z) < kSameShade)
+                return &b;
+        g.batches.push_back({mb.color, mb.surface, {}, {}});
+        return &g.batches.back();
+    };
+    for (size_t i = 0; i < faces.size();) {  // the shaped boxes: their faces only lend their light
+        const size_t first = i;
+        const int box = faces[i].box;
+        while (i < faces.size() && faces[i].box == box) ++i;
+        const MapBox& mb = m.boxes[static_cast<size_t>(box)];
+        if (mb.shape == Shape::Box) continue;
+        ShapeWriter w{{}, yard, *batchFor(mb)};
+        for (size_t k = first; k < i; ++k) w.faces[faces[k].axis * 2 + (faces[k].sign > 0 ? 0 : 1)] = &faces[k];
+        if (mb.shape == Shape::Round)
+            w.Round(mb);
+        else if (mb.shape == Shape::Soft)
+            w.Soft(mb);
+        else
+            w.Barrier(mb);
+    }
+    for (const Face& f : faces) {
+        const MapBox& mb = m.boxes[static_cast<size_t>(f.box)];
+        if (mb.shape != Shape::Box) continue;
+        LevelBatch* batch = batchFor(mb);
         const int a1 = (f.axis + 1) % 3, a2 = (f.axis + 2) % 3;
         const uint32_t base = static_cast<uint32_t>(batch->vertices.size());
         for (int c = 0; c < 4; ++c) {

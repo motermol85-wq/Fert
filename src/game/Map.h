@@ -8,6 +8,14 @@
 
 namespace game {
 
+// How a box is drawn. Collision is always the box itself.
+enum class Shape : uint8_t {
+    Box,
+    Round,    // a drum, pipe or post inside the box, turned about `axis`
+    Soft,     // well rounded edges (sandbags, cushions)
+    Barrier,  // the sloped cross section of a road barrier, along the longer side
+};
+
 struct MapBox {
     Aabb b;
     Float3 color;
@@ -18,6 +26,12 @@ struct MapBox {
     bool glow = false;   // lamp glass: lights itself and casts no shadow
     bool invisible = false;  // collision only, never drawn
     bool shades = false;     // invisible, but still throws the baked shadow of what stands there
+    Shape shape = Shape::Box;
+    uint8_t axis = 1;        // Round: 0 = x, 1 = y (upright), 2 = z
+    float bevel = 0.0f;      // Round: rim chamfer; Soft: edge radius (metres)
+    float hole = 0.0f;       // Round: inner radius as a share of the outer one (tyres, pipes); below 0 = no ends at all
+                             // (hoops and collars). Soft: above 0 = the underside is never seen
+    float taper = 1.0f;      // Round: radius at the far end as a share of the near one (cones)
 };
 
 // A baked point light (wall lamps, warehouse ceiling).
@@ -62,6 +76,18 @@ struct Vehicle {
 // nor see or shoot anyone standing in it.
 constexpr float kSpawnEdge = -15.5f;  // the painted line in the doorways
 constexpr float kBotMinZ = -14.6f;    // the closest to it a bot walks: just clear of the wall
+
+inline void MakeRound(MapBox& b, int axis = 1, float bevel = 0.02f, float hole = 0.0f, float taper = 1.0f) {
+    b.shape = Shape::Round;
+    b.axis = static_cast<uint8_t>(axis);
+    b.bevel = bevel;
+    b.hole = hole;
+    b.taper = taper;
+}
+inline void MakeSoft(MapBox& b, float radius) {
+    b.shape = Shape::Soft;
+    b.bevel = radius;
+}
 
 struct Map {
     size_t v4Start = 0;  // first box added in the v4 pass (used by the overlap test)

@@ -47,6 +47,9 @@ int main(int argc, char** argv) {
         {"car3", -7.4f, 9.6f, 0.0f, -0.24f},   {"truck", 27.4f, -7.6f, 2.32f, -0.04f}, {"lift", -27.6f, 9.4f, -2.55f, -0.18f},          {"bridge", -2, -1, 0.1f, 0.15f},
         {"deck", 33, -12.5f, 0.0f, -0.08f},    {"hose", -7.5f, 20.2f, 3.3f, 0.0f},
         {"sky", 0, -26, 0.3f, 0.45f},          {"sky2", 0, -26, 3.2f, 0.25f},   {"pole", -9.5f, -3, 3.1416f, 0.12f},   {"pole2", 20, 5, 1.5708f, 0.1f},
+        {"jersey", -3.0f, -12.3f, -1.0f, -0.28f}, {"drums", -28.2f, 0.6f, 0.75f, -0.30f}, {"bags", -13.0f, -5.0f, -0.75f, -0.30f}, {"pipes", 13.0f, 11.2f, 0.95f, -0.28f},
+        {"tanks", 29.5f, 18.5f, 0.25f, -0.02f}, {"tyres", -17.6f, 9.4f, -0.55f, -0.30f}, {"stock", -33.0f, 9.4f, -2.0f, -0.35f},
+        {"gas", 8.4f, 19.0f, 2.64f, -0.30f}, {"hydrant", 19.6f, -12.4f, -2.4f, -0.30f}, {"reel", -15.2f, 29.3f, -2.11f, -0.28f},
     };
     {   // gore scenes: a bot shot dead with limbs torn off, then a few ticks of physics
         auto& bots = g.TestBots();
