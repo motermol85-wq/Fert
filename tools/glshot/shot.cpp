@@ -63,7 +63,9 @@ int main(int argc, char** argv) {
                              {"die4", 0, 0.45f, -1}, {"die5", 0, 1.3f, -1},
                              {"boom0", 0, 0.12f, 100}, {"boom1", 0, 0.5f, 100}, {"boom2", 0, 1.4f, 100}, {"boom3", 0, 3.5f, 100},
                              {"neck0", 0, 0.7f, 101}, {"neck1", 0, 2.2f, 101}, {"neck2", 0, 5.8f, 101},
-                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"hs4", 0, 0.14f, 105}, {"hs5", 0, 0.28f, 105}, {"hs6", 0, 0.46f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}, {"gashT", 0, 0.03f, 120}, {"gashC", 0, 0.03f, 121}, {"gashG", 0, 3.0f, 122}, {"gashS", 0, 3.0f, 123}, {"half0", 0, 0.03f, 140}, {"half1", 0, 0.03f, 141}, {"half2", 0, 0.03f, 142}, {"half3", 0, 0.03f, 143}, {"brass0", 0, 0.01f, 150}, {"brass1", 0, 0.01f, 151}, {"cutA", 0, 0.05f, 130}, {"cutB", 0, 1.5f, 131}};
+                             {"drop", 0, 2.2f, 108}, {"splat", 0, 0.5f, 109}, {"hs0", 0, 0.05f, 105}, {"live", 0, 0.1f, 106}, {"hsc", 0, 0.12f, 107}, {"hs1", 0, 0.5f, 105}, {"hs2", 0, 2.0f, 105}, {"hs3", 0, 4.0f, 105}, {"hs4", 0, 0.14f, 105}, {"hs5", 0, 0.28f, 105}, {"hs6", 0, 0.46f, 105}, {"muzzle", 0, 0.03f, 102}, {"medkit", 0, 0.3f, 103}, {"burst", 0, 0.3f, 104}, {"sitA", 0, 1.6f, 110}, {"sitB", 0, 0.5f, 110}, {"sitC", 0, 5.0f, 110}, {"dragA", 0, 0.3f, 111}, {"ragA", 0, 0.25f, 112}, {"ragB", 0, 0.6f, 112}, {"ragC", 0, 4.0f, 112}, {"feet", 0, 0.1f, 113}, {"spineA", 0, 0.05f, 114}, {"spineB", 0, 4.0f, 114}, {"gush", 0, 0.12f, 115}, {"gashT", 0, 0.03f, 120}, {"gashC", 0, 0.03f, 121}, {"gashG", 0, 3.0f, 122}, {"gashS", 0, 3.0f, 123}, {"half0", 0, 0.03f, 140}, {"half1", 0, 0.03f, 141}, {"half2", 0, 0.03f, 142}, {"half3", 0, 0.03f, 143}, {"brass0", 0, 0.01f, 150}, {"brass1", 0, 0.01f, 151}, {"cutA", 0, 0.05f, 130}, {"cutB", 0, 1.5f, 131},
+            {"face0", 0, 0, 160}, {"face1", 0, 0, 161}, {"body0", 0, 0, 162}, {"body1", 0, 0, 163},
+            {"eyeA", 0, 0.8f, 180}, {"eyeB", 0, 0.8f, 181}, {"eyeC", 0, 1.5f, 182}, {"back5", 0, 0.8f, 183}, {"walk0", 0, 0, 170}, {"walk1", 0, 0, 171}, {"walk2", 0, 0, 172}, {"walk3", 0, 0, 173}, {"run0", 0, 0, 174}, {"run1", 0, 0, 175}};
         for (const Gore& gr : gore) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), gr.name))) continue;
             game::Game gg;
@@ -184,10 +186,39 @@ int main(int argc, char** argv) {
                 gg.TestSelect(1);
                 gg.TestSetView(0.0f, gr.kill == 130 ? -0.30f : -0.75f);
             }
+            else if (gr.kill >= 160 && gr.kill <= 163) {  // a figure standing, facing the camera
+                bb[0].team = static_cast<int>(gr.kill - 160) & 1; bb[0].x = 0; bb[0].z = -20; bb[0].yaw = 3.14159f; bb[0].speed = 0;
+                if (gr.kill < 162) { body.x = 0.05f; body.z = -20.62f; gg.TestSetView(-0.08f, 0.04f); }
+                else { body.x = 0.5f; body.z = -21.75f; gg.TestSetView(-0.27f, -0.33f); }
+            }
+            else if (gr.kill >= 180 && gr.kill <= 182) {  // eyes: shot out, hanging, gone, and one rolling on the floor
+                bb[0].team = gr.kill == 181 ? 1 : 0; bb[0].x = 0; bb[0].z = -20; bb[0].yaw = 3.14159f; bb[0].speed = 0;
+                body.x = 0.03f; body.z = -20.48f; gg.TestSetView(-0.06f, 0.03f);
+                if (gr.kill == 180) { gg.TestPopEye(0, 0, 3); gg.TestPopEye(0, 1, 1); }
+                if (gr.kill == 181) { gg.TestPopEye(0, 0, 1); gg.TestPopEye(0, 1, 3); }
+                if (gr.kill == 182) { bb[0].path = -1; body.x = 0.0f; body.z = -21.2f; gg.TestSetView(0.0f, -1.0f); gg.TestPopEye(0, 0, 2); }
+            }
+            else if (gr.kill == 183) {  // five pistol rounds in the back
+                bb[0].yaw = 0.0f; bb[0].path = -1; body.x = 0.0f; body.z = -21.3f; gg.TestSetView(0.0f, -0.38f);
+                for (int i = 0; i < 5; ++i) { gg.TestNextShot(); gg.TestCast({0.0f, 1.20f, -23.0f}, {0.0f, 0.0f, 1.0f}, 15); }
+                std::fprintf(stderr, "spine %d hp %d\n", bb[0].spine ? 1 : 0, bb[0].hp);
+                body.z = -20.75f; gg.TestSetView(0.0f, -0.62f);
+            }
+            else if (gr.kill >= 170) {  // side view, four moments of a walking stride and two of a run
+                bb[0].x = 0; bb[0].z = -20; bb[0].yaw = 1.5708f; bb[0].team = 1;
+                bb[0].speed = gr.kill >= 174 ? 4.8f : 2.0f;
+                bb[0].phase = 6.2832f * (gr.kill >= 174 ? (gr.kill - 174) * 0.27f + 0.02f : (gr.kill - 170) * 0.14f);
+                body.x = 0.0f; body.z = -22.1f; gg.TestSetView(0.0f, -0.33f);
+            }
             else if (gr.kill == 104) { gg.TestBurst(0); }
             else if (gr.kill != 0) gg.TestKill(0, gr.kill);
             if (gr.mask) gg.TestSever(0, gr.mask);
-            for (int i = 0; i < static_cast<int>(gr.t * 64); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
+            if (gr.kill == 182) {  // look at the eyeball wherever it came to rest
+                for (int i = 0; i < 96; ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
+                for (const auto& gb : gg.TestGibList()) if (gb.eye) { body.x = gb.p.x; body.z = gb.p.z - 0.22f; body.y = 0; std::fprintf(stderr, "eye at %.2f %.3f %.2f\n", gb.p.x, gb.p.y, gb.p.z); }
+                gg.TestSetView(0.0f, -1.42f);
+            }
+            else for (int i = 0; i < static_cast<int>(gr.t * 64); ++i) { game::InputState c; gg.Update(1.0f / 64.0f, c); }
             if (gr.kill == 122 || gr.kill == 123) { const auto h = bb[0].rag.on ? bb[0].rag.p[game::kJHead] : render::Float3{bb[0].x, 0.2f, bb[0].z}; body.x = h.x; body.z = h.z - 0.75f; body.y = 0; gg.TestSetView(0.0f, -1.08f); }
             gg.TestSnapEye();
             gg.Render(r, static_cast<float>(W), static_cast<float>(H));

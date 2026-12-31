@@ -41,6 +41,10 @@ struct BotBox {
     Float3 half{};
     bool wound = false;  // blood patch, drawn in the blood colour
     int bone = 0;        // skeleton bone the box hangs on (see kBone*)
+    render::BoxShape shape = render::BoxShape::Cube;
+    bool detail = false;  // small trim: never carries a wound and is left out far away
+    bool helmet = false;  // goes with the helmet when that is knocked off
+    int eye = 0;          // 1 / 2: white of the left / right eye; 3 / 4: its iris and pupil
 };
 
 enum Joint { kJPelvis, kJChest, kJHead, kJShL, kJShR, kJElL, kJElR, kJHaL, kJHaR, kJHipL, kJHipR, kJKnL, kJKnR, kJAnL, kJAnR, kJointCount };
@@ -63,6 +67,24 @@ struct Ragdoll {
     float len[40]{};                // rest length of each stick
     float still = 0;                // time at rest; asleep after a while
 };
+
+// How a figure moves at a given speed: walking keeps a foot down, running has both in the air between steps.
+struct Gait {
+    float run = 0;     // 0 walk .. 1 run
+    float stance = 0;  // share of the cycle a foot stays on the ground
+    float amp = 0;     // how far a foot travels in front of and behind the hip, m
+    float lift = 0;    // how high a swinging foot rises, m
+    float rate = 0;    // cycles (two steps) per second; a planted foot then moves back exactly as fast as the body goes on
+};
+Gait GaitOf(float speed, float crouch);
+
+// The white of an eye (side 0 left, 1 right) in the rig, or null (far away the face is not built).
+const BotBox* EyeOf(const BotRig& rig, int side);
+// Where an eye that has come out hangs, measured from its socket: down under its own weight, never back into the head.
+Float3 EyeHang(Float3 facing);
+
+// How much a Taper or Chest box is narrowed at the box-local point u (each in [-0.5, 0.5]).
+float ShapeNarrow(render::BoxShape shape, const float u[3]);
 
 // Starts the ragdoll from `rig` (bot-local, posed by r.pose) placed by `place`.
 void StartRagdoll(Ragdoll& r, const BotRig& rig, const Mat4& place);

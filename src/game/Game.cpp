@@ -534,15 +534,20 @@ void Game::BotRigOf(const Bot& b, bool lod, BotRig& rig) const {
     ApplyRagdoll(b.rag, BotPlace(b), rig);
 }
 
-// A sniper-class round entering through the back of the torso tears it open down to the spine.
-void Game::CheckSpine(Bot& b, Float3 dir, Float3 at, int damage) {
-    if (!cfg_.blood || b.spine || damage < 70) return;
+// The back of the torso torn open down to the spine: by one sniper-class round, or by the fifth of any kind.
+void Game::CheckSpine(Bot& b, Float3 dir, Float3 at, int damage, int part) {
+    if (!cfg_.blood || b.spine || part != 2 || shotKind_ == kShotStab || shotKind_ == kShotSlash) return;
     BotRig rig;
     BotRigOf(b, false, rig);
     const Float3 fw{rig.neck.m[8], rig.neck.m[9], rig.neck.m[10]};  // the chest's forward axis, bot-local
     const float c = std::cos(b.yaw), s = std::sin(b.yaw);
     const Float3 wf{fw.x * c + fw.z * s, fw.y, -fw.x * s + fw.z * c};
     if (dir.x * wf.x + dir.y * wf.y + dir.z * wf.z < 0.35f) return;  // only from behind
+    if (b.backShot != shotSeq_) {
+        b.backShot = shotSeq_;
+        ++b.backHits;
+    }
+    if (damage < 70 && b.backHits < 5) return;
     b.spine = true;
     SpawnBlood(at, {-dir.x, 0.25f, -dir.z}, 34, 5.0f, 1.5f);
     SpawnBlood(at, dir, 30, 7.0f, 1.8f);
@@ -922,6 +927,12 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
         if (burst && bit == kCutHead) {  // the head is destroyed: no head flies off, a cloud of gore does
             const Float3 hp = gm::TransformPoint(place, cl);
             HeadPieces(b, dir);
+            {
+                const int side = Rand() < 0.5f ? 0 : 1;
+                if ((b.eye[side] < 2 || b.eye[1 - side] < 2) && Rand() < 0.65f)
+                    ThrowEye(hp, {dir.x * 2.0f + (Rand() - 0.5f) * 1.6f, 1.6f + Rand() * 1.8f, dir.z * 2.0f + (Rand() - 0.5f) * 1.6f}, b.team);
+                b.eye[0] = b.eye[1] = 3;
+            }
             SpawnBlood(hp, dir, 46, 6.5f, 2.0f);
             SpawnBlood(hp, {0, 1, 0}, 30, 5.0f, 1.8f);
             SpawnBlood(hp, {-dir.x, 0.3f, -dir.z}, 20, 3.0f, 1.2f);
@@ -940,7 +951,7 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
         const Float3 cw = gm::TransformPoint(place, cl);
         const Mat4 toLocal = gm::Mul(place, gm::Translation(-cw.x, -cw.y, -cw.z));
         for (const BotBox& bx : rig.boxes)
-            if (CutBitOfSeg(bx.seg) == static_cast<int>(bit)) g.boxes.push_back({gm::Mul(bx.world, toLocal), bx.color});
+            if (CutBitOfSeg(bx.seg) == static_cast<int>(bit)) g.boxes.push_back({gm::Mul(bx.world, toLocal), bx.color, bx.shape});
         const Float3 cutW = gm::TransformPoint(place, cut);
         const float cap = bit == kCutHead ? 0.13f : (bit == kCutArmL || bit == kCutArmR) ? 0.10f : 0.15f;
         g.boxes.push_back({gm::Mul(gm::Scaling(cap, 0.04f, cap), gm::Translation(cutW.x - cw.x, cutW.y - cw.y, cutW.z - cw.z)),
@@ -1066,6 +1077,12 @@ void Game::BreakHead(Bot& b, Float3 dir, Float3 hit) {
     KnockHelmet(b, dir);
     HeadPieces(b, dir, 6, side);
     const Float3 away{right.x * side, 0.5f, right.z * side};
+    const int lost = b.headBroke > 0 ? 1 : 0;
+    if (b.eye[lost] < 2) {
+        if (Rand() < 0.45f) PopEye(b, lost, {away.x * 2.0f, 0.0f, away.z * 2.0f}, 2);
+        b.eye[lost] = b.eye[lost] == 2 ? 2 : 3;
+    }
+    if (b.eye[1 - lost] == 0 && Rand() < 0.30f) PopEye(b, 1 - lost, dir, 1);
     const Float3 top{mid.x + right.x * side * 0.05f, mid.y + 0.05f, mid.z + right.z * side * 0.05f};
     SpawnBlood(top, away, 30, 4.2f, 1.4f);
     SpawnBlood(top, dir, 24, 6.0f, 1.3f);
@@ -1078,6 +1095,94 @@ void Game::BreakHead(Bot& b, Float3 dir, Float3 hit) {
     BloodPuffs(top, dir, 5, 0.7f);
     AddBloodDecal({mid.x + dir.x * 1.2f, 0.0f, mid.z + dir.z * 1.2f}, 1, 1.0f, 0.22f, true);
     Emit(Snd::Splat, 0.9f);
+}
+
+void Game::ThrowEye(Float3 at, Float3 vel, int team) {
+    if (!cfg_.blood) return;
+    using render::BoxShape;
+    Gib g;
+    g.eye = true;
+    g.p = at;
+    g.rot = gm::Mul(gm::RotationX(Rand() * 6.0f), gm::RotationY(Rand() * 6.0f));
+    g.rad = 0.018f;
+    auto part = [&](Float3 size, float z, Float3 color, BoxShape shape) {
+        g.boxes.push_back({gm::Mul(gm::Scaling(size.x, size.y, size.z), gm::Translation(0.0f, 0.0f, z)), color, shape});
+    };
+    part({0.034f, 0.034f, 0.034f}, 0.0f, {0.94f, 0.95f, 0.93f}, BoxShape::Round);
+    part({0.017f, 0.018f, 0.006f}, 0.0158f, team ? Float3{0.10f, 0.22f, 0.34f} : Float3{0.16f, 0.08f, 0.03f}, BoxShape::Soft);
+    part({0.008f, 0.009f, 0.003f}, 0.0188f, {0.008f, 0.006f, 0.005f}, BoxShape::Cube);
+    part({0.007f, 0.007f, 0.036f}, -0.031f, {0.55f, 0.07f, 0.07f}, BoxShape::Cube);  // the torn nerve
+    part({0.012f, 0.010f, 0.012f}, -0.052f, {0.30f, 0.02f, 0.02f}, BoxShape::Soft);
+    g.v = vel;
+    g.w = {(Rand() - 0.5f) * 18.0f, (Rand() - 0.5f) * 14.0f, (Rand() - 0.5f) * 18.0f};
+    g.bleed = 0.9f;
+    AddGib(g);
+}
+
+void Game::PopEye(Bot& b, int side, Float3 dir, int how) {
+    if (!cfg_.blood || b.eye[side] >= 2 || b.eye[side] == how || (b.severed & kCutHead)) return;
+    BotRig rig;
+    BotRigOf(b, false, rig);
+    const BotBox* bx = EyeOf(rig, side);
+    if (!bx) return;
+    const Mat4 place = BotPlace(b);
+    const Float3 fwdLocal = bx->ax[2];
+    Float3 local = bx->center;
+    if (b.eye[side] == 1) {
+        const Float3 h = EyeHang(fwdLocal);
+        local = {local.x + h.x, local.y + h.y, local.z + h.z};
+    }
+    const Float3 at = gm::TransformPoint(place, local);
+    const Float3 fwd = gm::Normalize(gm::Sub(gm::TransformPoint(place, {local.x + fwdLocal.x, local.y + fwdLocal.y, local.z + fwdLocal.z}), at));
+    b.eye[side] = how;
+    if (how == 1) b.eyeT[side] = 4.0f + Rand() * 7.0f;
+    if (how == 2)
+        ThrowEye(at, {fwd.x * 1.1f + dir.x * 0.8f, 0.7f + Rand(), fwd.z * 1.1f + dir.z * 0.8f}, b.team);
+    SpawnBlood(at, fwd, how == 3 ? 16 : 7, how == 3 ? 2.6f : 1.4f, 0.8f);
+    if (how == 3) {
+        SpawnChunks(at, {-dir.x, 0.2f, -dir.z}, 4);
+        SpawnMist(at, fwd, 6);
+    }
+    Emit(Snd::Splat, how == 3 ? 0.6f : 0.35f);
+}
+
+// A round or a blade going through an eye leaves next to nothing of it.
+void Game::HitEyes(Bot& b, Float3 o, Float3 d, float maxT) {
+    if (!cfg_.blood || (b.severed & kCutHead) || (b.eye[0] >= 2 && b.eye[1] >= 2)) return;
+    BotRig rig;
+    BotRigOf(b, false, rig);
+    const Mat4 place = BotPlace(b);
+    for (int side = 0; side < 2; ++side) {
+        const BotBox* bx = b.eye[side] < 2 ? EyeOf(rig, side) : nullptr;
+        if (!bx) continue;
+        Float3 local = bx->center;
+        if (b.eye[side] == 1) {
+            const Float3 h = EyeHang(bx->ax[2]);
+            local = {local.x + h.x, local.y + h.y, local.z + h.z};
+        }
+        const Float3 to = gm::Sub(gm::TransformPoint(place, local), o);
+        const float t = gm::Dot(to, d);
+        if (t <= 0.0f || t > maxT + 0.3f) continue;
+        const Float3 off{to.x - d.x * t, to.y - d.y * t, to.z - d.z * t};
+        if (gm::Dot(off, off) < 0.032f * 0.032f) PopEye(b, side, d, 3);
+    }
+}
+
+void Game::HitLooseEyes(Float3 o, Float3 d, float maxT) {
+    for (size_t i = 0; i < gibs_.size();) {
+        const Gib& g = gibs_[i];
+        const Float3 to = gm::Sub(g.p, o);
+        const float t = gm::Dot(to, d);
+        const Float3 off{to.x - d.x * t, to.y - d.y * t, to.z - d.z * t};
+        if (g.eye && t > 0.0f && t < maxT + 0.05f && gm::Dot(off, off) < 0.04f * 0.04f) {
+            SpawnBlood(g.p, d, 9, 2.2f, 0.7f);
+            AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, 0.09f, false);
+            Emit(Snd::Splat, 0.45f);
+            gibs_.erase(gibs_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        ++i;
+    }
 }
 
 void Game::UpdateGibs(float dt) {
@@ -1106,9 +1211,9 @@ void Game::UpdateGibs(float dt) {
             if (low < 0.0f) {
                 g.p.y -= low;
                 if (g.v.y < -1.0f) {
-                    AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, 0.12f + 0.03f * Rand(), false);
-                    SpawnBlood({g.p.x, 0.05f, g.p.z}, {0, 1, 0}, 6, 1.6f, 1.0f);
-                    Emit(Snd::Land, 0.5f);
+                    AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, g.eye ? 0.04f : 0.12f + 0.03f * Rand(), false);
+                    SpawnBlood({g.p.x, 0.05f, g.p.z}, {0, 1, 0}, g.eye ? 2 : 6, g.eye ? 0.9f : 1.6f, 1.0f);
+                    if (!g.eye) Emit(Snd::Land, 0.5f);
                 }
                 g.v = {g.v.x * 0.65f, g.v.y < -1.0f ? -g.v.y * 0.28f : 0.0f, g.v.z * 0.65f};
                 g.w = {g.w.x * 0.55f, g.w.y * 0.55f, g.w.z * 0.55f};
@@ -1145,7 +1250,7 @@ void Game::UpdateGibs(float dt) {
             g.bleedT -= dt;
             if (g.bleed > 0.0f && g.bleedT <= 0.0f) {  // keeps leaking on the ground
                 g.bleedT = 0.35f;
-                AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, 0.07f + 0.03f * Rand(), false);
+                AddBloodDecal({g.p.x, 0.0f, g.p.z}, 1, 1.0f, g.eye ? 0.03f : 0.07f + 0.03f * Rand(), false);
             }
         }
         ++i;
@@ -1190,7 +1295,7 @@ void Game::AddWound(Bot& b, Float3 world, float angle, Float3 dir) {
     w.seg = rig.boxes[static_cast<size_t>(idx)].seg;
     w.k = 0;
     for (int i = 0; i < idx; ++i)
-        if (rig.boxes[static_cast<size_t>(i)].seg == w.seg) ++w.k;
+        if (rig.boxes[static_cast<size_t>(i)].seg == w.seg && !rig.boxes[static_cast<size_t>(i)].detail) ++w.k;
     w.unit = unit;
     w.size = 0.30f + Rand() * 0.25f;
     w.kind = shotKind_ == kShotStab ? kWoundStab : shotKind_ == kShotSlash ? kWoundSlash : kWoundBullet;
@@ -1327,6 +1432,8 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
     const Float3 side{d.z * sweep, -0.25f, -d.x * sweep};
     const float cutAngle = (shotKind_ == kShotStab ? 1.45f : sweep * 0.55f) + (Rand() - 0.5f) * 0.3f;
     if (blade && kind == kBot) knifeBlood_ = std::min(1.0f, knifeBlood_ + 0.34f);
+    HitLooseEyes(o, d, bestT);
+    if (kind == kBot) HitEyes(bots_[static_cast<size_t>(botIdx)], o, d, bestT);
     if (kind == kStatic) {
         if (decals) AddDecal(hitP, sh.axis, sh.sign);
         if (blade) {
@@ -1343,7 +1450,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             SpawnMist(hitP, blade ? side : d, blade ? 4 : 10);
             Emit(Snd::Splat, 0.5f);
             AddWound(b, hitP, blade ? cutAngle : Rand() * gm::kPi, d);
-            CheckSpine(b, d, hitP, damage);
+            CheckSpine(b, d, hitP, damage, partIdx);
             if (b.writheT > 0.0f && b.fall >= 0.3f) {  // still twitching: this finishes it off
                 b.writheT = 0.0f;
                 money_ += 100;
@@ -1378,7 +1485,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
         Emit(b.hp <= 0 ? Snd::Kill : Snd::Hit);
         Emit(Snd::Splat, 0.7f);
         // wound, spray out of the back and a little back toward the shooter
-        if (mult < 4.0f) CheckSpine(b, d, hitP, damage);
+        if (mult < 4.0f) CheckSpine(b, d, hitP, damage, partIdx);
         if (partIdx == 3 && shotKind_ == kShotPellet) ++headPellets_;
         AddWound(b, hitP, blade ? cutAngle : Rand() * gm::kPi, d);
         const int n = 8 + dmg / 5 + (head && !blade ? 14 : 0);
@@ -1512,6 +1619,7 @@ void Game::Fire() {
     shotKind_ = st.pellets > 1 ? kShotPellet : kShotBullet;
     shotExits_ = (si >= 11 && si <= 16) || si > 22;  // rifles and the machine gun
     headPellets_ = 0;
+    ++shotSeq_;
     for (int i = 0; i < st.pellets; ++i) CastBullet(Eye(), ConeDir(spread), st.damage, 90.0f, true);
     shotKind_ = kShotBullet;
     shotExits_ = false;
@@ -1552,6 +1660,7 @@ void Game::Melee() {
     meleeDur_ = stab ? 0.62f : 0.46f;
     fireCd_ = stab ? 0.66f : 0.48f;
     meleeAnim_ = 1.0f;
+    ++shotSeq_;
     meleeHit_ = false;
     meleeIdle_ = 0.0f;
     Emit(Snd::Knife);
@@ -1691,6 +1800,8 @@ void Game::UpdateBots(float dt) {
     const Float3 pe = Eye();
     for (Bot& b : bots_) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
+        for (int side = 0; side < 2; ++side)
+            if (b.eye[side] == 1 && (b.eyeT[side] -= dt) <= 0.0f) PopEye(b, side, {0.0f, 0.0f, 0.0f}, 2);
         if (b.alive && b.speed > 0.4f) {  // bots track blood too
             if (StandsInBlood(b.x, b.z)) b.bloodySteps = 10;
             const int step = static_cast<int>(std::floor(b.phase / gm::kPi));
@@ -1774,6 +1885,9 @@ void Game::UpdateBots(float dt) {
                 b.sit = 0;
                 b.slump = false;
                 b.spine = false;
+                b.backHits = 0;
+                b.backShot = -1;
+                b.eye[0] = b.eye[1] = 0;
                 b.rag.on = false;
                 b.bloodySteps = 0;
                 b.aimT = 0;
@@ -1914,9 +2028,8 @@ void Game::UpdateBots(float dt) {
         const float moved = std::sqrt((b.x - px) * (b.x - px) + (b.z - pz) * (b.z - pz));
         const float v = dt > 0.0f ? moved / dt : 0.0f;
         b.speed += (v - b.speed) * std::min(1.0f, dt * 8.0f);
-        if (b.speed > 0.15f) {
-            const float amp = std::max(0.30f * std::clamp(b.speed / 2.4f, 0.0f, 1.2f), 0.05f);
-            b.phase += dt * 1.885f * b.speed / amp;
+        if (b.speed > 0.15f) {  // the same gait the model is posed with, so planted feet do not slide
+            b.phase += dt * 2.0f * gm::kPi * GaitOf(b.speed, b.crouchT).rate;
             if (b.phase > 2.0f * gm::kPi * 8.0f) b.phase -= 2.0f * gm::kPi * 8.0f;
         }
         b.bleedT -= dt;

@@ -254,11 +254,17 @@ void Game::DrawWound(render::IRenderer& r, const Wound& w, const BotBox& host, c
     const float half[3] = {host.half.x, host.half.y, host.half.z};
     const int a = (dom + 1) % 3, c = (dom + 2) % 3;
     const Float3 n = Scaled(host.ax[dom], u[dom] >= 0.0f ? 1.0f : -1.0f);
-    const float margin = w.kind == kWoundSlash ? 0.55f : 0.20f;
+    const float margin = w.kind == kWoundSlash ? 0.55f : host.shape == render::BoxShape::Cube ? 0.20f : 0.34f;
     const float pa = std::clamp(u[a] * half[a] * 2.0f, -half[a] * (1.0f - margin), half[a] * (1.0f - margin));
     const float pc = std::clamp(u[c] * half[c] * 2.0f, -half[c] * (1.0f - margin), half[c] * (1.0f - margin));
-    Float3 at = Along(host.center, n, half[dom]);
-    at = Along(Along(at, host.ax[a], pa), host.ax[c], pc);
+    float onFace[3] = {0, 0, 0};
+    onFace[dom] = u[dom] >= 0.0f ? 0.5f : -0.5f;
+    onFace[a] = pa / std::max(0.001f, half[a] * 2.0f);
+    onFace[c] = pc / std::max(0.001f, half[c] * 2.0f);
+    const float narrow = ShapeNarrow(host.shape, onFace);
+    const int along = host.shape == render::BoxShape::Taper ? 2 : host.shape == render::BoxShape::Chest ? 1 : -1;
+    Float3 at = Along(host.center, n, half[dom] * (dom == along ? 1.0f : narrow));
+    at = Along(Along(at, host.ax[a], pa * (a == along ? 1.0f : narrow)), host.ax[c], pc * (c == along ? 1.0f : narrow));
 
     // "down" as it lies on this face, and "across"
     Float3 down = gm::Sub({0, -1, 0}, Scaled(n, -n.y));
@@ -347,10 +353,15 @@ void Game::DrawBrokenHead(render::IRenderer& r, const Bot& b, const BotBox& skul
     block(-0.48f, -0.22f, 0.62f, 1.02f, -0.85f, -0.35f, cover);  // jagged points of the broken crown
     block(-0.48f, -0.30f, 0.62f, 0.78f, 0.10f, 0.42f, cover);
     block(-0.20f, 0.02f, -0.04f, 0.24f, 0.55f, 0.92f, face);
-    // the one eye that is left
-    block(-0.86f, -0.24f, 0.14f, 0.44f, 0.94f, 1.05f, skin);
-    block(-0.68f, -0.44f, 0.23f, 0.36f, 1.00f, 1.08f, {0.85f, 0.83f, 0.80f});
-    block(-0.60f, -0.50f, 0.24f, 0.34f, 1.05f, 1.11f, {0.04f, 0.025f, 0.02f});
+    // the one eye that is left, where it was on the whole face
+    {
+        const int kept = side > 0.0f ? 0 : 1;
+        const float ex = -(b.team == 1 ? 0.040f : 0.037f) / half.x, ey = (b.team == 1 ? -0.001f : 0.035f) / half.y;
+        const float ez = (b.team == 1 ? 0.107f : 0.113f) / half.z;
+        block(ex - 0.27f, ex + 0.27f, ey - 0.15f, ey + 0.15f, 0.92f, 1.03f, skin);
+        block(ex - 0.23f, ex + 0.23f, ey + 0.13f, ey + 0.21f, 0.98f, 1.07f, {0.07f, 0.045f, 0.025f});  // brow
+        DrawEye(r, at(ex, ey, ez), skull.ax[0], skull.ax[1], skull.ax[2], b.eye[kept], b.team, b.id, place);
+    }
     // edge of bone along the break
     for (int i = 0; i < 6; ++i) {
         const float z = -0.82f + static_cast<float>(i) * 0.31f;
@@ -393,6 +404,49 @@ void Game::DrawBrokenHead(render::IRenderer& r, const Bot& b, const BotBox& skul
     r.SetSurface(render::kSurfCloth);
 }
 
+// One eye, or what is left of it, at `at` on a face whose own axes are given (all bot-local).
+void Game::DrawEye(render::IRenderer& r, Float3 at, Float3 right, Float3 up, Float3 fwd, int state, int team, int id, const Mat4& place) const {
+    using render::BoxShape;
+    auto box = [&](Float3 o, float x, float y, float z, float w, float h, float d, Float3 col, BoxShape shape = BoxShape::Cube) {
+        const Float3 c{o.x + right.x * x + up.x * y + fwd.x * z, o.y + right.y * x + up.y * y + fwd.y * z, o.z + right.z * x + up.z * y + fwd.z * z};
+        const Mat4 m{{right.x * w, right.y * w, right.z * w, 0, up.x * h, up.y * h, up.z * h, 0, fwd.x * d, fwd.y * d, fwd.z * d, 0, c.x, c.y, c.z, 1}};
+        r.DrawShape(shape, gm::Mul(m, place), col);
+    };
+    const Float3 white{0.94f, 0.95f, 0.93f}, black{0.008f, 0.006f, 0.005f}, deep{0.11f, 0.004f, 0.006f}, meat{0.45f, 0.035f, 0.04f},
+        nerve{0.62f, 0.10f, 0.09f};
+    const Float3 iris = team ? Float3{0.10f, 0.22f, 0.34f} : Float3{0.16f, 0.08f, 0.03f};
+    if (state == 0) {
+        box(at, 0, 0, 0, 0.034f, 0.021f, 0.008f, white, BoxShape::Soft);
+        box(at, 0, -0.001f, 0.0040f, 0.015f, 0.017f, 0.004f, iris);
+        box(at, 0, -0.001f, 0.0062f, 0.0068f, 0.0085f, 0.002f, black);
+        return;
+    }
+    box(at, 0, 0, -0.001f, 0.040f, 0.027f, 0.008f, meat, BoxShape::Soft);  // the socket, raw at the rim
+    box(at, 0, 0, 0.002f, 0.028f, 0.018f, 0.006f, deep, BoxShape::Soft);
+    if (state == 3) {  // burst: a few shreds hang out of it
+        box(at, -0.008f, -0.020f, 0.004f, 0.005f, 0.022f, 0.004f, nerve);
+        box(at, 0.006f, -0.017f, 0.004f, 0.007f, 0.015f, 0.004f, meat);
+        box(at, 0.011f, -0.027f, 0.003f, 0.003f, 0.018f, 0.003f, meat);
+        box(at, -0.002f, -0.010f, 0.006f, 0.010f, 0.007f, 0.004f, white);  // all that is left of the white
+        return;
+    }
+    if (state == 2) {  // gone: the end of the nerve in an empty socket
+        box(at, 0.003f, -0.012f, 0.006f, 0.006f, 0.022f, 0.005f, nerve);
+        return;
+    }
+    // hanging out on the nerve
+    Float3 h = EyeHang(fwd);
+    const float sway = std::sin(time_ * 5.5f + static_cast<float>(id)) * 0.006f;
+    h = {h.x + right.x * sway, h.y + right.y * sway, h.z + right.z * sway};
+    const Float3 end{at.x + h.x, at.y + h.y, at.z + h.z};
+    r.DrawShape(BoxShape::Cube, gm::Mul(LimbMatrix(at, end, 0.007f, 0.007f, right), place), nerve);
+    box(end, 0, 0, 0.004f, 0.031f, 0.031f, 0.031f, white, BoxShape::Round);
+    box(end, 0, -0.001f, 0.019f, 0.015f, 0.016f, 0.004f, iris);
+    box(end, 0, -0.001f, 0.0212f, 0.007f, 0.008f, 0.002f, black);
+    box(end, 0.004f, 0.013f, 0.008f, 0.012f, 0.006f, 0.012f, meat);
+    box(at, 0, -0.022f, 0.003f, 0.005f, 0.020f, 0.003f, deep);
+}
+
 void Game::DrawBots(render::IRenderer& r) {
     const Float3 eye = Eye();
     BotRig rig;
@@ -411,19 +465,24 @@ void Game::DrawBots(render::IRenderer& r) {
         int headBox = 0;
         for (const BotBox& bx : rig.boxes) {
             if (b.severed && (b.severed & CutBitOf(bx.seg))) continue;  // that part lies somewhere else now
+            if (bx.helmet && b.helmetOff) continue;
             if (bx.seg == kSegHead) {
                 const int k = headBox++;
                 if (k == 0 && broke) {  // the skull is drawn broken open below
                     skull = &bx;
                     continue;
                 }
-                if (k == 1 && b.team == 1 && b.helmetOff) continue;
                 // goggles, lens and eye slit sat on the part that is gone; the cover over the mouth stays
                 if (skull && gm::Dot(gm::Sub(bx.center, skull->center), skull->ax[1]) > -skull->half.y * 0.2f) continue;
             }
-            r.DrawBox(gm::Mul(bx.world, place), bx.color);
+            if (bx.eye && b.eye[(bx.eye - 1) & 1]) continue;  // drawn below, hurt or missing
+            r.DrawShape(bx.shape, gm::Mul(bx.world, place), bx.color);
         }
         if (skull) DrawBrokenHead(r, b, *skull, place);
+        else if (!(b.severed & kCutHead))
+            for (int side = 0; side < 2; ++side)
+                if (b.eye[side])
+                    if (const BotBox* bx = EyeOf(rig, side)) DrawEye(r, bx->center, bx->ax[0], bx->ax[1], bx->ax[2], b.eye[side], b.team, b.id, place);
         r.SetSurface(render::kSurfPlain);
         if (b.spine) {  // the back laid open: torn muscle, rib stumps, vertebrae and the marrow inside them
             auto piece = [&](float x, float y, float z, float w, float h, float d, Float3 col, float tilt = 0.0f) {
@@ -495,7 +554,7 @@ void Game::DrawBots(render::IRenderer& r) {
                 int k = 0;
                 const BotBox* host = nullptr;
                 for (const BotBox& bx : rig.boxes)
-                    if (bx.seg == w.seg && k++ == w.k) {
+                    if (bx.seg == w.seg && !bx.detail && k++ == w.k) {
                         host = &bx;
                         break;
                     }
@@ -629,7 +688,7 @@ void Game::DrawGibs(render::IRenderer& r) {
         const Mat4 gw = gm::Mul(gm::Mul(gm::Scaling(s, s, s), g.rot), gm::Translation(g.p.x, g.p.y, g.p.z));
         Probe(r, {g.p.x, g.p.y + 0.15f, g.p.z});
         r.SetSurface(render::kSurfPlain);
-        for (const GibBox& bx : g.boxes) r.DrawBox(gm::Mul(bx.local, gw), bx.color);
+        for (const GibBox& bx : g.boxes) r.DrawShape(bx.shape, gm::Mul(bx.local, gw), bx.color);
         if (g.hasGun && g.gunMesh >= 0 && static_cast<size_t>(g.gunMesh) < meshes_.size() && meshes_[static_cast<size_t>(g.gunMesh)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(g.gunMesh)];
             r.SetSurface(render::kSurfWeapon);

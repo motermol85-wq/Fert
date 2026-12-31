@@ -688,6 +688,51 @@ int main(int argc, char** argv) {
             d.TestSpine(0, {0.0f, 0.0f, 1.0f}, 115);
             CHECK(d.Bots()[0].spine);
         }
+        {
+            // spine: five light rounds in the back open it too; one trigger pull counts once
+            game::Game d;
+            game::Bot& sb = OneBot(d, 0.0f, -20.0f);
+            sb.path = -1;
+            sb.yaw = 0.0f;
+            for (int i = 0; i < 4; ++i) {
+                d.TestNextShot();
+                d.TestSpine(0, {0.0f, 0.0f, 1.0f}, 25);
+                d.TestSpine(0, {0.0f, 0.0f, 1.0f}, 25);  // a second pellet of the same blast
+            }
+            CHECK(!d.Bots()[0].spine);
+            d.TestNextShot();
+            d.TestSpine(0, {0.0f, 0.0f, 1.0f}, 25);
+            CHECK(d.Bots()[0].spine);
+        }
+        {
+            // eyes: a round through an eye destroys it; a thrown-out eyeball can be shot too
+            game::Game d;
+            game::Bot& eb = OneBot(d, 0.0f, -20.0f);
+            eb.path = -1;
+            eb.yaw = 3.14159f;  // facing -z
+            eb.team = 0;
+            game::BotRig rig;
+            d.TestRig(0, rig);
+            const game::BotBox* eye = game::EyeOf(rig, 0);
+            CHECK(eye != nullptr && game::EyeOf(rig, 1) != nullptr);
+            // bot-local -> world for yaw = pi
+            const float wx = -eye->center.x, wy = eye->center.y, wz = -20.0f - eye->center.z;
+            d.TestCast({wx, wy, wz - 3.0f}, {0.0f, 0.0f, 1.0f}, 1);
+            CHECK(d.Bots()[0].eye[0] == 3);
+            CHECK(d.Bots()[0].eye[1] != 3);
+            game::Game f;
+            game::Bot& fb = OneBot(f, 0.0f, -20.0f);
+            fb.path = -1;
+            f.TestPopEye(0, 1, 2);
+            CHECK(f.Bots()[0].eye[1] == 2);
+            CHECK(f.TestGibs() == 1);
+            f.TestPopEye(0, 1, 3);  // already out
+            CHECK(f.Bots()[0].eye[1] == 2);
+            f.TestPopEye(0, 0, 1);
+            CHECK(f.Bots()[0].eye[0] == 1);
+            Run(f, {}, 14.0f);
+            CHECK(f.Bots()[0].eye[0] == 2);  // a hanging eye drops in the end
+        }
 
         // v4 map props must not overlap older solids (except by touching) or sit on a spawn / patrol point
         {
@@ -811,7 +856,7 @@ int main(int argc, char** argv) {
         pose.aim = 1.0f;
         game::BotRig rig;
         game::BuildBot(pose, rig);
-        CHECK(rig.boxes.size() > 20 && rig.boxes.size() < 80);
+        CHECK(rig.boxes.size() > 60 && rig.boxes.size() < 170);
         int bi = -1;
         render::Float3 unit{};
         CHECK(game::LocateOnBot(rig, {0.0f, 1.3f, 0.0f}, bi, unit) && bi >= 0);
@@ -840,7 +885,7 @@ int main(int argc, char** argv) {
         game::Game g;
         g.TestBots()[0].path = -1;
         g.TestSever(0, game::kCutHead | game::kCutArmR);
-        CHECK(g.TestGibs() == 8);  // the arm flies off, the head bursts into seven pieces
+        CHECK(g.TestGibs() == 8 || g.TestGibs() == 9);  // the arm, seven pieces of head and sometimes an eyeball
         CHECK((g.TestBots()[0].severed & game::kCutHead) != 0);
         CHECK(g.TestBloodDrops() > 40);
         Run(g, {}, 6.0f);

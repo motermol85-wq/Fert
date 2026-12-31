@@ -171,7 +171,10 @@ struct Bot {
     float sit = 0;            // 0..1 current sitting pose
     float slumpX = 0, slumpZ = 0, slumpYaw = 0;
     float dragSmearD = 0;     // distance dragged since the last blood smear
-    bool spine = false;       // a heavy round through the back laid the spine open
+    bool spine = false;       // the back is laid open: a heavy round, or five lighter ones
+    int backHits = 0, backShot = -1;  // rounds taken in the back, and the last trigger pull counted
+    int eye[2] = {0, 0};      // left, right: 0 in place, 1 hanging on its nerve, 2 fallen out, 3 destroyed
+    float eyeT[2] = {0, 0};   // time a hanging eye still holds
     Ragdoll rag;              // physics body once dead (unless it slumped against a wall)
     int bloodySteps = 0;      // footprints left to make after walking through blood
     int lastStep = 0;
@@ -184,6 +187,7 @@ enum CutBit : unsigned { kCutHead = 1, kCutArmL = 2, kCutArmR = 4, kCutLegL = 8,
 struct GibBox {
     Mat4 local;  // relative to the gib's centre
     Float3 color;
+    render::BoxShape shape = render::BoxShape::Cube;
 };
 
 // A severed body part flying around as a rigid group of boxes.
@@ -194,6 +198,7 @@ struct Gib {
     float rad = 0.2f;
     float life = 0, bleed = 0, bleedT = 0;
     bool settled = false;
+    bool eye = false;  // a loose eyeball: small, and a bullet finishes it
     bool hasGun = false;
     Mat4 gunLocal;
     int gunMesh = -1;
@@ -394,6 +399,9 @@ public:
     const std::vector<BloodDecal>& TestDecals() const { return bloodDecals_; }
     void TestBurst(size_t bot) { Sever(bots_[bot], kCutHead, {0, 0, 1}, 4.0f, true); }
     void TestCast(Float3 o, Float3 d, int damage) { CastBullet(o, d, damage, 90.0f, true); }
+    void TestNextShot() { ++shotSeq_; }
+    const std::vector<Gib>& TestGibList() const { return gibs_; }
+    void TestPopEye(size_t bot, int side, int how) { PopEye(bots_[bot], side, {0, 0, 1}, how); }
     void TestSever(size_t bot, unsigned mask) {
         if (bot < bots_.size()) {
             bots_[bot].alive = false;
@@ -491,7 +499,13 @@ private:
     void AddSmear(Float3 p, float yaw, float len, float width);
     void TrySlump(Bot& b);
     void BotRigOf(const Bot& b, bool lod, BotRig& rig) const;  // posed, or following the ragdoll
-    void CheckSpine(Bot& b, Float3 dir, Float3 at, int damage);
+    void CheckSpine(Bot& b, Float3 dir, Float3 at, int damage, int part = 2);
+    // eyes: shot out, left hanging or thrown clear of the head
+    void PopEye(Bot& b, int side, Float3 dir, int how);  // how: 1 hanging, 2 out of the head, 3 destroyed
+    void ThrowEye(Float3 at, Float3 vel, int team);
+    void HitEyes(Bot& b, Float3 o, Float3 d, float maxT);
+    void HitLooseEyes(Float3 o, Float3 d, float maxT);
+    void DrawEye(render::IRenderer& r, Float3 at, Float3 right, Float3 up, Float3 fwd, int state, int team, int id, const Mat4& place) const;
     void StartBotRagdoll(Bot& b, Float3 vel, Float3 at);
     void UpdateRagdoll(Bot& b, float dt);
     void AddFootprint(float x, float z, float yaw, float side, float strength);
@@ -644,6 +658,7 @@ private:
     int shotKind_ = kShotBullet;
     bool shotExits_ = false;  // a rifle round also bursts out of the far side
     int headPellets_ = 0;
+    int shotSeq_ = 0;  // one per trigger pull or knife swing: a shotgun blast counts as one hit
     // knife: which move is playing (0 slash from the right, 1 backhand, 2 stab) and whether the blade has landed
     int meleeKind_ = 0;
     float meleeDur_ = 0.46f, meleeIdle_ = 10.0f, knifeBlood_ = 0.0f;
