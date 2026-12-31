@@ -21,7 +21,6 @@ out vec3 vWorld;
 out vec3 vAlbedo;
 out vec3 vLocal;        // object space in metres: patterns stick to moving things
 out vec2 vLm;
-out vec3 vToEye;        // towards the eye in the object's own axes (cars: to look in through the windows)
 uniform vec3 uEye;
 flat out int vPart;
 // how far a sheet pinned along its top edge stands away from the wall at p
@@ -46,8 +45,6 @@ void main() {
     vWorld = w.xyz;
     vN = uNormal * nrm;
     vLocal = aPos * vec3(length(uWorld[0].xyz), length(uWorld[1].xyz), length(uWorld[2].xyz));
-    vToEye = vec3(0.0);
-    if (uSurf == 13) vToEye = vec3(dot(uEye - w.xyz, uWorld[0].xyz), dot(uEye - w.xyz, uWorld[1].xyz), dot(uEye - w.xyz, uWorld[2].xyz));
     vec3 c;
     if (uLit == 1) {
         float v = floor((aMat + 0.5) / 2048.0);
@@ -83,7 +80,6 @@ in vec3 vWorld;
 in vec3 vAlbedo;
 in vec3 vLocal;
 in vec2 vLm;
-in vec3 vToEye;
 flat in int vPart;
 uniform sampler2D uLightmap;
 uniform int uLit;
@@ -129,55 +125,6 @@ float joint(float x, float period, float w, float px) {
 // signed distance to the nearest joint, for bevelled edges
 float jointSide(float x, float period) { return (fract(x / period + 0.5) - 0.5) * period; }
 
-// distance along the ray o + d * t to a box, or a large number
-float boxHit(vec3 o, vec3 inv, vec3 lo, vec3 hi) {
-    vec3 a = (lo - o) * inv, b = (hi - o) * inv, mn = min(a, b), mx = max(a, b);
-    float t0 = max(max(mn.x, mn.y), mn.z), t1 = min(min(mx.x, mx.y), mx.z);
-    return t1 > max(t0, 0.0) ? max(t0, 0.0) : 1e3;
-}
-// What is seen through a car window from point o looking along d (car axes): seats with head
-// restraints, the dashboard and wheel, door cards, or daylight through the windows opposite.
-// rgb = lit trim; `through` receives the light from outside.
-vec3 cabin(vec3 o, vec3 d, out vec3 through) {
-    d += vec3(lessThan(abs(d), vec3(1e-4))) * 2e-4;
-    vec3 inv = 1.0 / d;
-    through = vec3(0.0);
-    // where the ray leaves the cabin if nothing is in the way
-    vec3 far = max((vec3(-0.82, 0.55, -1.75) - o) * inv, (vec3(0.82, 1.50, 0.95) - o) * inv);
-    float t = max(min(min(far.x, far.y), far.z), 0.0);
-    vec3 h = o + d * t;
-    vec3 c = vec3(0.012);
-    if (far.y <= min(far.x, far.z)) c = d.y > 0.0 ? vec3(0.055, 0.052, 0.048) : vec3(0.008);  // headlining, floor
-    else if (h.y < 1.0) c = vec3(0.022, 0.020, 0.019) * (0.6 + h.y * 0.5);                  // door cards
-    else through = mix(vec3(0.10, 0.085, 0.065), skyColor(d) * 0.55, smoothstep(-0.10, 0.12, d.y));
-    float best = t;
-    vec3 solid = vec3(0.0);
-    float u;
-    // front seats and their head restraints
-    for (int i = 0; i < 2; ++i) {
-        float x = i == 0 ? -0.40 : 0.40;
-        u = boxHit(o, inv, vec3(x - 0.24, 0.55, -0.36), vec3(x + 0.24, 1.13, -0.19));
-        if (u < best) { best = u; solid = vec3(0.050, 0.044, 0.040); }
-        u = boxHit(o, inv, vec3(x - 0.11, 1.17, -0.38), vec3(x + 0.11, 1.33, -0.28));
-        if (u < best) { best = u; solid = vec3(0.050, 0.044, 0.040); }
-    }
-    u = boxHit(o, inv, vec3(-0.70, 0.55, -1.14), vec3(0.70, 1.07, -0.94));  // rear bench
-    if (u < best) { best = u; solid = vec3(0.042, 0.037, 0.034); }
-    u = boxHit(o, inv, vec3(-0.80, 0.55, 0.50), vec3(0.80, 0.99, 1.30));    // dashboard
-    if (u < best) { best = u; solid = vec3(0.016, 0.016, 0.018); }
-    u = (0.36 - o.z) * inv.z;                                               // steering wheel
-    if (u > 0.0 && u < best) {
-        vec2 q = (o + d * u).xy - vec2(-0.40, 1.00);  // left-hand drive
-        if (abs(length(q) - 0.155) < 0.022 || (abs(q.y) < 0.016 && abs(q.x) < 0.155)) { best = u; solid = vec3(0.010); }
-    }
-    if (best < t) {
-        through = vec3(0.0);
-        h = o + d * best;
-        return solid * (0.55 + 0.75 * clamp((h.y - 0.6) / 0.6, 0.0, 1.0));
-    }
-    return c;
-}
-
 void main() {
     if (uUnlit > 0.5) {
         oColor = vec4(sqrt(vAlbedo), uAlpha);
@@ -186,7 +133,9 @@ void main() {
     vec3 n = normalize(vN);
     vec3 albedo = vAlbedo;
     float spec = 0.10, gloss = 24.0, metal = 0.0, glow = 0.0, coat = 0.0;
-    vec3 behind = vec3(0.0);  // light coming through a window from the far side
+    vec3 emit = vec3(0.0);    // lit displays
+    float cab = 1.0;          // less sun and sky inside a car
+    bool pane = false;
 
     // world space surface coordinates: u runs along the face, v up (or along Z on floors)
     vec3 an = abs(n);
@@ -350,13 +299,35 @@ void main() {
             spec = 0.12; gloss = 20.0;
         }
     } else if (uSurf == 13) {  // vehicles
-        if (vPart == 3) {
+        if (vPart >= 8) {  // the cab: lining, chrome, needle, plastic, dial, screen, stitching, cloth
+            int m = vPart - 8;
+            albedo = m == 0 ? vec3(0.22, 0.20, 0.17) : (m == 1 ? vec3(0.42, 0.43, 0.45) : (m == 2 ? vec3(0.55, 0.03, 0.012)
+                : (m == 3 ? vec3(0.030, 0.030, 0.033) : (m == 4 ? vec3(0.006, 0.008, 0.011) : (m == 5 ? vec3(0.010, 0.030, 0.045)
+                : (m == 6 ? vec3(0.55, 0.40, 0.22) : vec3(0.235, 0.105, 0.042)))))));
+            if (m == 7) {  // tan leather: a fine grain and a soft shine
+                albedo *= 0.84 + 0.32 * vnoise(vec2(vLocal.x + vLocal.z, vLocal.y + vLocal.z) * 210.0) * detail + 0.16 * (1.0 - detail);
+                spec = 0.16; gloss = 18.0;
+            } else if (m == 1) {
+                spec = 0.8; gloss = 70.0; metal = 0.5;
+            } else if (m == 4 || m == 5) {
+                spec = 0.8; gloss = 120.0; coat = 0.5;
+                if (m == 5) {  // a little map on the screen: streets, a route and a marker
+                    vec2 q = vLocal.xy * 46.0;
+                    float street = max(step(0.88, fract(q.x)), step(0.86, fract(q.y)));
+                    float route = step(abs(vLocal.x - 0.05 * sin(vLocal.y * 40.0)), 0.006);
+                    emit = vec3(0.015, 0.09, 0.14) + street * vec3(0.05, 0.16, 0.20) + route * vec3(0.55, 0.30, 0.02);
+                }
+            } else {
+                spec = m == 3 ? 0.16 : 0.05; gloss = 22.0;
+            }
+            cab = 0.52 + 0.48 * smoothstep(0.50, 1.20, vLocal.y);  // darker down by the floor
+        } else if (vPart == 3) {
             spec = 0.07; gloss = 10.0;
         } else if (vPart == 4) {  // glass: near black, mirrors the sky
             albedo = vec3(0.012, 0.020, 0.028); spec = 1.0; gloss = 160.0; metal = 0.30; coat = 1.3;
-        } else if (vPart == 7) {  // car windows: a tinted pane with the inside of the car behind it
-            albedo = cabin(vLocal, -normalize(vToEye), behind) * vec3(0.80, 0.90, 0.95);
-            spec = 1.0; gloss = 160.0; coat = 1.0;
+        } else if (vPart == 7) {  // car windows: a tinted pane, the cab behind it and the sky mirrored on it
+            albedo = vec3(0.008, 0.016, 0.022); spec = 1.0; gloss = 160.0; coat = 0.85;
+            pane = true;
         } else if (vPart == 5) {  // headlamp: a faceted reflector behind a clear lens
             albedo = vec3(0.55, 0.58, 0.60) * (0.75 + 0.45 * step(0.5, fract((vLocal.x + vLocal.y) * 38.0)));
             spec = 1.0; gloss = 90.0; metal = 0.45; coat = 1.0;
@@ -457,6 +428,10 @@ void main() {
         float vert = 1.0 - smoothstep(0.55, 0.9, an.y);
         ao = uProbe.y * mix(1.0, mix(0.55, 1.0, smoothstep(0.0, 1.6, vWorld.y)), vert);
         ao *= mix(0.65, 1.0, smoothstep(-0.9, 0.2, n.y));
+        if (uSurf == 13 && vPart >= 8) {  // under a roof, lit through the windows
+            sun *= 0.55 * cab;
+            ao = (0.55 + 0.85 * cab) * uProbe.y;
+        }
     }
 
     // per pixel ray traced shadows of nearby characters (slab test toward the sun)
@@ -536,7 +511,7 @@ void main() {
         col += vec3(0.85, 0.90, 1.0) * spec * pow(max(dot(n, normalize(K + V)), 0.0), gloss * 0.7) * 0.24 * ao;
         col += skyColor(reflect(-V, n)) * pow(1.0 - ndv, 3.0) * spec * 0.16 * ao;  // rim
     }
-    col += behind * mix(0.6, 1.0, sun);
+    col += emit;
     if (glow > 0.0) col = vAlbedo * 3.2;
 
     // distance haze, warmer toward the sun
@@ -553,7 +528,8 @@ void main() {
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     col *= mix(vec3(0.96, 1.0, 1.05), vec3(1.07, 1.01, 0.91), smoothstep(0.12, 0.75, lum));
     col = mix(vec3(lum), col, 1.08);
-    oColor = vec4(sqrt(clamp(col, 0.0, 1.0)), 1.0);
+    // a pane lets most of the light through head on and hides more at a slant (blended as premultiplied)
+    oColor = vec4(sqrt(clamp(col, 0.0, 1.0)), pane ? clamp(0.17 + 0.72 * fr, 0.0, 0.90) : 1.0);
 }
 )";
 

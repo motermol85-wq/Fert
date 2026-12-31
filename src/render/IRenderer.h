@@ -99,6 +99,10 @@ public:
     virtual void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid = false) {
         (void)mesh; (void)world; (void)colors; (void)grid;
     }
+    // A lit mesh of window panes: see-through, with reflections added on top. No depth writes.
+    virtual void DrawMeshGlass(int mesh, const Mat4& world, const Float3 colors[3]) {
+        (void)mesh; (void)world; (void)colors;
+    }
     // Translucent unlit box (shadows, light shafts, blood). Drawn after the opaque geometry, no depth writes.
     // Shadow: alpha blended, and a pixel is darkened only once per frame (overlapping shadows do not stack).
     virtual void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {

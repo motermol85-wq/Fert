@@ -816,6 +816,17 @@ void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3],
     glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_SHORT, nullptr);
 }
 
+void GLESRenderer::DrawMeshGlass(int mesh, const Mat4& world, const Float3 colors[3]) {
+    if (!ready_ || !inFrame_ || mesh < 0 || static_cast<size_t>(mesh) >= meshes_.size()) return;
+    Enter3d();
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);  // the shader gives the reflection and how much it hides
+    glDepthMask(GL_FALSE);
+    DrawMesh(mesh, world, colors, false);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}
+
 void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) {
     if (!ready_ || !inFrame_) return;
     if (mode_ != 2) {

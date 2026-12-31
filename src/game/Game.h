@@ -422,6 +422,7 @@ private:
     // Draws somebody else's gun: the plain model unless it is right in front of the camera.
     void DrawPosters(render::IRenderer& r) const;
     void DrawVehicles(render::IRenderer& r) const;
+    void DrawVehicleGlass(render::IRenderer& r) const;
     void DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) const;
     struct StaticBatch {
         int handle = -1;
@@ -637,6 +638,7 @@ private:
     std::vector<MeshInfo> meshes_;
     std::vector<int> posterMeshes_;  // one per map_.posters
     int vehicleMeshes_[4] = {-1, -1, -1, -1};  // by VehicleKind
+    int vehicleGlass_[4] = {-1, -1, -1, -1};   // their window panes, drawn see-through
     int gashMeshes_[3] = {-1, -1, -1};
     int brainMesh_ = -1;
     int shotKind_ = kShotBullet;

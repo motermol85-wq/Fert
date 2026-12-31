@@ -660,6 +660,22 @@ void Game::DrawVehicles(render::IRenderer& r) const {
     r.SetSurface(render::kSurfPlain);
 }
 
+// window panes go on last, over the cab and whatever can be seen through it
+void Game::DrawVehicleGlass(render::IRenderer& r) const {
+    for (const Vehicle& v : map_.vehicles) {
+        const int mesh = vehicleGlass_[static_cast<int>(v.kind)];
+        const Float3 eye = Eye();
+        const float dx = v.pos.x - eye.x, dz = v.pos.z - eye.z;
+        const bool truck = v.kind == VehicleKind::Truck;
+        if (mesh < 0 || dx * dx + dz * dz > 75.0f * 75.0f || !InView({v.pos.x, 1.2f, v.pos.z}, truck ? 3.8f : 2.6f)) continue;
+        Probe(r, {v.pos.x, truck ? 3.4f : 2.7f, v.pos.z});
+        r.SetSurface(render::kSurfCar);
+        const Float3 cols[3] = {v.paint, {0.56f, 0.57f, 0.58f}, {0.45f, 0.01f, 0.008f}};
+        r.DrawMeshGlass(mesh, gm::Mul(gm::RotationY(v.yaw), gm::Translation(v.pos.x, v.pos.y, v.pos.z)), cols);
+    }
+    r.SetSurface(render::kSurfPlain);
+}
+
 void Game::DrawPosters(render::IRenderer& r) const {
     for (size_t i = 0; i < posterMeshes_.size(); ++i) {
         const Poster& p = map_.posters[i];
@@ -1062,7 +1078,8 @@ void Game::Render(render::IRenderer& r, float W, float H) {
         r.DrawSkyDome(dir, gm::Normalize(gm::Cross(upRoll, dir)), upRoll, tanY * aspect, tanY, time_);
     }
 
-    // translucent things last: shadows, blood, light shafts
+    // translucent things last: windows, shadows, blood, light shafts
+    DrawVehicleGlass(r);
     DrawShadows(r);
     DrawGibs(r);
     DrawBlood(r);

@@ -254,9 +254,13 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
     {
         std::vector<render::MeshVertex> verts;
         std::vector<uint32_t> inds;
+        std::vector<render::MeshVertex> glass;
+        std::vector<uint32_t> glassInds;
         for (int k = 0; k < 4; ++k) {
             BuildVehicle(static_cast<VehicleKind>(k), verts, inds);
+            SplitVehicleGlass(verts, inds, glass, glassInds);
             vehicleMeshes_[k] = r.CreateMesh(verts.data(), verts.size(), inds.data(), inds.size());
+            vehicleGlass_[k] = glass.empty() ? -1 : r.CreateMesh(glass.data(), glass.size(), glassInds.data(), glassInds.size());
         }
     }
     {

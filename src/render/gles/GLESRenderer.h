@@ -31,6 +31,7 @@ public:
     void DrawGradient2D(float x, float y, float w, float h, const float (*c)[4]) override;
     int CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) override;
     void DrawMesh(int mesh, const Mat4& world, const Float3 colors[3], bool grid = false) override;
+    void DrawMeshGlass(int mesh, const Mat4& world, const Float3 colors[3]) override;
     void DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) override;
     void DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) override;
     bool DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) override;
