@@ -64,6 +64,8 @@ struct NativeWindow {
     void* handle = nullptr;
 };
 
+enum class BoxShape : uint8_t { Cube, Soft, Taper, Chest, Round, Count };
+
 class IRenderer {
 public:
     virtual ~IRenderer() = default;
@@ -79,6 +81,12 @@ public:
     virtual void BeginFrame(const Mat4& view, const Mat4& proj, const Float3& eye) = 0;
     // Unit box centred at the origin, transformed by `world`. Colour is sRGB, 0..1.
     virtual void DrawBox(const Mat4& world, const Float3& color, bool grid = false) = 0;
+    // A unit box with its edges taken off, for figures: softened, narrowing toward +z (limbs, z from -0.5 to 0.5),
+    // narrowing toward -y (chests) or nearly round. Renderers without them draw the plain box.
+    virtual void DrawShape(BoxShape shape, const Mat4& world, const Float3& color) {
+        (void)shape;
+        DrawBox(world, color);
+    }
     virtual void EndFrame() = 0;
 
     // Flat 2D rectangle in pixels (origin top-left, size of the render surface), alpha blended.

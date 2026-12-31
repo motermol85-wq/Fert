@@ -78,6 +78,7 @@ void glClearColor(GLfloat, GLfloat, GLfloat, GLfloat); void glClearDepthf(GLfloa
 void glCompileShader(GLuint); GLuint glCreateProgram(); GLuint glCreateShader(GLenum); void glDeleteProgram(GLuint);
 void glDeleteShader(GLuint); void glDepthFunc(GLenum); void glDepthMask(GLboolean); void glDisable(GLenum);
 void glDrawArrays(GLenum, GLint, GLsizei); void glDrawElements(GLenum, GLsizei, GLenum, const void*); void glEnable(GLenum);
+void glDrawElementsInstanced(GLenum, GLsizei, GLenum, const void*, GLsizei); void glVertexAttribDivisor(GLuint, GLuint);
 void glEnableVertexAttribArray(GLuint); void glGenBuffers(GLsizei, GLuint*); void glGenVertexArrays(GLsizei, GLuint*);
 GLenum glGetError(); void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar*); void glGetProgramiv(GLuint, GLenum, GLint*);
 void glGetShaderInfoLog(GLuint, GLsizei, GLsizei*, GLchar*); void glGetShaderiv(GLuint, GLenum, GLint*);

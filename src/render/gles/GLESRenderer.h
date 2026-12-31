@@ -26,6 +26,7 @@ public:
 
     void BeginFrame(const Mat4& view, const Mat4& proj, const Float3& eye) override;
     void DrawBox(const Mat4& world, const Float3& color, bool grid = false) override;
+    void DrawShape(BoxShape shape, const Mat4& world, const Float3& color) override;
     void EndFrame() override;
     void DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) override;
     void DrawGradient2D(float x, float y, float w, float h, const float (*c)[4]) override;
@@ -80,7 +81,10 @@ private:
     bool BuildResources();
     GLuint Compile(GLenum type, const char* src);
     GLuint Link(const char* vs, const char* fs);
-    bool BuildWorld(World& p, int surf, int lit, bool flat);
+    bool BuildWorld(World& p, int surf, int lit, bool flat, bool instanced = false);
+    void BuildShapes();
+    World* BoxProgram(int surf);
+    void FlushBoxes();
     World& WorldFor(int surf, bool lit);
     World& Flat();
     void Use(World& p);
@@ -146,6 +150,19 @@ private:
 
     static constexpr int kSurfaceCount = 15;
     World world_[kSurfaceCount][2], flat_, generic_;  // generic_: every material in one, if a variant will not compile
+
+    // Boxes are not drawn one by one: they are gathered and drawn as instances, a few calls for all figures.
+    static constexpr int kShapes = static_cast<int>(BoxShape::Count);
+    static constexpr int kInstanceFloats = 26;  // axes and origin 12, normal matrix 9, colour 3, probe 2
+    struct Shape {
+        GLuint vao = 0, vbo = 0, ibo = 0;
+        GLsizei count = 0;
+    };
+    Shape shapes_[kShapes];
+    GLuint vboInst_ = 0;
+    World boxes_[kSurfaceCount];
+    std::vector<float> boxBatch_[kSurfaceCount][kShapes];
+    int boxPending_ = 0;
     World* cur_ = nullptr;
     GLuint prog2d_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0, vao2d_ = 0;
     GLint uScreen_ = -1;

@@ -254,8 +254,23 @@ std::string Specialise(std::string src, const std::string& from, const std::stri
 }  // namespace
 
 // surf < 0 keeps every material selectable at run time; flat is the plain colour of shadows and glows.
-bool GLESRenderer::BuildWorld(World& p, int surf, int lit, bool flat) {
+bool GLESRenderer::BuildWorld(World& p, int surf, int lit, bool flat, bool instanced) {
     std::string vs = shaders::kVS3d, fs = shaders::kFS3d;
+    if (instanced) {  // the per object uniforms arrive as per instance attributes instead
+        vs = Specialise(vs, "uniform mat4 uWorld;",
+                        "layout(location = 3) in vec3 aW0;\nlayout(location = 4) in vec3 aW1;\n"
+                        "layout(location = 5) in vec3 aW2;\nlayout(location = 6) in vec3 aW3;");
+        vs = Specialise(vs, "uniform mat3 uNormal;",
+                        "layout(location = 7) in vec3 aN0;\nlayout(location = 8) in vec3 aN1;\n"
+                        "layout(location = 9) in vec3 aN2;\nlayout(location = 10) in vec3 aColor;\n"
+                        "layout(location = 11) in vec2 aProbe;\nflat out vec2 uProbe;");
+        vs = Specialise(vs, "uniform vec3 uColors[3];", "");
+        vs = Specialise(vs, "void main() {",
+                        "void main() {\n    mat4 uWorld = mat4(vec4(aW0, 0.0), vec4(aW1, 0.0), vec4(aW2, 0.0), vec4(aW3, 1.0));\n"
+                        "    mat3 uNormal = mat3(aN0, aN1, aN2);\n    vec3 uColors[3] = vec3[3](aColor, aColor, aColor);\n"
+                        "    uProbe = aProbe;");
+        fs = Specialise(fs, "uniform vec2 uProbe;", "flat in vec2 uProbe;");
+    }
     if (flat) {
         fs = Specialise(fs, "uniform float uUnlit;", "const float uUnlit = 1.0;");
     } else if (surf >= 0) {
@@ -409,6 +424,9 @@ bool GLESRenderer::BuildResources() {
     glBindVertexArray(0);
 
     // dynamic buffer for batched 2D rectangles
+    BuildShapes();
+    for (int surf : {0, 7, 10}) BoxProgram(surf);
+
     glGenVertexArrays(1, &vao2d_);
     glBindVertexArray(vao2d_);
     glGenBuffers(1, &vbo2d_);
@@ -510,6 +528,7 @@ void GLESRenderer::SetVSync(bool enabled) {
 
 void GLESRenderer::SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) {
     if (!ready_) return;
+    FlushBoxes();
     FlushRects();
     // The projection comes in Direct3D form (clip depth 0..1). OpenGL wants -1..1: z' = 2z - w.
     Mat4 p = proj;
@@ -524,6 +543,7 @@ void GLESRenderer::SetCamera(const Mat4& view, const Mat4& proj, const Float3& e
 
 void GLESRenderer::ClearDepth() {
     if (!ready_ || !inFrame_) return;
+    FlushBoxes();
     FlushRects();
     glDepthMask(GL_TRUE);
     glClear(GL_DEPTH_BUFFER_BIT);
@@ -555,6 +575,9 @@ void GLESRenderer::BeginFrame(const Mat4& view, const Mat4& proj, const Float3& 
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (hasStencil_ ? GL_STENCIL_BUFFER_BIT : 0));
     inFrame_ = true;
     batch_.clear();
+    for (auto& surface : boxBatch_)
+        for (auto& shape : surface) shape.clear();
+    boxPending_ = 0;
     SetCamera(view, proj, eye);
 }
 
@@ -648,6 +671,7 @@ void GLESRenderer::EnterBlend(Blend mode) {
 }
 
 void GLESRenderer::SetOccluders(const float (*boxes)[6], int count) {
+    FlushBoxes();
     occN_ = boxes ? std::clamp(count, 0, 12) : 0;
     for (int i = 0; i < occN_; ++i)
         for (int k = 0; k < 3; ++k) {
@@ -663,6 +687,7 @@ void GLESRenderer::SetOccluders(const float (*boxes)[6], int count) {
 }
 
 void GLESRenderer::SetBrightness(float b) {
+    FlushBoxes();
     exposure_ = b;
     mode_ = (mode_ == 2) ? 2 : 0;
     ++rev_;
@@ -696,6 +721,7 @@ void GLESRenderer::UseFx(Fx& f) {
 
 void GLESRenderer::DrawSprite(const Float3& center, float size, const float* rgba, float seed, int kind, Blend mode) {
     if (!ready_ || !inFrame_ || !fxAll_.id) return;
+    FlushBoxes();
     FlushRects();
     EnterSprites();
     Fx& f = FxFor(kind);
@@ -716,6 +742,7 @@ void GLESRenderer::DrawSprite(const Float3& center, float size, const float* rgb
 
 bool GLESRenderer::DrawSurfaceSprite(const Float3& center, const Float3& u, const Float3& v, const float* rgba, float seed, int kind) {
     if (!ready_ || !inFrame_ || !fxAll_.id) return false;
+    FlushBoxes();
     FlushRects();
     EnterSprites();
     Fx& f = FxFor(kind);
@@ -737,6 +764,7 @@ bool GLESRenderer::DrawSurfaceSprite(const Float3& center, const Float3& u, cons
 
 void GLESRenderer::DrawBoxBlend(const Mat4& world, const Float3& color, float alpha, Blend mode) {
     if (!ready_ || !inFrame_) return;
+    FlushBoxes();
     EnterBlend(mode);
     World& p = Flat();
     Use(p);
@@ -759,18 +787,155 @@ void GLESRenderer::DrawIndexed(const World& p, const Mat4& world, const Float3 c
 }
 
 void GLESRenderer::DrawBox(const Mat4& world, const Float3& color, bool grid) {
+    (void)grid;
+    DrawShape(BoxShape::Cube, world, color);
+}
+
+GLESRenderer::World* GLESRenderer::BoxProgram(int surf) {
+    if (surf < 0 || surf >= kSurfaceCount) return nullptr;
+    World& p = boxes_[surf];
+    if (!p.id && !p.failed) BuildWorld(p, surf, 0, false, true);
+    return p.id ? &p : nullptr;
+}
+
+void GLESRenderer::DrawShape(BoxShape shape, const Mat4& world, const Float3& color) {
     if (!ready_ || !inFrame_) return;
-    Enter3d();
-    World& p = WorldFor(surf_, false);  // the shared cube has no lightmap coordinates
-    Use(p);
-    Material(p, surf_, false, false);
+    const int k = static_cast<int>(shape);
     drawnSurf_ = surf_;
     drawnLit_ = false;
-    glBindVertexArray(vao_);
-    const Float3 colors[3] = {color, color, color};
-    (void)grid;
-    DrawIndexed(p, world, colors);
-    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+    if (!BoxProgram(surf_) || !shapes_[k].vao) {  // no instanced variant: one call per box
+        Enter3d();
+        World& p = WorldFor(surf_, false);  // the shared shapes have no lightmap coordinates
+        Use(p);
+        Material(p, surf_, false, false);
+        glBindVertexArray(vao_);
+        const Float3 colors[3] = {color, color, color};
+        DrawIndexed(p, world, colors);
+        glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+        return;
+    }
+    float nm[9];
+    NormalMatrix(world, nm);
+    const float* m = world.m;
+    const float inst[kInstanceFloats] = {m[0], m[1], m[2],  m[4],  m[5],    m[6],    m[8],    m[9],    m[10],
+                                         m[12], m[13], m[14], nm[0], nm[1], nm[2], nm[3], nm[4], nm[5],
+                                         nm[6], nm[7], nm[8], color.x, color.y, color.z, probe_[0], probe_[1]};
+    std::vector<float>& batch = boxBatch_[surf_][k];
+    batch.insert(batch.end(), inst, inst + kInstanceFloats);
+    ++boxPending_;
+}
+
+// Draws everything gathered so far. Called before anything that depends on it (blending, the sky, the HUD)
+// and before the camera or the lights change.
+void GLESRenderer::FlushBoxes() {
+    if (boxPending_ == 0 || !ready_) return;
+    boxPending_ = 0;
+    Enter3d();
+    float flutter[4];
+    std::memcpy(flutter, flutter_, sizeof(flutter));
+    flutter_[0] = 0.0f;
+    for (int s = 0; s < kSurfaceCount; ++s)
+        for (int k = 0; k < kShapes; ++k) {
+            std::vector<float>& batch = boxBatch_[s][k];
+            if (batch.empty()) continue;
+            World& p = boxes_[s];
+            Use(p);
+            Material(p, s, false, false);
+            glBindVertexArray(shapes_[k].vao);
+            glBindBuffer(GL_ARRAY_BUFFER, vboInst_);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch.size() * sizeof(float)), batch.data(), GL_STREAM_DRAW);
+            glDrawElementsInstanced(GL_TRIANGLES, shapes_[k].count, GL_UNSIGNED_SHORT, nullptr,
+                                    static_cast<GLsizei>(batch.size() / kInstanceFloats));
+            batch.clear();
+        }
+    std::memcpy(flutter_, flutter, sizeof(flutter));
+}
+
+// The box shapes: a unit box whose edges are taken off by `cut`, optionally narrowed along one axis.
+void GLESRenderer::BuildShapes() {
+    glGenBuffers(1, &vboInst_);
+    for (int k = 0; k < kShapes; ++k) {
+        const BoxShape shape = static_cast<BoxShape>(k);
+        const float cut = shape == BoxShape::Cube ? 0.0f : (shape == BoxShape::Round ? 0.40f : 0.17f);
+        std::vector<float> lines = {-0.5f, 0.5f};
+        if (shape == BoxShape::Round) lines = {-0.5f, -0.5f + cut * 0.3f, -0.5f + cut, 0.0f, 0.5f - cut, 0.5f - cut * 0.3f, 0.5f};
+        else if (cut > 0.0f) lines = {-0.5f, -0.5f + cut, 0.5f - cut, 0.5f};
+        std::vector<float> v;
+        std::vector<unsigned short> idx;
+        for (int axis = 0; axis < 3; ++axis)
+            for (int side = 0; side < 2; ++side) {
+                const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3, n = static_cast<int>(lines.size());
+                const unsigned short base = static_cast<unsigned short>(v.size() / 6);
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) {
+                        float p[3], nrm[3] = {0, 0, 0};
+                        p[axis] = side ? 0.5f : -0.5f;
+                        p[a1] = lines[static_cast<size_t>(i)];
+                        p[a2] = lines[static_cast<size_t>(j)];
+                        if (cut > 0.0f) {
+                            float q[3], len = 0.0f;
+                            for (int c = 0; c < 3; ++c) {
+                                q[c] = std::clamp(p[c], -0.5f + cut, 0.5f - cut);
+                                nrm[c] = p[c] - q[c];
+                                len += nrm[c] * nrm[c];
+                            }
+                            len = std::sqrt(len);
+                            for (int c = 0; c < 3; ++c) {
+                                nrm[c] /= len;
+                                p[c] = q[c] + nrm[c] * cut;
+                            }
+                        } else {
+                            nrm[axis] = side ? 1.0f : -1.0f;
+                        }
+                        // narrowed limbs (along z) and chests (along y); the normals follow the slant
+                        const int along = shape == BoxShape::Taper ? 2 : (shape == BoxShape::Chest ? 1 : -1);
+                        if (along >= 0) {
+                            const float a = shape == BoxShape::Taper ? 0.93f : 0.92f, b = shape == BoxShape::Taper ? -0.22f : 0.16f;
+                            const float sc = a + b * p[along];
+                            const int c1 = (along + 1) % 3, c2 = (along + 2) % 3;
+                            const float slant = (p[c1] * nrm[c1] + p[c2] * nrm[c2]) * b / sc;
+                            nrm[c1] /= sc;
+                            nrm[c2] /= sc;
+                            nrm[along] -= slant;
+                            p[c1] *= sc;
+                            p[c2] *= sc;
+                            const float len = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+                            for (int c = 0; c < 3; ++c) nrm[c] /= len;
+                        }
+                        v.insert(v.end(), {p[0], p[1], p[2], nrm[0], nrm[1], nrm[2]});
+                    }
+                for (int j = 0; j + 1 < n; ++j)
+                    for (int i = 0; i + 1 < n; ++i) {
+                        const unsigned short a = static_cast<unsigned short>(base + j * n + i), b = static_cast<unsigned short>(a + 1),
+                                             c = static_cast<unsigned short>(a + n), d = static_cast<unsigned short>(c + 1);
+                        idx.insert(idx.end(), {a, b, d, a, d, c});
+                    }
+            }
+        Shape& s = shapes_[k];
+        s.count = static_cast<GLsizei>(idx.size());
+        glGenVertexArrays(1, &s.vao);
+        glBindVertexArray(s.vao);
+        glGenBuffers(1, &s.vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, s.vbo);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(v.size() * sizeof(float)), v.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &s.ibo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.ibo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(idx.size() * sizeof(unsigned short)), idx.data(), GL_STATIC_DRAW);
+        for (GLuint a = 0; a < 2; ++a) {
+            glEnableVertexAttribArray(a);
+            glVertexAttribPointer(a, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void*>(sizeof(float) * 3 * a));
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, vboInst_);
+        size_t offset = 0;
+        for (GLuint a = 3; a <= 11; ++a) {
+            const GLint n = a == 11 ? 2 : 3;
+            glEnableVertexAttribArray(a);
+            glVertexAttribPointer(a, n, GL_FLOAT, GL_FALSE, kInstanceFloats * sizeof(float), reinterpret_cast<void*>(offset));
+            glVertexAttribDivisor(a, 1);
+            offset += sizeof(float) * static_cast<size_t>(n);
+        }
+        glBindVertexArray(0);
+    }
 }
 
 int GLESRenderer::CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) {
@@ -818,6 +983,7 @@ void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3],
 
 void GLESRenderer::DrawMeshGlass(int mesh, const Mat4& world, const Float3 colors[3]) {
     if (!ready_ || !inFrame_ || mesh < 0 || static_cast<size_t>(mesh) >= meshes_.size()) return;
+    FlushBoxes();
     Enter3d();
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);  // the shader gives the reflection and how much it hides
@@ -829,6 +995,7 @@ void GLESRenderer::DrawMeshGlass(int mesh, const Mat4& world, const Float3 color
 
 void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float g, float b, float a) {
     if (!ready_ || !inFrame_) return;
+    FlushBoxes();
     if (mode_ != 2) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
@@ -846,6 +1013,7 @@ void GLESRenderer::DrawRect2D(float x, float y, float w, float h, float r, float
 
 void GLESRenderer::DrawGradient2D(float x, float y, float w, float h, const float (*c)[4]) {
     if (!ready_ || !inFrame_) return;
+    FlushBoxes();
     if (mode_ != 2) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
@@ -944,6 +1112,7 @@ bool GLESRenderer::EnsureScene(int w, int h) {
 }
 
 void GLESRenderer::EndScene() {
+    FlushBoxes();
     if (!ready_ || !inFrame_ || !sceneActive_) return;
     FlushRects();
     const GLenum drop[1] = {GL_DEPTH_STENCIL_ATTACHMENT};
@@ -984,6 +1153,7 @@ void GLESRenderer::EndScene() {
 }
 
 bool GLESRenderer::DrawSkyDome(const Float3& f, const Float3& r, const Float3& u, float tanX, float tanY, float time) {
+    FlushBoxes();
     if (!ready_ || !inFrame_ || !progSky_) return false;
     FlushRects();
     glUseProgram(progSky_);
@@ -1054,6 +1224,7 @@ void GLESRenderer::SetProbe(float sun, float ambient) {
 }
 
 void GLESRenderer::SetFlashLight(const Float3& pos, const Float3& color, float radius) {
+    FlushBoxes();
     flashPos_ = pos;
     flashCol_ = color;
     flashR_ = radius;
@@ -1062,6 +1233,7 @@ void GLESRenderer::SetFlashLight(const Float3& pos, const Float3& color, float r
 }
 
 void GLESRenderer::EndFrame() {
+    FlushBoxes();
     if (!ready_ || !inFrame_) return;
     EndScene();
     FlushRects();
@@ -1090,6 +1262,12 @@ void GLESRenderer::Shutdown() {
     for (auto& pair : world_)
         for (World& p : pair) p = World{};
     flat_ = generic_ = World{};
+    for (World& p : boxes_) p = World{};
+    for (Shape& shape : shapes_) shape = Shape{};
+    vboInst_ = 0;
+    for (auto& surface : boxBatch_)
+        for (auto& shape : surface) shape.clear();
+    boxPending_ = 0;
     for (Fx& f : fx_) f = Fx{};
     fxAll_ = Fx{};
     cur_ = nullptr;
