@@ -295,5 +295,82 @@ int main(int argc, char** argv) {
             for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);
         std::printf("wrote %s\n", path.c_str());
     }
+    {   // the guard booth: unseen first (fly mode), then as he notices you, then shot
+        struct Booth { const char* name; float x, z, yaw, pitch; bool fly; float wait; int shoot; };
+        const Booth booth[] = {
+            {"b_out", 35.3f, -0.8f, 0.0f, -0.03f, true, 0.3f, 0},   {"b_side", 39.6f, 0.4f, -0.75f, -0.08f, true, 0.3f, 0},
+            {"b_in", 36.7f, 3.45f, -0.75f, -0.28f, true, 0.3f, 0},  {"b_desk", 34.5f, 4.3f, -0.15f, -0.55f, true, 0.3f, 0},
+            {"b_shelf", 35.2f, 3.4f, 0.55f, -0.10f, true, 0.3f, 0}, {"b_cam0", 34.3f, 5.15f, 0.0f, -0.55f, true, 0.3f, 0},
+            {"b_cam1", 34.3f, 5.15f, 0.0f, -0.55f, true, 4.6f, 0},  {"b_cam2", 34.3f, 5.15f, 0.0f, -0.55f, true, 9.1f, 0},
+            {"b_cam3", 34.3f, 5.15f, 0.0f, -0.55f, true, 13.6f, 0}, {"b_cam4", 34.3f, 5.15f, 0.0f, -0.55f, true, 18.1f, 0},
+            {"b_window", 34.6f, 1.2f, 0.12f, -0.10f, false, 0.25f, 0}, {"b_up", 36.5f, 3.4f, -0.55f, -0.22f, false, 0.65f, 0},
+            {"b_kneel", 36.5f, 3.4f, -0.50f, -0.40f, false, 3.6f, 0}, {"b_face", 36.25f, 3.75f, -0.38f, -0.52f, false, 3.9f, 0},
+            {"b_front", 34.9f, 3.6f, 0.90f, -0.45f, false, 3.6f, 0}, {"b_hit", 36.5f, 3.4f, -0.50f, -0.40f, false, 3.6f, 1},
+            {"b_dead", 36.5f, 3.4f, -0.45f, -0.65f, false, 3.6f, 2},
+            {"b_kside", 36.5f, 3.4f, -0.50f, -0.40f, false, 3.6f, 0}, {"b_kback", 36.5f, 3.4f, -0.50f, -0.40f, false, 3.6f, 0},
+        };
+        for (const Booth& bo : booth) {
+            if (!(only && std::strstr(only, bo.name))) continue;
+            game::Game gg;
+            gg.AttachRenderer(r, [&](const std::string& p, std::vector<uint8_t>& o) {
+                std::ifstream f(assets + "/" + p, std::ios::binary);
+                if (!f) return false;
+                o.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+                return true;
+            });
+            apply(gg);
+            game::Bot keep = gg.TestBots().back();
+            gg.TestBots().assign(1, keep);
+            game::Body& b = gg.TestBody();
+            game::InputState in;
+            if (bo.fly) {  // switch flying on far away, so that the guard has not seen anything
+                b.x = 0; b.y = 0; b.z = -30;
+                in.flyEdge = true;
+                game::InputState c = in;
+                gg.Update(1.0f / 64.0f, c);
+                in.flyEdge = false;
+            }
+            b.x = bo.x; b.y = 0; b.z = bo.z; b.vy = 0;
+            gg.TestSetView(bo.yaw, bo.pitch);
+            gg.TestSnapEye();
+            auto tick = [&](float seconds) {
+                for (int i = 0; i < static_cast<int>(seconds * 64.0f); ++i) {
+                    game::InputState c = in;
+                    gg.Update(1.0f / 64.0f, c);
+                }
+            };
+            tick(bo.wait);
+            if (bo.shoot) {
+                game::BotRig rig;
+                gg.TestRig(0, rig);
+                const game::Bot& t = gg.Bots()[0];
+                const game::Float3 j = rig.joint[game::kJChest];
+                const float cs = std::cos(t.yaw), sn = std::sin(t.yaw);
+                const game::Float3 o{b.x, gg.TestEyeY(), b.z};
+                const game::Float3 d{t.x + j.x * cs + j.z * sn - o.x, j.y - 0.08f - o.y, t.z - j.x * sn + j.z * cs - o.z};
+                const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+                gg.TestCast(o, {d.x / len, d.y / len, d.z / len}, bo.shoot == 2 ? 300 : 25);
+                tick(bo.shoot == 2 ? 3.0f : 0.25f);
+            }
+            gg.TestSetView(bo.yaw, bo.pitch);
+            gg.TestSnapEye();
+            if (std::strstr(bo.name, "b_kside") || std::strstr(bo.name, "b_kback")) {  // step aside to see the pose
+                const bool back = std::strstr(bo.name, "b_kback") != nullptr;
+                b.x = back ? 36.75f : 34.15f;
+                b.z = back ? 5.35f : 4.35f;
+                gg.TestSetView(back ? -2.35f : 1.57f, -0.52f);
+                gg.TestSnapEye();
+            }
+            for (int i = 0; i < 4; ++i) gg.Render(r, static_cast<float>(W), static_cast<float>(H));
+            std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            const std::string path = out + "/" + bo.name + ".ppm";
+            std::ofstream f(path, std::ios::binary);
+            f << "P6\n" << W << " " << H << "\n255\n";
+            for (int y = H - 1; y >= 0; --y)
+                for (int x = 0; x < W; ++x) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(y) * W + x) * 4]), 3);
+            std::printf("wrote %s\n", path.c_str());
+        }
+    }
     return 0;
 }

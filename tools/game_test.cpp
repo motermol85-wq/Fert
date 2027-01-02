@@ -42,6 +42,9 @@ struct NullRenderer : render::IRenderer {
     void ClearDepth() override { ++depthClears; }
     int Width() const override { return 2400; }
     int Height() const override { return 1080; }
+    int screens = 0, pictures = 0;
+    bool BeginScreen(int, int, const render::Mat4&, const render::Mat4&, const render::Float3&) override { ++screens; return true; }
+    bool DrawScreen(const render::Float3&, const render::Float3&, const render::Float3&, float) override { return ++pictures > 0; }
 };
 
 game::InputState Fwd() {
@@ -993,6 +996,103 @@ int main(int argc, char** argv) {
         silent = true;
         for (int16_t v : buf) silent &= v == 0;
         CHECK(silent);
+    }
+
+
+    {
+        // the guard in the booth: works until he notices you, then hands up, down on his knees; he can be shot
+        game::Game g;
+        CHECK(g.GetMap().guard.on);
+        CHECK(g.GetMap().cameras.size() == 5);
+        int found = 0;
+        for (const game::Bot& b : g.Bots()) found += b.guard ? 1 : 0;
+        CHECK(found == 1);
+        const game::Bot only = g.Bots().back();
+        CHECK(only.guard);
+        g.TestBots().assign(1, only);
+        CHECK(!game::Blocked(g.GetMap().solids, g.GetMap().guard.yield.x, 0.0f, g.GetMap().guard.yield.z));
+
+        Teleport(g, 0.0f, -30.0f, 0.0f);
+        Run(g, {}, 2.0f);
+        CHECK(g.Bots()[0].chair > 0.99f);
+        CHECK(g.Bots()[0].guardStep == 0);
+
+        Teleport(g, 35.0f, 1.0f, 0.0f);  // at the window
+        Run(g, {}, 0.3f);
+        CHECK(g.Bots()[0].guardStep != 0);
+        CHECK(g.Speech() != nullptr);
+        Run(g, {}, 3.0f);
+        const game::Bot& b = g.Bots()[0];
+        CHECK(b.handsUp > 0.95f);
+        CHECK(b.kneel > 0.95f);
+        CHECK(b.chair < 0.05f);
+        CHECK(std::fabs(b.x - g.GetMap().guard.yield.x) < 0.5f && std::fabs(b.z - g.GetMap().guard.yield.z) < 0.5f);
+        game::BotRig rig;
+        g.TestRig(0, rig);
+        float top = 0.0f, low = 9.0f;
+        for (const game::BotBox& bx : rig.boxes) {
+            top = std::max(top, bx.center.y);
+            low = std::min(low, bx.center.y);
+        }
+        std::printf("guard on his knees: highest %.2f lowest %.2f\n", top, low);
+        CHECK(top > 1.0f && top < 1.55f);
+        CHECK(low > -0.01f);
+
+        NullRenderer nr;
+        Teleport(g, 34.4f, 3.7f, 0.0f);  // inside, facing the monitor
+        for (int i = 0; i < 6; ++i) g.Render(nr, 2400, 1080);
+        CHECK(nr.screens >= 2);
+        CHECK(nr.pictures >= 6);
+
+        auto shootChest = [&](int damage) {
+            game::BotRig r;
+            g.TestRig(0, r);
+            const game::Bot& t = g.Bots()[0];
+            const game::Float3 c = r.joint[game::kJChest];
+            const float cs = std::cos(t.yaw), sn = std::sin(t.yaw);
+            const game::Float3 w{t.x + c.x * cs + c.z * sn, c.y - 0.08f, t.z - c.x * sn + c.z * cs};
+            const game::Float3 o{g.PlayerX(), g.TestEyeY(), g.TestBody().z};
+            const game::Float3 d{w.x - o.x, w.y - o.y, w.z - o.z};
+            const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+            g.TestNextShot();
+            g.TestCast(o, {d.x / len, d.y / len, d.z / len}, damage);
+        };
+        Teleport(g, 36.5f, 3.5f, -0.6f);
+        shootChest(20);
+        CHECK(g.Bots()[0].hp < 100 && g.Bots()[0].alive);
+        Run(g, {}, 0.2f);
+        CHECK(g.Speech() && std::strstr(g.Speech(), "\xD0\xA1\xD0\xA2\xD0\xA0"));
+        shootChest(300);
+        CHECK(!g.Bots()[0].alive);
+        CHECK(g.Bots()[0].rag.on);
+        Run(g, {}, 6.0f);
+        for (int i = 0; i < game::kJointCount; ++i) {
+            const game::Float3 j = g.Bots()[0].rag.p[i];
+            CHECK(std::isfinite(j.x + j.y + j.z));
+            CHECK(j.y < 1.0f && j.y > -0.05f);
+        }
+        CHECK(g.Kills() == 1);
+
+        // the door is an opening you can walk through
+        game::Game w;
+        w.TestBots().clear();
+        Teleport(w, 36.55f, 1.2f, 0.0f);
+        Run(w, Fwd(), 1.2f);
+        std::printf("booth door: player at z=%.2f x=%.2f\n", w.TestBody().z, w.TestBody().x);
+        CHECK(w.TestBody().z > 3.6f);
+
+        // left alone, he gets up and goes back to his desk
+        game::Game h;
+        const game::Bot quiet = h.Bots().back();
+        h.TestBots().assign(1, quiet);
+        Teleport(h, 35.0f, 1.0f, 0.0f);
+        Run(h, {}, 3.0f);
+        CHECK(h.Bots()[0].kneel > 0.9f);
+        Teleport(h, 0.0f, -30.0f, 0.0f);
+        Run(h, {}, 22.0f);
+        CHECK(h.Bots()[0].chair > 0.99f);
+        CHECK(h.Bots()[0].handsUp < 0.01f);
+        CHECK(h.Bots()[0].guardStep == 0);
     }
 
     std::printf(g_failed ? "GAME TESTS FAILED (%d)\n" : "GAME TESTS PASSED\n", g_failed);

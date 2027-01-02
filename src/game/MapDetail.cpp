@@ -796,7 +796,7 @@ void Fittings(Builder& b) {
         b.Post(x, z, 0.13f, y, y + 0.06f, kSteel, 0.01f);
         b.Post(x, z, 0.19f, y + h + 0.03f, y + h + 0.12f, kSteel, 0.0f, 0.3f);
     };
-    vent(36.4f, 5.6f, 2.9f, 0.55f);
+    vent(36.4f, 5.6f, 3.06f, 0.55f);
     vent(-36.2f, 4.1f, 2.9f, 0.45f);
     vent(-8.0f, 20.5f, 4.3f, 0.7f);
     vent(-6.9f, 20.5f, 4.3f, 0.5f);

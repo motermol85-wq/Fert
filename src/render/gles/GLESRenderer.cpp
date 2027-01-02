@@ -1,3 +1,4 @@
+#include <utility>
 #include "render/gles/GLESRenderer.h"
 
 #include <cstdio>
@@ -202,6 +203,45 @@ Mat4 Mul(const Mat4& a, const Mat4& b) {
     return r;
 }
 
+// Reorders the triangles of a mesh that spreads over a large area by the ground cell they lie in.
+template <class Chunk>
+void SplitIntoCells(const MeshVertex* v, std::vector<unsigned short>& idx, std::vector<Chunk>& chunks) {
+    constexpr float kCell = 16.0f;
+    const size_t tris = idx.size() / 3;
+    if (tris < 200 || idx.size() % 3) return;
+    std::vector<std::pair<int, size_t>> order(tris);
+    for (size_t t = 0; t < tris; ++t) {
+        const float x = (v[idx[t * 3]].p[0] + v[idx[t * 3 + 1]].p[0] + v[idx[t * 3 + 2]].p[0]) / 3.0f;
+        const float z = (v[idx[t * 3]].p[2] + v[idx[t * 3 + 1]].p[2] + v[idx[t * 3 + 2]].p[2]) / 3.0f;
+        const int cx = static_cast<int>(std::floor(x / kCell)), cz = static_cast<int>(std::floor(z / kCell));
+        order[t] = {cz * 1024 + cx, t};
+    }
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (order.front().first == order.back().first) return;  // all in one place: nothing to cull
+    std::vector<unsigned short> sorted(idx.size());
+    float lo[3], hi[3];
+    for (size_t t = 0; t < tris; ++t) {
+        const bool start = t == 0 || order[t].first != order[t - 1].first;
+        if (start) {
+            chunks.push_back({});
+            chunks.back().first = static_cast<GLsizei>(t * 3);
+            for (int k = 0; k < 3; ++k) { lo[k] = 1e9f; hi[k] = -1e9f; }
+        }
+        for (int e = 0; e < 3; ++e) {
+            const unsigned short i = idx[order[t].second * 3 + static_cast<size_t>(e)];
+            sorted[t * 3 + static_cast<size_t>(e)] = i;
+            for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v[i].p[k]); hi[k] = std::max(hi[k], v[i].p[k]); }
+        }
+        Chunk& c = chunks.back();
+        c.count += 3;
+        for (int k = 0; k < 3; ++k) {
+            c.mid[k] = (lo[k] + hi[k]) * 0.5f;
+            c.half[k] = (hi[k] - lo[k]) * 0.5f + 0.35f;  // slack for anything the vertex shader moves
+        }
+    }
+    idx.swap(sorted);
+}
+
 }  // namespace
 
 GLESRenderer::~GLESRenderer() { Shutdown(); }
@@ -352,6 +392,15 @@ bool GLESRenderer::BuildResources() {
     BuildWorld(generic_, -1, 0, false);
     progSky_ = Link(shaders::kVSscreen, shaders::kFSsky);
     progPost_ = Link(shaders::kVSscreen, shaders::kFSpost);
+    progMonitor_ = Link(shaders::kVSmonitor, shaders::kFSmonitor);
+    if (progMonitor_) {
+        monVp_ = glGetUniformLocation(progMonitor_, "uVP");
+        monC_ = glGetUniformLocation(progMonitor_, "uC");
+        monR_ = glGetUniformLocation(progMonitor_, "uR");
+        monU_ = glGetUniformLocation(progMonitor_, "uU");
+        monTex_ = glGetUniformLocation(progMonitor_, "uTex");
+        monTime_ = glGetUniformLocation(progMonitor_, "uTime");
+    }
     prog2d_ = Link(kVS2d, kFS2d);
     BuildFx(fxAll_, -1);
     glGenVertexArrays(1, &vaoFx_);
@@ -938,6 +987,43 @@ void GLESRenderer::BuildShapes() {
     }
 }
 
+void GLESRenderer::DrawChunks(const GpuMesh& m, const Mat4& world) {
+    // the four side planes of the current view (points with a * p + d >= 0 are inside)
+    const float* v = viewProj_.m;
+    float pl[4][4];
+    for (int k = 0; k < 4; ++k) {
+        const int row = k / 2;
+        const float sign = k % 2 ? -1.0f : 1.0f;
+        for (int c = 0; c < 4; ++c) pl[k][c] = v[c * 4 + 3] + sign * v[c * 4 + row];
+    }
+    GLsizei first = 0, count = 0;
+    auto flush = [&]() {
+        if (count) glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT,
+                                  reinterpret_cast<const void*>(static_cast<size_t>(first) * sizeof(unsigned short)));
+    };
+    for (const Chunk& c : m.chunks) {
+        float mid[3], half[3];
+        for (int a = 0; a < 3; ++a) {
+            mid[a] = c.mid[0] * world.m[a] + c.mid[1] * world.m[4 + a] + c.mid[2] * world.m[8 + a] + world.m[12 + a];
+            half[a] = c.half[0] * std::fabs(world.m[a]) + c.half[1] * std::fabs(world.m[4 + a]) + c.half[2] * std::fabs(world.m[8 + a]);
+        }
+        bool inside = true;
+        for (const auto& q : pl)
+            inside = inside && q[0] * mid[0] + q[1] * mid[1] + q[2] * mid[2] + q[3] +
+                                       std::fabs(q[0]) * half[0] + std::fabs(q[1]) * half[1] + std::fabs(q[2]) * half[2] >= 0.0f;
+        if (!inside) continue;
+        // neighbours in the buffer go in one call, over a short hidden stretch too
+        if (count && c.first - (first + count) <= 600) {
+            count = c.first + c.count - first;
+        } else {
+            flush();
+            first = c.first;
+            count = c.count;
+        }
+    }
+    flush();
+}
+
 int GLESRenderer::CreateMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices, size_t indexCount) {
     if (!ready_ || vertexCount == 0 || vertexCount > 65535 || indexCount == 0) return -1;
     std::vector<unsigned short> idx(indexCount);
@@ -945,6 +1031,7 @@ int GLESRenderer::CreateMesh(const MeshVertex* vertices, size_t vertexCount, con
 
     GpuMesh m;
     m.count = static_cast<GLsizei>(indexCount);
+    SplitIntoCells(vertices, idx, m.chunks);
     glGenVertexArrays(1, &m.vao);
     glBindVertexArray(m.vao);
     glGenBuffers(1, &m.vbo);
@@ -978,7 +1065,10 @@ void GLESRenderer::DrawMesh(int mesh, const Mat4& world, const Float3 colors[3],
     glBindVertexArray(m.vao);
     (void)grid;
     DrawIndexed(p, world, colors);
-    glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_SHORT, nullptr);
+    if (m.chunks.empty())
+        glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_SHORT, nullptr);
+    else
+        DrawChunks(m, world);
 }
 
 void GLESRenderer::DrawMeshGlass(int mesh, const Mat4& world, const Float3 colors[3]) {
@@ -1108,6 +1198,107 @@ bool GLESRenderer::EnsureScene(int w, int h) {
     }
     sceneW_ = w;
     sceneH_ = h;
+    return true;
+}
+
+bool GLESRenderer::EnsureMonitor(int w, int h) {
+    if (monitorBroken_) return false;
+    if (monitorFbo_ && w == monitorW_ && h == monitorH_) return true;
+    if (monitorFbo_) glDeleteFramebuffers(1, &monitorFbo_);
+    if (monitorTex_) glDeleteTextures(1, &monitorTex_);
+    if (monitorDepth_) glDeleteRenderbuffers(1, &monitorDepth_);
+    monitorDrawn_ = false;
+    glGenTextures(1, &monitorTex_);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, monitorTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glActiveTexture(GL_TEXTURE0);
+    glGenRenderbuffers(1, &monitorDepth_);
+    glBindRenderbuffer(GL_RENDERBUFFER, monitorDepth_);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+    glGenFramebuffers(1, &monitorFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, monitorFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, monitorTex_, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, monitorDepth_);
+    const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!ok) {
+        core::Log("GLES: monitor picture not available");
+        monitorBroken_ = true;
+        return false;
+    }
+    monitorW_ = w;
+    monitorH_ = h;
+    return true;
+}
+
+bool GLESRenderer::BeginScreen(int width, int height, const Mat4& view, const Mat4& proj, const Float3& eye) {
+    if (!ready_ || inFrame_ || !progMonitor_ || !EnsureMonitor(width, height)) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, monitorFbo_);
+    monitorActive_ = true;
+    glViewport(0, 0, monitorW_, monitorH_);
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glClearColor(0.45f, 0.58f, 0.75f, 1.0f);
+    glClearDepthf(1.0f);
+    glClearStencil(0);
+    glDisable(GL_STENCIL_TEST);
+    glStencilMask(0xFF);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    inFrame_ = true;
+    batch_.clear();
+    for (auto& surface : boxBatch_)
+        for (auto& shape : surface) shape.clear();
+    boxPending_ = 0;
+    SetCamera(view, proj, eye);
+    return true;
+}
+
+void GLESRenderer::EndScreen() {
+    if (!monitorActive_) return;
+    FlushBoxes();
+    FlushRects();
+    const GLenum drop[1] = {GL_DEPTH_STENCIL_ATTACHMENT};
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, drop);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    monitorActive_ = false;
+    monitorDrawn_ = true;
+    inFrame_ = false;
+    mode_ = 0;
+    cur_ = nullptr;
+    curFx_ = nullptr;
+    ++rev_;
+}
+
+bool GLESRenderer::DrawScreen(const Float3& center, const Float3& right, const Float3& up, float time) {
+    if (!ready_ || !inFrame_ || monitorActive_ || !monitorDrawn_ || !progMonitor_) return false;
+    FlushBoxes();
+    FlushRects();
+    glUseProgram(progMonitor_);
+    cur_ = nullptr;
+    curFx_ = nullptr;
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, monitorTex_);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1i(monTex_, 1);
+    glUniformMatrix4fv(monVp_, 1, GL_FALSE, viewProj_.m);
+    glUniform3f(monC_, center.x, center.y, center.z);
+    glUniform3f(monR_, right.x, right.y, right.z);
+    glUniform3f(monU_, up.x, up.y, up.z);
+    glUniform1f(monTime_, time);
+    glBindVertexArray(vaoFx_);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    mode_ = 0;
     return true;
 }
 
@@ -1273,6 +1464,9 @@ void GLESRenderer::Shutdown() {
     cur_ = nullptr;
     curFx_ = nullptr;
     progSky_ = progPost_ = lmTex_ = fbo_ = sceneTex_ = sceneDepth_ = 0;
+    progMonitor_ = monitorFbo_ = monitorTex_ = monitorDepth_ = 0;
+    monitorW_ = monitorH_ = 0;
+    monitorActive_ = monitorDrawn_ = monitorBroken_ = false;
     sceneW_ = sceneH_ = lmW_ = lmH_ = 0;
     sceneActive_ = postBroken_ = false;
     meshes_.clear();

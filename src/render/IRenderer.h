@@ -166,6 +166,19 @@ public:
     }
     // A short lived point light (muzzle flash, explosion). radius 0 switches it off.
     virtual void SetFlashLight(const Float3& pos, const Float3& color, float radius) { (void)pos; (void)color; (void)radius; }
+    // A second, small view of the scene kept in a texture (a monitor showing a security camera). Called before
+    // BeginFrame: everything drawn until EndScreen goes into the texture. False: not supported.
+    virtual bool BeginScreen(int width, int height, const Mat4& view, const Mat4& proj, const Float3& eye) {
+        (void)width; (void)height; (void)view; (void)proj; (void)eye;
+        return false;
+    }
+    virtual void EndScreen() {}
+    // Shows that texture on a quad in the world: centre and half-extent vectors to the viewer's right and up.
+    // False when there is no picture yet.
+    virtual bool DrawScreen(const Float3& center, const Float3& right, const Float3& up, float time) {
+        (void)center; (void)right; (void)up; (void)time;
+        return false;
+    }
     virtual int Width() const { return 0; }
     virtual int Height() const { return 0; }
 };

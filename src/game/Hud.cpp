@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/Font.h"
 #include "game/Game.h"
 
 namespace game {
@@ -72,7 +73,10 @@ const char* FindGlyph(char c) {
 }
 
 float TextWidth(const char* s, float px) {
-    return static_cast<float>(std::strlen(s)) * 6.0f * px - px;
+    int n = 0;  // characters, not bytes: subtitles are in Russian
+    for (const char* p = s; *p; ++p)
+        if ((static_cast<unsigned char>(*p) & 0xC0) != 0x80) ++n;
+    return static_cast<float>(n) * 6.0f * px - px;
 }
 
 // align: 0 left, 1 centre, 2 right (relative to x)
@@ -86,8 +90,8 @@ void Text(const Ui& ui, const char* s, float x, float y, float px, int align, fl
         const float cr = pass == 0 ? 0.0f : R, cg = pass == 0 ? 0.0f : G, cb = pass == 0 ? 0.0f : B,
                     ca = pass == 0 ? A * 0.6f : A;
         float cx = x;
-        for (const char* p = s; *p; ++p, cx += 6.0f * px) {
-            const char* rows = FindGlyph(*p);
+        for (const char* p = s; *p; p += Utf8Len(static_cast<unsigned char>(*p)), cx += 6.0f * px) {
+            const char* rows = static_cast<unsigned char>(*p) < 0x80 ? FindGlyph(*p) : Utf8Rows(p);
             if (!rows) continue;
             for (int row = 0; row < 7; ++row) {
                 int col = 0;
@@ -518,6 +522,15 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
     }
 
     // ---- bodycam overlay ----
+    if (const char* said = g.Speech(); said && g.Screen() < 3) {  // the guard, subtitled
+        char line[160];
+        std::snprintf(line, sizeof(line), "ОХРАННИК: %s", said);
+        int chars = 0;
+        for (const char* p = line; *p; p += Utf8Len(static_cast<unsigned char>(*p))) ++chars;
+        const float px = 0.0042f * u, tw = 6.0f * px * static_cast<float>(chars);
+        ui.Rect(W * 0.5f - tw * 0.5f - 2.0f * px, H * 0.735f - 2.5f * px, tw + 4.0f * px, 12.0f * px, 0.0f, 0.0f, 0.0f, 0.5f);
+        Text(ui, line, W * 0.5f, H * 0.735f, px, 1, 1.0f, 0.93f, 0.75f, 1.0f);
+    }
     if (cfg.bodycam > 0 && g.Alive() && !g.Scoped() && g.Screen() < 3) {
         const bool drawn = !g.PostActive();  // the renderer's own lens replaces the painted-on imitation
         if (drawn) Vignette(ui, W, H, 0.0f, 0.0f, 0.0f, 0.75f);

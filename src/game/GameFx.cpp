@@ -129,6 +129,11 @@ void Game::DrawPuffs(render::IRenderer& r) {
 
 // The gun of a dead bot clatters to the floor next to the body and can be picked up.
 void Game::DropWeapon(Bot& b) {
+    if (b.guard) {  // unarmed
+        b.dropped = true;
+        speechT_ = 0.0f;
+        return;
+    }
     if (b.dropped) return;
     b.dropped = true;
     const WeaponStats* sp = FindWeaponStats((b.team & 1) ? "eagle_4" : "kodiak_7");

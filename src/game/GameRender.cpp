@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "game/Font.h"
 #include "game/Game.h"
 #include "game/Hud.h"
 
@@ -117,7 +118,7 @@ void Game::SelectOccluders(render::IRenderer& r) {
         for (size_t i = 0; i < bots_.size(); ++i) {
             const Bot& b = bots_[i];
             const float d = (b.x - e.x) * (b.x - e.x) + (b.z - e.z) * (b.z - e.z);
-            if (b.alive && d < 26.0f * 26.0f) near.push_back({d, i});
+            if (b.alive && !b.guard && d < 26.0f * 26.0f) near.push_back({d, i});
         }
         std::sort(near.begin(), near.end());
         for (size_t k = 0; k < near.size() && static_cast<int>(k) < maxBots; ++k) {
@@ -152,7 +153,7 @@ void Game::DrawShadows(render::IRenderer& r) {
     }
     for (size_t i = 0; i < bots_.size(); ++i) {
         const Bot& b = bots_[i];
-        if (!b.alive || (i < rtChosen_.size() && rtChosen_[i])) continue;
+        if (!b.alive || b.guard || (i < rtChosen_.size() && rtChosen_[i])) continue;
         const float dx = b.x - e.x, dz = b.z - e.z;
         if (dx * dx + dz * dz > 40.0f * 40.0f || !InView({b.x, 1.0f, b.z}, 1.5f)) continue;
         if (lightmapped_ && SunAt({b.x, 0.9f, b.z}) < 0.5f) continue;  // already standing in shade
@@ -340,7 +341,7 @@ void Game::DrawBrokenHead(render::IRenderer& r, const Bot& b, const BotBox& skul
                   color);
     };
     const Float3 face = skull.color;                                                  // skin, or the balaclava
-    const Float3 cover = b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull.color;      // hair under the helmet
+    const Float3 cover = b.team != 0 ? Float3{0.13f, 0.09f, 0.06f} : skull.color;      // hair under the helmet
     const Float3 skin{0.56f, 0.40f, 0.31f}, meat{0.42f, 0.03f, 0.035f}, torn{0.62f, 0.09f, 0.09f}, deep{0.16f, 0.008f, 0.01f},
         bone{0.86f, 0.82f, 0.70f};
 
@@ -356,8 +357,8 @@ void Game::DrawBrokenHead(render::IRenderer& r, const Bot& b, const BotBox& skul
     // the one eye that is left, where it was on the whole face
     {
         const int kept = side > 0.0f ? 0 : 1;
-        const float ex = -(b.team == 1 ? 0.040f : 0.037f) / half.x, ey = (b.team == 1 ? -0.001f : 0.035f) / half.y;
-        const float ez = (b.team == 1 ? 0.107f : 0.113f) / half.z;
+        const float ex = -(b.team != 0 ? 0.040f : 0.037f) / half.x, ey = (b.team == 1 ? -0.001f : b.team == 2 ? 0.012f : 0.035f) / half.y;
+        const float ez = (b.team != 0 ? 0.107f : 0.113f) / half.z;
         block(ex - 0.27f, ex + 0.27f, ey - 0.15f, ey + 0.15f, 0.92f, 1.03f, skin);
         block(ex - 0.23f, ex + 0.23f, ey + 0.13f, ey + 0.21f, 0.98f, 1.07f, {0.07f, 0.045f, 0.025f});  // brow
         DrawEye(r, at(ex, ey, ez), skull.ax[0], skull.ax[1], skull.ax[2], b.eye[kept], b.team, b.id, place);
@@ -414,7 +415,7 @@ void Game::DrawEye(render::IRenderer& r, Float3 at, Float3 right, Float3 up, Flo
     };
     const Float3 white{0.94f, 0.95f, 0.93f}, black{0.008f, 0.006f, 0.005f}, deep{0.11f, 0.004f, 0.006f}, meat{0.45f, 0.035f, 0.04f},
         nerve{0.62f, 0.10f, 0.09f};
-    const Float3 iris = team ? Float3{0.10f, 0.22f, 0.34f} : Float3{0.16f, 0.08f, 0.03f};
+    const Float3 iris = team == 1 ? Float3{0.10f, 0.22f, 0.34f} : Float3{0.16f, 0.08f, 0.03f};
     if (state == 0) {
         box(at, 0, 0, 0, 0.034f, 0.021f, 0.008f, white, BoxShape::Soft);
         box(at, 0, -0.001f, 0.0040f, 0.015f, 0.017f, 0.004f, iris);
@@ -564,7 +565,7 @@ void Game::DrawBots(render::IRenderer& r) {
         }
 
         // rifle in the hands
-        const int gi = botGunMesh_[b.team & 1];
+        const int gi = b.guard ? -1 : botGunMesh_[b.team & 1];  // the guard is unarmed
         const Mat4 gunWorld = gm::Mul(rig.gun, place);
         if (!(b.severed & kCutArmR) && !(!b.alive && b.dropped) && gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
             const MeshInfo& mi = meshes_[static_cast<size_t>(gi)];
@@ -1061,6 +1062,120 @@ void Game::DrawViewmodel(render::IRenderer& r) {
 }
 
 // Camera settings of the frame: exposure, the muzzle flash light and the body camera processing.
+// The player as the security cameras see him.
+void Game::DrawSelfFigure(render::IRenderer& r) {
+    if (!alive_ || fly_ || !InView({body_.x, body_.y + 0.9f, body_.z}, 1.2f)) return;
+    BotPoseIn in;
+    in.team = 1;
+    in.speed = speedMs_;
+    in.phase = bobPhase_;
+    in.aim = 1.0f;
+    in.crouch = crouchT_;
+    BotRig rig;
+    BuildBot(in, rig);
+    const Mat4 place = gm::Mul(gm::RotationY(yaw_), gm::Translation(body_.x, body_.y, body_.z));
+    Probe(r, {body_.x, body_.y + 1.2f, body_.z});
+    r.SetSurface(render::kSurfCloth);
+    for (const BotBox& bx : rig.boxes) r.DrawShape(bx.shape, gm::Mul(bx.world, place), bx.color);
+    const WeaponStats* st = slots_[cur_].st;
+    const int gi = st ? StatsIndex(st) : -1;
+    if (gi >= 0 && static_cast<size_t>(gi) < meshes_.size() && meshes_[static_cast<size_t>(gi)].handle >= 0) {
+        r.SetSurface(render::kSurfWeapon);
+        DrawGun(r, meshes_[static_cast<size_t>(gi)], gm::Mul(rig.gun, place));
+    }
+    r.SetSurface(render::kSurfPlain);
+}
+
+// Renders what one of the security cameras sees into the booth monitor. Only while you are close enough to watch
+// it, and only every fourth frame (a CCTV picture is choppy anyway), so that it costs little.
+void Game::RenderCctv(render::IRenderer& r) {
+    if (!map_.guard.on || map_.cameras.empty()) return;
+    const GuardPost& g = map_.guard;
+    const Float3 e = Eye();
+    const float dx = g.screen.x - e.x, dz = g.screen.z - e.z;
+    if (dx * dx + dz * dz > 11.0f * 11.0f || e.z > g.screen.z || !InView(g.screen, 0.6f)) return;
+    // nothing to gain from a picture behind a wall: the middle or an edge of the screen has to be visible
+    bool seen = false;
+    for (float k : {0.0f, -0.9f, 0.9f})
+        seen = seen || LineOfSight(map_.solids, e, {g.screen.x + g.screenR.x * k, g.screen.y, g.screen.z - 0.06f});
+    if (!seen) return;
+    const int cam = static_cast<int>(time_ / 4.5f) % static_cast<int>(map_.cameras.size());
+    if (cctvWait_ > 0 && cam == cctvShown_) {
+        --cctvWait_;
+        return;
+    }
+    const SecurityCamera& c = map_.cameras[static_cast<size_t>(cam)];
+    const Float3 dir = gm::Normalize(gm::Sub(c.look, c.pos));
+    const Float3 right = gm::Normalize(gm::Cross({0, 1, 0}, dir));
+    const Float3 up = gm::Cross(dir, right);
+    const float aspect = 16.0f / 9.0f;
+
+    cctv_ = true;
+    cctvEye_ = c.pos;
+    cctvDir_ = dir;
+    r.SetBrightness(cfg_.brightness * 1.15f);
+    r.SetFlashLight({}, {}, 0.0f);
+    r.SetOccluders(nullptr, 0);
+    if (r.BeginScreen(384, 216, gm::LookToLH(c.pos, dir, up), gm::ProjectionV(kCctvFov, aspect, 0.1f, 200.0f), c.pos)) {
+        DrawWorld(r);
+        DrawBots(r);
+        DrawSelfFigure(r);
+        if (r.HasSkyDome()) {
+            const float tanY = std::tan(kCctvFov * kDeg * 0.5f);
+            r.DrawSkyDome(dir, right, up, tanY * aspect, tanY, time_);
+        }
+        DrawVehicleGlass(r);
+        DrawGibs(r);
+        DrawBlood(r);
+        DrawGrenades(r);
+        DrawPuffs(r);
+        r.EndScreen();
+        cctvShown_ = cam;
+        cctvWait_ = 3;
+    }
+    cctv_ = false;
+}
+
+// The booth monitor: the camera picture (or a dark screen), the camera's name and the blinking REC light.
+void Game::DrawMonitor(render::IRenderer& r) {
+    if (!map_.guard.on) return;
+    const GuardPost& g = map_.guard;
+    const Float3 e = Eye();
+    const float dx = g.screen.x - e.x, dz = g.screen.z - e.z;
+    if (dx * dx + dz * dz > 30.0f * 30.0f || !InView(g.screen, 0.6f)) return;
+    r.SetSurface(render::kSurfGlow);
+    if (!r.DrawScreen(g.screen, g.screenR, g.screenU, time_))
+        r.DrawBox(gm::Mul(gm::Scaling(g.screenR.x * 2.0f, g.screenU.y * 2.0f, 0.004f), gm::Translation(g.screen.x, g.screen.y, g.screen.z)),
+                  {0.05f, 0.08f, 0.09f});
+    r.SetSurface(render::kSurfGlow);
+    constexpr float px = 0.0046f;
+    const float z = g.screen.z - 0.003f, top = g.screen.y + g.screenU.y - 0.016f;
+    float x = g.screen.x - g.screenR.x + 0.016f;
+    const char* label = cctvShown_ >= 0 ? map_.cameras[static_cast<size_t>(cctvShown_)].label : "НЕТ СИГНАЛА";
+    for (const char* p = label; *p; p += Utf8Len(static_cast<unsigned char>(*p)), x += 6.0f * px) {
+        const char* rows = Utf8Rows(p);
+        if (!rows) continue;
+        for (int row = 0; row < 7; ++row)
+            for (int col = 0; col < 5;) {
+                if (rows[row * 5 + col] != '1') {
+                    ++col;
+                    continue;
+                }
+                int end = col;
+                while (end < 5 && rows[row * 5 + end] == '1') ++end;
+                const float w = static_cast<float>(end - col) * px;
+                r.DrawBox(gm::Mul(gm::Scaling(w, px, 0.001f), gm::Translation(x + static_cast<float>(col) * px + w * 0.5f,
+                                                                                top - (static_cast<float>(row) + 0.5f) * px, z)),
+                          {0.92f, 0.95f, 0.92f});
+                col = end;
+            }
+    }
+    if (std::fmod(time_, 1.2f) < 0.75f)
+        r.DrawBox(gm::Mul(gm::Scaling(0.022f, 0.022f, 0.001f),
+                          gm::Translation(g.screen.x + g.screenR.x - 0.030f, top - 3.5f * px, z)), {1.0f, 0.12f, 0.08f});
+    r.SetSurface(render::kSurfPlain);
+}
+
 void Game::SetupView(render::IRenderer& r) {
     const int cam = cfg_.bodycam;
     // auto exposure: the camera opens up indoors and takes a moment to settle again outside
@@ -1116,6 +1231,7 @@ void Game::Render(render::IRenderer& r, float W, float H) {
     screenH_ = H;
     const float aspect = r.Aspect();
 
+    RenderCctv(r);  // into its own texture, before the main picture starts
     SetupView(r);
     SelectOccluders(r);
 
@@ -1131,6 +1247,7 @@ void Game::Render(render::IRenderer& r, float W, float H) {
     r.BeginFrame(view, gm::ProjectionV(vfov, aspect, 0.05f, 300.0f), eye);
     if (!dome) DrawSky(r, W, H);
     DrawWorld(r);
+    DrawMonitor(r);
     DrawBots(r);
     if (dome) {  // only the pixels the world left empty
         const float tanY = std::tan(vfov * kDeg * 0.5f);

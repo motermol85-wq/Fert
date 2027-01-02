@@ -544,6 +544,41 @@ void main() {
 }
 )";
 
+// A monitor on a desk: a security camera picture with scan lines, noise and a slow rolling bar.
+inline const char* kVSmonitor = R"(#version 300 es
+uniform mat4 uVP;
+uniform vec3 uC;
+uniform vec3 uR;
+uniform vec3 uU;
+out vec2 vT;
+void main() {
+    vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    vT = q;
+    gl_Position = uVP * vec4(uC + uR * (q.x * 2.0 - 1.0) + uU * (q.y * 2.0 - 1.0), 1.0);
+}
+)";
+
+inline const char* kFSmonitor = R"(#version 300 es
+precision highp float;
+in vec2 vT;
+uniform sampler2D uTex;
+uniform float uTime;
+out vec4 oColor;
+void main() {
+    vec2 uv = vT;
+    vec3 c = texture(uTex, uv + vec2(0.0012 * sin(uv.y * 80.0 + uTime * 9.0), 0.0)).rgb;
+    float g = dot(c, vec3(0.3, 0.59, 0.11));
+    c = mix(c, vec3(g), 0.40) * vec3(0.93, 1.05, 1.0);
+    c *= 0.88 + 0.12 * sin(uv.y * 216.0 * 3.14159);
+    float n = fract(sin(dot(floor(uv * vec2(384.0, 216.0)) + floor(uTime * 24.0) * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
+    c += (n - 0.5) * 0.075;
+    c *= 1.0 + 0.16 * smoothstep(0.88, 1.0, fract(uv.y * 0.9 + uTime * 0.17));
+    vec2 d = uv - 0.5;
+    c *= 1.0 - dot(d, d) * 0.75;
+    oColor = vec4(c * 1.10 + 0.012, 1.0);
+}
+)";
+
 inline const char* kFSsky = R"(#version 300 es
 precision highp float;
 in vec2 vP;

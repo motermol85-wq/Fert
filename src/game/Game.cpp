@@ -119,6 +119,8 @@ void Game::Reset() {
         b.brave = Rand();
         bots_.push_back(b);
     }
+    AddGuard();
+    speechT_ = 0;
 }
 
 void Game::Respawn() {
@@ -346,6 +348,7 @@ Float3 Game::AimDir() const {
 }
 
 Float3 Game::ViewDir() const {
+    if (cctv_) return cctvDir_;
     const float p = pitch_ + punch_ + camPitch_, y = yaw_ + punchYaw_ + camYaw_;
     const float cp = std::cos(p);
     return {cp * std::sin(y), std::sin(p), cp * std::cos(y)};
@@ -393,8 +396,8 @@ bool Game::InView(Float3 p, float radius) const {
     const Float3 f = ViewDir();
     const float c = gm::Dot(v, f) / d;
     // half of the horizontal field of view plus the angular size of the object, with a safety margin
-    const float aspect = std::max(1.0f, screenW_ / std::max(screenH_, 1.0f));
-    const float hHalf = std::atan(std::tan(WorldVfov() * kDeg * 0.5f) * aspect) + 0.2f;
+    const float aspect = cctv_ ? 16.0f / 9.0f : std::max(1.0f, screenW_ / std::max(screenH_, 1.0f));
+    const float hHalf = std::atan(std::tan((cctv_ ? kCctvFov : WorldVfov()) * kDeg * 0.5f) * aspect) + 0.2f;
     const float ang = std::acos(std::clamp(c, -1.0f, 1.0f));
     return ang < hHalf + std::asin(std::min(1.0f, radius / d));
 }
@@ -563,8 +566,10 @@ void Game::StartBotRagdoll(Bot& b, Float3 vel, Float3 at) {
     b.rag.pose.death = 0;
     b.rag.pose.writhe = 0;
     b.rag.pose.sit = 0;
+    b.rag.pose.chair = b.rag.pose.hands = b.rag.pose.kneel = b.rag.pose.talk = 0;
     BotRig rig;
-    if (b.sit > 0.0f) {  // already posed on the floor (slumped): the physics starts from that shape
+    // already posed (slumped on the floor, sitting, kneeling): the physics starts from that shape
+    if (b.sit > 0.0f || b.guard) {
         BuildBot(PoseOf(b, false), rig);
         BotRig ref;
         BuildBot(b.rag.pose, ref);
@@ -670,7 +675,7 @@ void Game::AddSmear(Float3 p, float yaw, float len, float width) {
 // A bot that dies next to a wall slides down it and ends up sitting, leaving a bloody streak.
 void Game::TrySlump(Bot& b) {
     b.slump = false;
-    if (b.spine || Rand() < 0.15f) return;
+    if (b.guard || b.spine || Rand() < 0.15f) return;
     const Float3 o{b.x, 0.9f, b.z};
     float bestT = 1.15f;
     RayHit best;
@@ -960,7 +965,7 @@ void Game::Sever(Bot& b, unsigned mask, Float3 dir, float force, bool burst) {
                                    gm::Translation(cutW.x - cw.x, cutW.y - cw.y + 0.004f, cutW.z - cw.z)),
                            {0.82f, 0.78f, 0.66f}});
         if (bit == kCutArmR) {  // the rifle goes with the right hand
-            const int gi = botGunMesh_[b.team & 1];
+            const int gi = b.guard ? -1 : botGunMesh_[b.team & 1];
             if (gi >= 0) {
                 g.hasGun = true;
                 g.gunMesh = gi;
@@ -1016,8 +1021,8 @@ void Game::HeadPieces(Bot& b, Float3 dir, int count, float side) {
         }
     if (!skull) return;
     const Float3 mid = gm::TransformPoint(BotPlace(b), skull->center);
-    const Float3 cover = b.team == 1 ? Float3{0.13f, 0.09f, 0.06f} : skull->color;  // hair under a helmet, or the balaclava
-    const Float3 face = b.team == 1 ? kHeadSkin : skull->color;
+    const Float3 cover = b.team != 0 ? Float3{0.13f, 0.09f, 0.06f} : skull->color;  // hair under a helmet, or the balaclava
+    const Float3 face = b.team != 0 ? kHeadSkin : skull->color;
     const Float3 right{std::cos(b.yaw), 0.0f, -std::sin(b.yaw)};
     for (int i = 0; i < count; ++i) {
         const float a = static_cast<float>(i) * 0.898f + Rand() * 0.7f;  // spread all the way round
@@ -1275,6 +1280,14 @@ BotPoseIn Game::PoseOf(const Bot& b, bool lod) const {
     p.deathDir = b.fallDir;
     p.sit = b.alive ? 0.0f : b.sit;
     p.backOpen = b.spine;
+    if (b.guard) {
+        p.aim = 0.0f;
+        p.chair = b.chair;
+        p.hands = b.handsUp;
+        p.kneel = b.kneel;
+        p.plead = b.alive ? b.pleadT : 0.0f;
+        p.talk = b.alive && b.talkT > 0.0f ? 0.5f + 0.5f * std::sin(b.talkT * 19.0f) : 0.0f;
+    }
     return p;
 }
 
@@ -1395,6 +1408,18 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             continue;
         }
         if (!b.alive && !(b.deadT < 0.05f && b.fall < 0.01f)) continue;
+        if (b.guard) {  // sitting, kneeling, hands up: test the figure as it is posed
+            float tc = bestT;
+            int pc = -1;
+            if (CorpseRay(b, o, d, bestT, tc, pc) && tc < bestT) {
+                bestT = tc;
+                kind = kBot;
+                botIdx = static_cast<int>(i);
+                partIdx = pc;
+                mult = kParts[pc].mult;
+            }
+            continue;
+        }
         const float c = std::cos(b.yaw), s = std::sin(b.yaw);
         const float ox = o.x - b.x, oz = o.z - b.z;
         const float ysc = 1.0f - 0.27f * SmoothStep(b.crouchT);  // crouching bots are shorter
@@ -1421,6 +1446,7 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             const Float3 off{to.x - d.x * along, to.y - d.y * along, to.z - d.z * along};
             if (off.x * off.x + off.y * off.y + off.z * off.z > 1.0f) continue;
             b.mind.suppressed = 1.0f;
+            if (b.guard) b.startled = true;
             if (b.mind.hearIn < 0.0f && b.mind.sinceSeen > 1.0f && !fly_) {
                 b.mind.hearIn = 0.2f;
                 b.mind.heard = {o.x, 0.0f, o.z};
@@ -1577,7 +1603,8 @@ void Game::CastBullet(Float3 o, Float3 d, int damage, float range, bool decals) 
             const bool burst = (cut & kCutHead) != 0;
             if (cut) Sever(b, cut, d, 3.0f + std::min(over, 80.0f) * 0.05f, burst);
             char buf[48];
-            std::snprintf(buf, sizeof(buf), head ? "HEADSHOT! BOT %d +$300" : "BOT %d ELIMINATED +$300", b.id);
+            if (b.guard) std::snprintf(buf, sizeof(buf), "GUARD ELIMINATED +$300");
+            else std::snprintf(buf, sizeof(buf), head ? "HEADSHOT! BOT %d +$300" : "BOT %d ELIMINATED +$300", b.id);
             PushFeed(buf);
         } else if (b.state != kBotNeck) {
             // not dead: the wound hurts. Throat shots bleed out, limbs and body make the bot clutch the spot.
@@ -1798,6 +1825,7 @@ void Game::UpdateBots(float dt) {
         nav_.Forbid(kBotMinZ);
     }
     const Float3 pe = Eye();
+    speechT_ = std::max(0.0f, speechT_ - dt);
     for (Bot& b : bots_) {
         b.flinch = std::max(0.0f, b.flinch - dt * 4.5f);
         for (int side = 0; side < 2; ++side)
@@ -1872,7 +1900,10 @@ void Game::UpdateBots(float dt) {
                     }
                 }
             }
-            if (b.deadT > 8.5f) {
+            // the guard stays gone until you have been away for a while
+            const bool back = !b.guard ? b.deadT > 8.5f
+                                       : b.deadT > 40.0f && (pe.x - b.homeX) * (pe.x - b.homeX) + (pe.z - b.homeZ) * (pe.z - b.homeZ) > 196.0f;
+            if (back) {
                 b.alive = true;
                 b.dropped = false;
                 b.hp = 100;
@@ -1905,6 +1936,7 @@ void Game::UpdateBots(float dt) {
                 b.limp = 0;
                 b.brave = Rand();
                 b.mind = BotMind{};
+                if (b.guard) ResetGuard(b);
             }
             continue;
         }
@@ -1916,6 +1948,16 @@ void Game::UpdateBots(float dt) {
         b.crouchT = Approach(b.crouchT, b.crouchWant, dt * 4.0f);
         b.grabAmt = Approach(b.grabAmt, b.grab ? 1.0f : 0.0f, dt * 6.0f);
         if (!b.grab && b.grabAmt <= 0.0f) b.grabSide = 1;
+
+        if (b.guard && b.state != kBotNeck) {
+            UpdateGuard(b, dt);
+            continue;
+        }
+        if (b.guard) {  // a throat wound: no more sitting or holding hands up
+            b.chair = Approach(b.chair, 0.0f, dt * 3.0f);
+            b.handsUp = Approach(b.handsUp, 0.0f, dt * 3.0f);
+            b.kneel = Approach(b.kneel, 0.0f, dt * 2.0f);
+        }
 
         const float px = b.x, pz = b.z;
         const float dx = pe.x - b.x, dz = pe.z - b.z;

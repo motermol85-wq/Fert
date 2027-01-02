@@ -50,9 +50,12 @@ public:
     void SetFlashLight(const Float3& pos, const Float3& color, float radius) override;
     void SetCamera(const Mat4& view, const Mat4& proj, const Float3& eye) override;
     void ClearDepth() override;
-    // size of whatever is being drawn into right now (the offscreen scene, then the screen)
-    int Width() const override { return sceneActive_ ? sceneW_ : width_; }
-    int Height() const override { return sceneActive_ ? sceneH_ : height_; }
+    bool BeginScreen(int width, int height, const Mat4& view, const Mat4& proj, const Float3& eye) override;
+    void EndScreen() override;
+    bool DrawScreen(const Float3& center, const Float3& right, const Float3& up, float time) override;
+    // size of whatever is being drawn into right now (a monitor picture, the offscreen scene, or the screen)
+    int Width() const override { return monitorActive_ ? monitorW_ : sceneActive_ ? sceneW_ : width_; }
+    int Height() const override { return monitorActive_ ? monitorH_ : sceneActive_ ? sceneH_ : height_; }
 
 private:
     // The world shader, compiled once per material (with and without the baked lightmap) from the same
@@ -99,6 +102,7 @@ private:
     void DrawIndexed(const World& p, const Mat4& world, const Float3 colors[3]);
     bool EnsureScene(int w, int h);
     void DropScene();
+    bool EnsureMonitor(int w, int h);
 
     // offscreen scene for the body camera processing
     PostFx postFx_{};
@@ -108,6 +112,11 @@ private:
     static constexpr int kPostUniforms = 14;
     GLint post_[kPostUniforms] = {};
     GLint skyF_ = -1, skyR_ = -1, skyU_ = -1, skyTan_ = -1, skyTime_ = -1, skyExp_ = -1, skyDepth_ = -1;
+    // the picture on the guard's monitor
+    GLuint progMonitor_ = 0, monitorFbo_ = 0, monitorTex_ = 0, monitorDepth_ = 0;
+    GLint monVp_ = -1, monC_ = -1, monR_ = -1, monU_ = -1, monTex_ = -1, monTime_ = -1;
+    int monitorW_ = 0, monitorH_ = 0;
+    bool monitorActive_ = false, monitorDrawn_ = false, monitorBroken_ = false;
     float flutter_[4] = {0, 0, 1, 1};
     int surf_ = 0;
     bool lit_ = false;
@@ -140,11 +149,18 @@ private:
     Float3 camRight_{1, 0, 0}, camUp_{0, 1, 0};
     int fxBlend_ = -1;
 
+    // A large mesh is cut into ground cells, so that the parts outside the view are never submitted.
+    struct Chunk {
+        GLsizei first = 0, count = 0;  // range in the index buffer
+        float mid[3]{}, half[3]{};     // bounds
+    };
     struct GpuMesh {
+        std::vector<Chunk> chunks;
         GLuint vao = 0, vbo = 0, ibo = 0;
         GLsizei count = 0;
     };
     std::vector<GpuMesh> meshes_;
+    void DrawChunks(const GpuMesh& m, const Mat4& world);
     std::vector<float> batch_;  // 2D rectangles: 6 vertices of (x, y, r, g, b, a)
     GLuint vbo2d_ = 0;
 

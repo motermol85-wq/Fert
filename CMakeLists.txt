@@ -22,6 +22,7 @@ add_library(gamedata STATIC
     src/game/Ragdoll.cpp
     src/game/Game.cpp
     src/game/GameFx.cpp
+    src/game/Guard.cpp
     src/game/GameRender.cpp
     src/game/Hud.cpp
     src/game/LevelGeometry.cpp

@@ -178,6 +178,11 @@ struct Bot {
     Ragdoll rag;              // physics body once dead (unless it slumped against a wall)
     int bloodySteps = 0;      // footprints left to make after walking through blood
     int lastStep = 0;
+    // the guard in the booth (Guard.cpp)
+    bool guard = false, startled = false;
+    int guardStep = 0, plea = 0, lastHp = 100;
+    float guardT = 0, sayT = 0, talkT = 0, pleadT = 0, unseen = 0;
+    float chair = 0, handsUp = 0, kneel = 0;  // pose blends
     BotMind mind;
 };
 enum BotState { kBotNormal = 0, kBotClutch, kBotFlee, kBotHide, kBotNeck };
@@ -247,6 +252,8 @@ struct HitDir {
     float angle = 0, life = 0;  // radians relative to the view direction
 };
 
+inline constexpr float kCctvFov = 58.0f;  // vertical field of view of the security cameras
+
 class Game {
 public:
     Game();
@@ -271,6 +278,11 @@ public:
     int Screen() const { return screen_; }           // 0 playing, 1 pause, 2 settings, 3 main menu, 4 how to play
     void OpenMainMenu() { screen_ = 3; menuBack_ = 3; }
     bool Crouching() const { return crouchT_ > 0.5f; }
+    // what the guard is saying right now, or null
+    const char* Speech() const {
+        const float dx = body_.x - map_.guard.seat.x, dz = body_.z - map_.guard.seat.z;
+        return speechT_ > 0.0f && dx * dx + dz * dz < 256.0f ? speech_ : nullptr;
+    }
     int GrenadeCount() const { return grenadeCount_; }
     float BlastFlash() const { return blastFlash_; }
     bool Flying() const { return fly_; }
@@ -446,7 +458,7 @@ private:
     void SetupView(render::IRenderer& r);
 
     float Rand();
-    Float3 Eye() const { return {body_.x, eyeY_, body_.z}; }
+    Float3 Eye() const { return cctv_ ? cctvEye_ : Float3{body_.x, eyeY_, body_.z}; }
     Float3 AimDir() const;
     Float3 ConeDir(float deg);
     Float3 ViewDir() const;
@@ -522,6 +534,20 @@ private:
     void AddSplats(int n);
     BotPoseIn PoseOf(const Bot& b, bool lod) const;
     bool InView(Float3 p, float radius) const;
+
+    // the booth: its guard, and the security cameras on his monitor
+    void AddGuard();
+    void ResetGuard(Bot& b);
+    void UpdateGuard(Bot& b, float dt);
+    void GuardSays(Bot& b, const char* text, Snd voice);
+    void RenderCctv(render::IRenderer& r);
+    void DrawSelfFigure(render::IRenderer& r);
+    void DrawMonitor(render::IRenderer& r);
+    const char* speech_ = nullptr;
+    float speechT_ = 0;
+    bool cctv_ = false;  // drawing the view of a security camera
+    Float3 cctvEye_{}, cctvDir_{0, 0, 1};
+    int cctvWait_ = 0, cctvShown_ = -1;
 
     // camera
     void UpdateCamera(float dt, float stepSpeed);

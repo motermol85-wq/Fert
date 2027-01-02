@@ -35,6 +35,10 @@ void Game::MakeNoise(Float3 p, float radius) {
         if (!b.alive) continue;
         const float d = Flat(p, {b.x, 0.0f, b.z});
         if (d > radius) continue;
+        if (b.guard) {  // a shot close by is all it takes
+            if (d < 12.0f) b.startled = true;
+            continue;
+        }
         BotMind& m = b.mind;
         if (m.hearIn < 0.0f) m.hearIn = 0.25f + Rand() * 0.55f;
         const float off = d * 0.07f;  // the further away, the vaguer the direction
@@ -218,7 +222,7 @@ void Game::ThinkBot(Bot& b, float dt) {
         m.callIn -= dt;
         if (m.callIn < 0.0f) {
             for (Bot& o : bots_) {
-                if (&o == &b || !o.alive || Flat(me, {o.x, 0.0f, o.z}) > 32.0f || o.mind.sinceSeen < 2.0f) continue;
+                if (&o == &b || !o.alive || o.guard || Flat(me, {o.x, 0.0f, o.z}) > 32.0f || o.mind.sinceSeen < 2.0f) continue;
                 o.mind.lastSeen = m.lastSeen;
                 o.mind.knows = true;
                 o.mind.sinceSeen = 1.0f;

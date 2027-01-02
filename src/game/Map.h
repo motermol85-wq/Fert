@@ -89,6 +89,21 @@ inline void MakeSoft(MapBox& b, float radius) {
     b.bevel = radius;
 }
 
+// The guard's booth: where he sits, where he drops to his knees, and the monitor on his desk.
+struct GuardPost {
+    bool on = false;
+    Float3 seat{}, yield{};
+    float seatYaw = 0;
+    Float3 screen{}, screenR{}, screenU{};  // middle of the picture and half-extents (viewer's right, up)
+    std::array<float, 4> room{};            // minX, minZ, maxX, maxZ
+};
+
+// A security camera whose picture the monitor shows.
+struct SecurityCamera {
+    Float3 pos, look;
+    const char* label;  // UTF-8
+};
+
 struct Map {
     size_t v4Start = 0;  // first box added in the v4 pass (used by the overlap test)
     std::vector<MapBox> boxes;
@@ -99,6 +114,8 @@ struct Map {
     std::vector<PatrolPath> patrols;
     std::vector<Shaft> shafts;
     std::vector<Lamp> lamps;
+    GuardPost guard;
+    std::vector<SecurityCamera> cameras;
     std::vector<Poster> posters;
     std::vector<Vehicle> vehicles;
     std::vector<std::array<float, 4>> interiors;  // roofed regions: minX, minZ, maxX, maxZ

@@ -407,8 +407,166 @@ Map BuildHarborYard() {
         deco(x0 + 0.45f, 1.15f, z0 - 0.07f, x1 - 1.55f, 1.2f, z0 - 0.02f, black);               // sill
         deco(x0 + 0.5f, 2.25f, z0 - 0.5f, x0 + 1.6f, 2.32f, z0, safety);                        // awning
     };
-    booth(33, 3, 37.5f, 6.5f, {0.70f, 0.70f, 0.66f});
     booth(-37.5f, 3, -33, 6.5f, {0.62f, 0.66f, 0.70f});
+
+    // The east booth is a real room: a window, an open door, and the guard's desk with the camera monitor.
+    {
+        const Float3 shell{0.70f, 0.70f, 0.66f}, lining{0.64f, 0.60f, 0.50f}, lino{0.17f, 0.20f, 0.19f};
+        const Float3 oak{0.33f, 0.21f, 0.11f}, plastic{0.05f, 0.05f, 0.06f}, keys{0.15f, 0.15f, 0.17f}, frame{0.22f, 0.23f, 0.25f};
+        const Float3 seat{0.09f, 0.09f, 0.11f}, china{0.78f, 0.79f, 0.77f}, coffee{0.15f, 0.07f, 0.03f}, brass{0.62f, 0.50f, 0.18f};
+        auto surf = [&](int sf) { m.boxes.back().surface = sf; };
+        auto prop = [&](float x0, float y0, float z0, float x1, float y1, float z1, Float3 c, int sf = render::kSurfPaint) {
+            deco(x0, y0, z0, x1, y1, z1, c);
+            surf(sf);
+        };
+        auto wall = [&](float x0, float z0, float x1, float z1, float y0, float y1) {
+            box(x0, z0, x1, z1, y1, shell, y0, true);
+            surf(render::kSurfRibbed);  // a site cabin
+        };
+        wall(33.0f, 6.36f, 37.5f, 6.5f, 0.0f, 2.86f);    // back
+        wall(33.0f, 3.14f, 33.14f, 6.36f, 0.0f, 2.86f);  // west
+        wall(37.36f, 3.14f, 37.5f, 6.36f, 0.0f, 2.86f);  // east
+        wall(33.0f, 3.0f, 33.5f, 3.14f, 0.0f, 2.86f);    // front: left pier,
+        wall(33.5f, 3.0f, 35.7f, 3.14f, 0.0f, 1.1f);     // under the window,
+        wall(33.5f, 3.0f, 35.7f, 3.14f, 2.15f, 2.86f);   // over it,
+        wall(35.7f, 3.0f, 36.0f, 3.14f, 0.0f, 2.86f);    // between the window and the door,
+        wall(36.0f, 3.0f, 37.1f, 3.14f, 2.15f, 2.86f);   // the lintel
+        wall(37.1f, 3.0f, 37.5f, 3.14f, 0.0f, 2.86f);    // and the right pier
+        box(32.85f, 2.85f, 37.65f, 6.65f, 3.06f, Mul(shell, 0.55f), 2.86f);  // roof slab
+
+        // boarded inside, lino on the floor, a light panel in the ceiling
+        prop(33.14f, 0.0f, 6.352f, 37.36f, 2.86f, 6.36f, lining);
+        prop(33.14f, 0.0f, 3.14f, 33.148f, 2.86f, 6.352f, lining);
+        prop(37.352f, 0.0f, 3.14f, 37.36f, 2.86f, 6.352f, lining);
+        prop(33.148f, 0.0f, 3.14f, 33.5f, 2.86f, 3.148f, lining);
+        prop(33.5f, 0.0f, 3.14f, 35.7f, 1.1f, 3.148f, lining);
+        prop(33.5f, 2.15f, 3.14f, 35.7f, 2.86f, 3.148f, lining);
+        prop(35.7f, 0.0f, 3.14f, 36.0f, 2.86f, 3.148f, lining);
+        prop(36.0f, 2.15f, 3.14f, 37.1f, 2.86f, 3.148f, lining);
+        prop(37.1f, 0.0f, 3.14f, 37.352f, 2.86f, 3.148f, lining);
+        prop(33.148f, 0.0f, 3.148f, 37.352f, 0.022f, 6.352f, lino);
+        prop(36.0f, 0.0f, 3.0f, 37.1f, 0.028f, 3.148f, steel);  // threshold
+        prop(33.148f, 2.852f, 3.148f, 37.352f, 2.86f, 6.352f, {0.80f, 0.80f, 0.76f});
+        deco(34.80f, 2.80f, 4.40f, 35.70f, 2.852f, 4.90f, {1.0f, 0.93f, 0.72f});
+        m.lamps.push_back({{35.25f, 2.55f, 4.65f}, 4.8f, 0.85f});
+        m.interiors.push_back({33.0f, 3.0f, 37.5f, 6.5f});
+
+        // window frame with a sliding sash, the open door, an awning and the camera over the door
+        prop(33.45f, 1.07f, 2.94f, 35.75f, 1.11f, 3.17f, plastic);
+        prop(33.45f, 2.15f, 2.97f, 35.75f, 2.20f, 3.15f, frame);
+        prop(33.45f, 1.11f, 2.97f, 33.50f, 2.15f, 3.15f, frame);
+        prop(35.70f, 1.11f, 2.97f, 35.75f, 2.15f, 3.15f, frame);
+        prop(34.98f, 1.11f, 3.04f, 35.02f, 2.15f, 3.08f, frame);
+        prop(33.5f, 2.30f, 2.50f, 35.7f, 2.36f, 3.0f, safety);
+        box(37.10f, 2.0f, 37.16f, 3.0f, 2.12f, {0.25f, 0.17f, 0.10f});  // the door, swung outwards
+        surf(render::kSurfWood);
+        prop(37.092f, 1.35f, 2.28f, 37.10f, 1.85f, 2.72f, {0.12f, 0.17f, 0.24f}, render::kSurfGlass);
+        prop(37.06f, 1.02f, 2.08f, 37.10f, 1.06f, 2.22f, brass);
+        prop(37.24f, 2.66f, 2.86f, 37.38f, 2.76f, 3.0f, white);
+        prop(37.28f, 2.685f, 2.81f, 37.34f, 2.735f, 2.86f, plastic);
+
+        // the desk: one block to collide with, the top, legs and drawers drawn
+        hidden(33.30f, 5.55f, 35.45f, 6.30f, 0.0f, 0.76f);
+        prop(33.30f, 0.72f, 5.55f, 35.45f, 0.76f, 6.34f, oak, render::kSurfWood);
+        for (float x : {33.32f, 35.38f})
+            for (float z : {5.58f, 6.26f}) prop(x, 0.0f, z, x + 0.05f, 0.72f, z + 0.05f, plastic);
+        prop(33.38f, 0.05f, 5.61f, 33.80f, 0.70f, 6.28f, Mul(oak, 0.8f), render::kSurfWood);
+        for (float y : {0.18f, 0.40f, 0.61f}) prop(33.52f, y, 5.595f, 33.66f, y + 0.018f, 5.61f, brass);
+        prop(33.90f, 0.022f, 5.82f, 34.10f, 0.50f, 6.28f, plastic);  // computer tower
+        prop(33.96f, 0.40f, 5.814f, 33.975f, 0.42f, 5.82f, {0.25f, 1.0f, 0.4f}, render::kSurfGlow);
+        m.boxes.back().glow = true;
+        prop(33.94f, 0.28f, 5.816f, 34.06f, 0.30f, 5.82f, keys);
+
+        // the monitor (its picture is drawn by the game), keyboard, mouse
+        prop(33.905f, 0.885f, 6.032f, 34.695f, 1.375f, 6.08f, plastic);
+        prop(34.27f, 0.76f, 6.08f, 34.33f, 0.95f, 6.11f, plastic);
+        prop(34.14f, 0.76f, 5.98f, 34.46f, 0.775f, 6.15f, plastic);
+        prop(34.66f, 0.76f, 5.61f, 35.12f, 0.782f, 5.80f, plastic);
+        for (int k = 0; k < 4; ++k) {
+            const float z = 5.628f + 0.041f * static_cast<float>(k);
+            prop(34.68f, 0.782f, z, 35.10f, 0.789f, z + 0.030f, keys);
+        }
+        prop(35.17f, 0.76f, 5.59f, 35.41f, 0.764f, 5.85f, {0.04f, 0.09f, 0.17f});
+        prop(35.25f, 0.764f, 5.66f, 35.32f, 0.796f, 5.77f, plastic);
+        MakeSoft(m.boxes.back(), 0.025f);
+
+        // a mug of coffee, a walkie-talkie in its charger, the log book
+        prop(33.60f, 0.76f, 5.66f, 33.71f, 0.885f, 5.77f, china);
+        MakeRound(m.boxes.back(), 1, 0.006f, 0.80f);
+        prop(33.614f, 0.76f, 5.674f, 33.696f, 0.866f, 5.756f, coffee);
+        MakeRound(m.boxes.back(), 1, 0.002f);
+        prop(33.71f, 0.852f, 5.705f, 33.745f, 0.866f, 5.725f, china);
+        prop(33.733f, 0.792f, 5.705f, 33.748f, 0.852f, 5.725f, china);
+        prop(33.71f, 0.780f, 5.705f, 33.745f, 0.794f, 5.725f, china);
+        prop(33.42f, 0.76f, 6.02f, 33.52f, 0.80f, 6.14f, plastic);
+        prop(33.44f, 0.80f, 6.05f, 33.50f, 0.95f, 6.10f, plastic);
+        prop(33.455f, 0.95f, 6.065f, 33.465f, 1.06f, 6.075f, plastic);
+        prop(35.06f, 0.76f, 6.02f, 35.36f, 0.778f, 6.26f, {0.40f, 0.07f, 0.06f});
+        prop(35.08f, 0.778f, 6.04f, 35.34f, 0.784f, 6.24f, china, render::kSurfPaper);
+
+        // the chair the guard sits on
+        hidden(34.78f, 4.90f, 35.22f, 5.32f, 0.0f, 0.50f);
+        prop(34.77f, 0.43f, 4.90f, 35.23f, 0.50f, 5.34f, seat, render::kSurfCloth);
+        MakeSoft(m.boxes.back(), 0.03f);
+        prop(34.80f, 0.66f, 4.84f, 35.20f, 1.12f, 4.91f, seat, render::kSurfCloth);
+        MakeSoft(m.boxes.back(), 0.03f);
+        prop(34.97f, 0.46f, 4.86f, 35.03f, 0.70f, 4.90f, plastic);
+        prop(34.97f, 0.08f, 5.09f, 35.03f, 0.43f, 5.15f, steel);
+        MakeRound(m.boxes.back(), 1, 0.004f);
+        prop(34.74f, 0.06f, 5.095f, 35.26f, 0.095f, 5.145f, plastic);
+        prop(34.975f, 0.06f, 4.86f, 35.025f, 0.095f, 5.38f, plastic);
+        for (float x : {34.72f, 35.22f}) prop(x, 0.022f, 5.09f, x + 0.06f, 0.07f, 5.15f, keys);
+        for (float z : {4.84f, 5.34f}) prop(34.97f, 0.022f, z, 35.03f, 0.07f, z + 0.06f, keys);
+
+        // a steel locker, a shelf of binders, the key board, a clock, an extinguisher and a bin
+        box(36.62f, 5.82f, 37.352f, 6.352f, 1.92f, {0.33f, 0.39f, 0.45f});
+        surf(render::kSurfPaint);
+        prop(36.980f, 0.06f, 5.814f, 36.992f, 1.86f, 5.82f, plastic);
+        for (float x : {36.91f, 37.04f}) prop(x, 0.95f, 5.80f, x + 0.022f, 1.10f, 5.82f, steel);
+        for (float y : {1.60f, 1.66f, 1.72f})
+            for (float x : {36.70f, 37.10f}) prop(x, y, 5.812f, x + 0.18f, y + 0.018f, 5.82f, plastic);
+        prop(33.30f, 1.74f, 6.10f, 35.50f, 1.77f, 6.352f, oak, render::kSurfWood);
+        const Float3 binder[4] = {{0.45f, 0.08f, 0.07f}, {0.08f, 0.17f, 0.40f}, {0.09f, 0.28f, 0.13f}, {0.10f, 0.10f, 0.11f}};
+        for (int k = 0; k < 9; ++k) {
+            const float x = 33.40f + 0.075f * static_cast<float>(k);
+            const float h = 0.27f + 0.012f * static_cast<float>((k * 5) % 3);
+            prop(x, 1.77f, 6.16f, x + 0.062f, 1.77f + h, 6.34f, binder[(k * 3 + 1) % 4]);
+            prop(x + 0.012f, 1.85f, 6.153f, x + 0.050f, 1.94f, 6.16f, china, render::kSurfPaper);
+        }
+        prop(34.95f, 1.77f, 6.16f, 35.35f, 1.95f, 6.34f, {0.50f, 0.38f, 0.22f});
+        prop(37.328f, 1.28f, 3.85f, 37.352f, 1.78f, 4.65f, oak, render::kSurfWood);
+        for (int row = 0; row < 2; ++row)
+            for (int k = 0; k < 5; ++k) {
+                const float y = 1.38f + 0.20f * static_cast<float>(row), z = 3.94f + 0.14f * static_cast<float>(k);
+                prop(37.316f, y + 0.07f, z + 0.005f, 37.328f, y + 0.085f, z + 0.02f, plastic);
+                prop(37.316f, y, z, 37.328f, y + 0.07f, z + 0.028f, brass);
+            }
+        prop(35.74f, 1.94f, 6.328f, 36.06f, 2.26f, 6.352f, china);
+        MakeRound(m.boxes.back(), 2, 0.006f);
+        prop(35.894f, 2.095f, 6.322f, 35.906f, 2.215f, 6.328f, plastic);
+        prop(35.90f, 2.094f, 6.322f, 35.98f, 2.106f, 6.328f, plastic);
+        prop(37.17f, 0.022f, 3.24f, 37.33f, 0.50f, 3.40f, red);
+        MakeRound(m.boxes.back(), 1, 0.03f);
+        prop(37.22f, 0.50f, 3.29f, 37.28f, 0.58f, 3.35f, plastic);
+        prop(37.19f, 0.55f, 3.31f, 37.23f, 0.57f, 3.33f, plastic);
+        prop(35.55f, 0.022f, 6.08f, 35.82f, 0.34f, 6.33f, frame);
+        MakeRound(m.boxes.back(), 1, 0.005f, 0.86f, 0.9f);
+
+        GuardPost& g = m.guard;
+        g.on = true;
+        g.seat = {35.0f, 0.0f, 5.10f};
+        g.seatYaw = -0.42f;  // turned towards the monitor
+        g.yield = {35.95f, 0.0f, 4.45f};
+        g.screen = {34.30f, 1.13f, 6.027f};
+        g.screenR = {0.37f, 0.0f, 0.0f};
+        g.screenU = {0.0f, 0.21f, 0.0f};
+        g.room = {33.0f, 3.0f, 37.5f, 6.5f};
+        m.cameras = {{{37.31f, 2.71f, 2.80f}, {34.2f, 0.4f, 1.1f}, "КАМ 1  ВХОД"},
+                     {{39.50f, 3.50f, 15.2f}, {28.0f, 0.4f, 13.0f}, "КАМ 2  ВОСТОК"},
+                     {{0.6f, 3.50f, -29.50f}, {0.0f, 0.4f, -17.0f}, "КАМ 3  СПАВН"},
+                     {{10.9f, 3.50f, 15.50f}, {5.0f, 0.4f, 5.0f}, "КАМ 4  ЦЕНТР"},
+                     {{-39.50f, 3.50f, 15.2f}, {-28.0f, 0.4f, 13.0f}, "КАМ 5  ЗАПАД"}};
+    }
 
     // vehicles and heavy props
     // two parked cars: a saloon nose to the east, a hatchback nose to the west

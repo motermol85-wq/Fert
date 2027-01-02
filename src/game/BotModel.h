@@ -18,7 +18,7 @@ struct BotPoseIn {
     float speed = 0;   // m/s
     float aim = 0;     // 0 rifle low, 1 rifle shouldered
     float flinch = 0;  // 0..1 right after being hit
-    int team = 0;      // 0 terrorist look, 1 special forces look
+    int team = 0;      // 0 terrorist look, 1 special forces look, 2 the security guard
     bool lod = false;  // far away: fewer boxes
     float death = 0;     // 0 alive .. 1 lying on the ground: knees buckle, the body goes limp and drops
     float deathDir = 1;  // +1 falls forward onto the chest, -1 onto the back
@@ -30,6 +30,12 @@ struct BotPoseIn {
     float writhePhase = 0;
     float sit = 0;       // 0..1 slumped sitting against a wall behind it (legs out in front) instead of lying flat
     bool backOpen = false;  // the back is blown open: no back plate or pack, the spine is drawn there
+    // the guard (all 0..1 except `plead`, which is a running time in seconds)
+    float chair = 0;  // sitting on a chair with the hands on the keyboard
+    float hands = 0;  // hands up, open
+    float kneel = 0;  // down on both knees
+    float plead = 0;  // drives the trembling, the bowing and the shaking head
+    float talk = 0;   // mouth open
 };
 
 struct BotBox {
