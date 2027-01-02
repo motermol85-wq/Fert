@@ -80,6 +80,15 @@ inline Float3 TransformPoint(const Mat4& m, Float3 p) {
             p.x * m.m[2] + p.y * m.m[6] + p.z * m.m[10] + m.m[14]};
 }
 
+// Inverse of a matrix made only of rotations and translations.
+inline Mat4 InverseRigid(const Mat4& m) {
+    Mat4 r = Identity();
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) r.m[i * 4 + j] = m.m[j * 4 + i];
+    for (int j = 0; j < 3; ++j) r.m[12 + j] = -(m.m[12] * r.m[j] + m.m[13] * r.m[4 + j] + m.m[14] * r.m[8 + j]);
+    return r;
+}
+
 inline Float3 Sub(Float3 a, Float3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline float Dot(Float3 a, Float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline Float3 Cross(Float3 a, Float3 b) {

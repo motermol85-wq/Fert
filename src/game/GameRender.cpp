@@ -212,21 +212,28 @@ void Game::DrawWorld(render::IRenderer& r) {
     for (size_t i = 0; i < pickups_.size(); ++i) {
         const Pickup& p = pickups_[i];
         if (!p.present || !p.w.st) continue;
-        if (!InView(p.pos, 0.6f)) continue;
-        const float bob = 0.03f * std::sin(time_ * 2.0f + static_cast<float>(i));
+        if (!InView(p.pos, 0.9f)) continue;
         const MeshInfo* mi = static_cast<size_t>(StatsIndex(p.w.st)) < meshes_.size() ? &meshes_[static_cast<size_t>(StatsIndex(p.w.st))] : nullptr;
-        const Mat4 world = p.dropped ? gm::Mul(gm::RotationY(p.yaw), gm::Translation(p.pos.x, p.pos.y, p.pos.z))
-                                     : gm::Mul(gm::Scaling(1, 1, 1), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z));
+        // Guns lie flat on their side (ejection port up): centred on the table, or on the ground where they fell.
+        Mat4 world = gm::Translation(p.pos.x, p.pos.y, p.pos.z);
+        if (mi) {
+            const Float3 mid{0.0f, 0.5f * (mi->minY + mi->maxY), 0.5f * (mi->minZ + mi->maxZ)};
+            const float yaw = p.dropped ? p.yaw : 0.07f * std::sin(static_cast<float>(i) * 2.3f);
+            const Float3 at = p.dropped ? Float3{p.pos.x, p.pos.y - 0.10f + mi->halfW, p.pos.z}
+                                        : Float3{p.pos.x, 0.949f + mi->halfW, p.pos.z + 0.3f};  // just above the canvas on the table
+            world = gm::Mul(gm::Mul(gm::Mul(gm::Translation(-mid.x, -mid.y, -mid.z), gm::RotationZ(-gm::kPi * 0.5f)), gm::RotationY(yaw)),
+                            gm::Translation(at.x, at.y, at.z));
+        }
         Probe(r, {p.pos.x, p.pos.y + 0.15f, p.pos.z});
         if (mi && mi->handle >= 0) {
             r.SetSurface(render::kSurfWeapon);
             DrawGun(r, *mi, world);
             r.SetSurface(render::kSurfPlain);
         } else {
-            r.DrawBox(gm::Mul(gm::Scaling(0.5f, 0.1f, 0.15f), gm::Translation(p.pos.x, p.pos.y + bob, p.pos.z)), {0.3f, 0.3f, 0.3f});
+            r.DrawBox(gm::Mul(gm::Scaling(0.5f, 0.1f, 0.15f), gm::Translation(p.pos.x, p.pos.y, p.pos.z)), {0.3f, 0.3f, 0.3f});
         }
         if (static_cast<int>(i) == nearby_)
-            r.DrawBox(gm::Mul(gm::Scaling(0.12f, 0.12f, 0.12f), gm::Translation(p.pos.x, p.pos.y + 0.55f + bob, p.pos.z)),
+            r.DrawBox(gm::Mul(gm::Scaling(0.12f, 0.12f, 0.12f), gm::Translation(p.pos.x, p.pos.y + 0.40f + 0.03f * std::sin(time_ * 3.0f), p.pos.z)),
                       {1.0f, 0.85f, 0.2f});
     }
 }
@@ -774,6 +781,49 @@ void Game::DrawGun(render::IRenderer& r, const MeshInfo& mi, const Mat4& world) 
 
 namespace {
 
+// Looking the weapon over: keyframes of where its middle sits in front of the eyes and how it is turned.
+struct InspectPose {
+    Float3 at;                                   // view space
+    float yaw = 0, pitch = 0, roll = 0, blend = 0;  // blend: 0 = in the usual hold, 1 = at `at`
+};
+
+InspectPose InspectAt(bool knife, float t) {
+    struct Key {
+        float t;
+        InspectPose p;
+    };
+    static const Key gun[] = {
+        {0.00f, {{0.05f, -0.10f, 0.52f}, 0.00f, 0.00f, 0.00f, 0.0f}},
+        {0.13f, {{0.02f, -0.075f, 0.52f}, -1.22f, -0.08f, -0.22f, 1.0f}},  // the left side, muzzle turned across
+        {0.34f, {{0.01f, -0.070f, 0.50f}, -1.06f, -0.16f, -0.52f, 1.0f}},
+        {0.52f, {{0.01f, -0.080f, 0.55f}, 0.98f, -0.08f, 0.50f, 1.0f}},    // turned over: the ejection side
+        {0.70f, {{0.02f, -0.075f, 0.53f}, 1.16f, -0.14f, 0.30f, 1.0f}},
+        {0.83f, {{0.07f, -0.085f, 0.49f}, -0.22f, -0.30f, -0.55f, 0.8f}},  // tipped up to check the magazine
+        {0.93f, {{0.08f, -0.095f, 0.49f}, -0.18f, -0.24f, -0.45f, 0.7f}},
+        {1.00f, {{0.08f, -0.11f, 0.50f}, 0.00f, 0.00f, 0.00f, 0.0f}},
+    };
+    static const Key blade[] = {
+        {0.00f, {{0.12f, -0.10f, 0.42f}, 0.00f, 0.00f, 0.00f, 0.0f}},
+        {0.14f, {{0.02f, -0.050f, 0.40f}, -0.95f, -0.42f, 0.05f, 1.0f}},  // the flat of the blade
+        {0.34f, {{0.01f, -0.045f, 0.39f}, -0.80f, -0.55f, 0.22f, 1.0f}},
+        {0.48f, {{0.08f, -0.060f, 0.42f}, -0.10f, -0.15f, 0.00f, 0.8f}},  // twirl
+        {0.64f, {{0.07f, -0.060f, 0.42f}, 0.05f, -0.15f, 0.00f, 0.8f}},
+        {0.74f, {{0.00f, -0.050f, 0.40f}, 1.35f, -0.35f, -0.05f, 1.0f}},  // the other face
+        {0.88f, {{0.01f, -0.048f, 0.40f}, 1.20f, -0.50f, -0.25f, 1.0f}},
+        {1.00f, {{0.12f, -0.10f, 0.42f}, 0.00f, 0.00f, 0.00f, 0.0f}},
+    };
+    const Key* k = knife ? blade : gun;
+    const int n = knife ? static_cast<int>(sizeof(blade) / sizeof(blade[0])) : static_cast<int>(sizeof(gun) / sizeof(gun[0]));
+    t = std::clamp(t, 0.0f, 1.0f);
+    int i = 0;
+    while (i < n - 2 && t > k[i + 1].t) ++i;
+    const float u = SmoothStep(std::clamp((t - k[i].t) / (k[i + 1].t - k[i].t), 0.0f, 1.0f));
+    const InspectPose &a = k[i].p, &b = k[i + 1].p;
+    auto mix = [u](float x, float y) { return x + (y - x) * u; };
+    return {{mix(a.at.x, b.at.x), mix(a.at.y, b.at.y), mix(a.at.z, b.at.z)}, mix(a.yaw, b.yaw), mix(a.pitch, b.pitch), mix(a.roll, b.roll),
+            mix(a.blend, b.blend)};
+}
+
 // The knife hand during a move: offset and turn from the idle hold.
 struct KnifePose {
     Float3 p{0, 0, 0};
@@ -843,14 +893,29 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const float reloadDip = reloading_ ? std::sin(gm::kPi * std::clamp(progress, 0.0f, 1.0f)) : 0.0f;
     const float raise = SmoothStep(switchAnim_);
 
-    float pitchTilt = -kickAnim_ * 0.07f * (1.0f - 0.4f * ads) + reloadDip * 0.22f + raise * 0.6f + spr * 0.50f;
+    float pitchTilt = -kickAnim_ * 0.07f * (1.0f - 0.4f * ads) + reloadDip * 0.22f + spr * 0.50f;
     float yawTilt = -0.03f * (1.0f - ads) + reloadDip * 0.20f + spr * 0.60f;
     float rollTilt = swayRoll_ + spr * 0.18f;
     float fwd = -kickAnim_ * 0.05f * (1.0f - 0.4f * ads) - kickZ_ * 0.035f;
-    float down = -reloadDip * 0.05f - raise * 0.30f - spr * 0.10f;
+    float down = -reloadDip * 0.05f - spr * 0.10f;
+    float side = 0.0f;
+    // drawing a gun: it swings up from below, goes a little past its place and comes back
+    const float drawT = !st.melee && switchAnim_ > 0.0f ? 1.0f - switchAnim_ : -1.0f;
+    if (drawT >= 0.0f) {
+        const float x = std::clamp((drawT - 0.34f) / 0.30f, 0.0f, 1.0f);
+        const float low = 1.0f - SmoothStep(std::clamp(drawT / 0.46f, 0.0f, 1.0f)) - 0.11f * std::sin(gm::kPi * x);  // 1 = still down
+        const bool small = st.slot == 1;
+        down -= low * (small ? 0.22f : 0.28f);
+        side += low * (small ? 0.03f : 0.09f);
+        pitchTilt += low * (small ? -1.10f : 0.55f);  // a pistol snaps up muzzle first, a long gun butt first
+        yawTilt += low * (small ? 0.10f : 0.55f);
+        rollTilt += low * (small ? -0.70f : 0.90f);
+    }
     Float3 knifeOff{0, 0, 0};
     float spin = 0.0f;  // the flip of the blade while it is being drawn
     if (st.melee) {
+        pitchTilt += raise * 0.6f;
+        down -= raise * 0.30f;
         // idle: the point a little up and in towards the middle of the view
         pitchTilt += -0.18f;
         yawTilt += -0.38f;
@@ -879,6 +944,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const bool bolt = std::strcmp(st.id, "longbow") == 0 || std::strcmp(st.id, "osprey") == 0;
     const bool pump = std::strcmp(st.id, "breaker_pump") == 0;
     const bool hasMag = mi.part[0] >= 0 && st.pellets <= 1;
+    const bool topMag = hasMag && mi.magPos.y > mi.muzzle.y + 0.02f;
     const float interval = 60.0f / static_cast<float>(std::max(1, st.rpm));
     const float shotPhase = fireCd_ > 0.0f ? std::clamp(1.0f - fireCd_ / interval, 0.0f, 1.0f) : 1.0f;
 
@@ -892,8 +958,12 @@ void Game::DrawViewmodel(render::IRenderer& r) {
         if (hasMag) {
             toMag = seg(p, 0.02f, 0.16f) * (1.0f - seg(p, 0.66f, 0.76f));
             const float out = seg(p, 0.18f, 0.36f) * (1.0f - seg(p, 0.44f, 0.62f));
-            magOff = {-0.05f * out, -0.34f * out, -0.06f * out};
+            // a magazine that lies on top of the gun is lifted off it instead of dropping out
+            magOff = topMag ? Float3{-0.09f * out, 0.085f * out, -0.05f * out} : Float3{-0.05f * out, -0.34f * out, -0.06f * out};
             pitchTilt -= 0.16f * hump(p, 0.60f, 0.70f);  // the slap that seats the magazine
+            pitchTilt += 0.10f * hump(p, 0.17f, 0.31f);  // a flick that throws the old one out
+            rollTilt -= 0.16f * hump(p, 0.43f, 0.58f);   // turned to meet the new one
+            if (!reloadEmpty_) pitchTilt -= 0.08f * hump(p, 0.80f, 0.96f);  // and a last settling toss
             rollTilt += 0.38f * seg(p, 0.0f, 0.15f) * (1.0f - seg(p, 0.66f, 0.80f));
             if (reloadEmpty_) {
                 toRack = seg(p, 0.70f, 0.78f) * (1.0f - seg(p, 0.92f, 1.0f));
@@ -904,6 +974,21 @@ void Game::DrawViewmodel(render::IRenderer& r) {
             shell = std::max(0.0f, std::sin(p * gm::kPi * 8.0f)) * toMag;
             rollTilt += 0.42f * toMag;
         }
+    } else if (drawT >= 0.0f && sinceShot_ >= interval) {  // the end of the draw: a round is chambered
+        if (bolt) {
+            boltHand = seg(drawT, 0.40f, 0.52f) * (1.0f - seg(drawT, 0.84f, 0.96f));
+            slide = 0.095f * seg(drawT, 0.54f, 0.65f) * (1.0f - seg(drawT, 0.70f, 0.82f));
+            rollTilt += 0.28f * hump(drawT, 0.30f, 0.96f) - 0.16f * boltHand;
+        } else if (pump) {
+            pumpZ = -0.085f * hump(drawT, 0.50f, 0.84f);
+            pitchTilt -= 0.14f * hump(drawT, 0.50f, 0.86f);
+            rollTilt += 0.30f * hump(drawT, 0.35f, 0.96f);
+        } else {
+            toRack = seg(drawT, 0.32f, 0.50f) * (1.0f - seg(drawT, 0.76f, 0.94f));
+            slide = std::max(slide, (st.slot == 1 ? 0.045f : 0.065f) * hump(drawT, 0.52f, 0.76f));
+            rollTilt += (st.slot == 1 ? -0.24f : 0.34f) * hump(drawT, 0.30f, 0.94f);
+            pitchTilt -= 0.10f * hump(drawT, 0.70f, 0.84f);  // the bolt slams home
+        }
     } else if (bolt && shotPhase < 1.0f && w.ammo > 0) {
         boltHand = seg(shotPhase, 0.10f, 0.24f) * (1.0f - seg(shotPhase, 0.82f, 0.96f));
         slide = 0.095f * seg(shotPhase, 0.28f, 0.48f) * (1.0f - seg(shotPhase, 0.58f, 0.78f));
@@ -913,11 +998,45 @@ void Game::DrawViewmodel(render::IRenderer& r) {
         pitchTilt -= 0.07f * hump(shotPhase, 0.22f, 0.82f);
     }
 
+    // ---- inspect: the weapon is turned over in front of the eyes ----
+    InspectPose look;
+    const float lookT = inspectW_ > 0.0f ? inspectT_ / InspectTime(st) : 0.0f;
+    if (inspectW_ > 0.0f) look = InspectAt(st.melee, lookT);
+    const float lookW = inspectW_ * look.blend;
+    if (inspectW_ > 0.0f) {
+        auto turn = [](float angle) { return std::remainder(angle, 2.0f * gm::kPi); };  // shortest way back when cancelled
+        if (st.melee) {
+            spin = turn(4.0f * gm::kPi * seg(lookT, 0.38f, 0.66f)) * inspectW_;
+        } else if (st.slot == 1) {  // a pistol is twirled on the trigger finger between its two sides
+            spin = turn(2.0f * gm::kPi * seg(lookT, 0.37f, 0.54f)) * inspectW_;
+        }
+        if (hasMag) {  // the magazine is pulled out a little, looked at and pushed back
+            const float out = hump(lookT, 0.80f, 0.97f) * inspectW_;
+            magOff = topMag ? Float3{-0.03f * out, 0.055f * out, 0.0f} : Float3{-0.01f * out, -0.085f * out, -0.015f * out};
+            toMag = seg(lookT, 0.74f, 0.83f) * (1.0f - seg(lookT, 0.93f, 0.99f)) * inspectW_;
+        }
+    }
+
     pitchTilt -= jitY_ * 1.6f;
     yawTilt += jitX_ * 1.6f;
-    const Mat4 local = gm::Mul(gm::Mul(gm::Mul(gm::RotationZ(rollTilt), gm::RotationX(pitchTilt)), gm::RotationY(yawTilt)),
-                               gm::Translation(off.x + knifeOff.x + bobX + swayX_ + jitX_,
-                                               off.y + knifeOff.y + lift.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f, off.z + knifeOff.z + fwd));
+    const Mat4 rest = gm::Mul(gm::Mul(gm::Mul(gm::RotationZ(rollTilt), gm::RotationX(pitchTilt)), gm::RotationY(yawTilt)),
+                              gm::Translation(off.x + side + knifeOff.x + bobX + swayX_ + jitX_,
+                                              off.y + knifeOff.y + lift.y + bobY + down + swayY_ + breathe + jitY_ * 0.5f,
+                                              off.z + knifeOff.z + fwd + (st.slot == 1 ? 0.07f * toRack : 0.0f)));  // room to rack
+    Mat4 local = rest;
+    if (inspectW_ > 0.0f) {  // turned about its own middle, which is carried to where it can be seen
+        const Float3 mid{0.0f, st.melee ? 0.0f : mi.sightY * 0.3f, st.melee ? 0.06f : (mi.minZ + mi.maxZ) * 0.5f};
+        const Float3 now = gm::TransformPoint(rest, mid);
+        const float reach = st.slot == 1 ? 0.80f : 1.0f;  // small things are held closer
+        const Float3 to = Lerp3(now, {look.at.x, look.at.y, look.at.z * reach}, lookW);
+        const Mat4 turned = gm::Mul(gm::Mul(gm::RotationZ(look.roll * inspectW_), gm::RotationX(look.pitch * inspectW_)),
+                                    gm::RotationY(look.yaw * inspectW_));
+        local = gm::Mul(gm::Mul(gm::Mul(gm::Mul(gm::Translation(-mid.x, -mid.y, -mid.z), turned), gm::Translation(mid.x, mid.y, mid.z)), rest),
+                        gm::Translation(to.x - now.x, to.y - now.y, to.z - now.z));
+    }
+    // points that stay where they are in front of the eyes while the gun turns (elbows, a hand let go)
+    const Mat4 unturn = inspectW_ > 0.0f ? gm::InverseRigid(local) : gm::Identity();
+    const Mat4 hold = inspectW_ > 0.0f ? gm::Mul(rest, unturn) : gm::Identity();
     const Float3 viewDir = ViewDir();
     const Float3 rightV = gm::Normalize(gm::Cross({0, 1, 0}, viewDir));
     const Float3 upV = gm::Cross(viewDir, rightV);
@@ -926,15 +1045,16 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     const Mat4 world = gm::Mul(local, gm::CameraToWorld(CamEye(), viewDir, upRoll));
     r.SetProbe(camSun_, AmbientAt(Eye()) * 1.05f);
     r.SetSurface(render::kSurfWeapon);
-    // the knife alone turns about its grip while it is flipped
-    const Mat4 gunWorld = spin > 0.0f ? gm::Mul(gm::Mul(gm::Mul(gm::Translation(0.0f, 0.0f, 0.04f), gm::RotationX(spin)),
-                                                       gm::Translation(0.0f, 0.0f, -0.04f)), world)
-                                      : world;
+    // the weapon alone turns while it is flipped: a knife about its grip, a pistol about its trigger guard
+    const Float3 hub = st.melee ? Float3{0.0f, 0.0f, -0.04f} : Float3{0.0f, -0.012f, 0.028f};
+    const Mat4 gunWorld = spin != 0.0f ? gm::Mul(gm::Mul(gm::Mul(gm::Translation(-hub.x, -hub.y, -hub.z), gm::RotationX(spin)),
+                                                        gm::Translation(hub.x, hub.y, hub.z)), world)
+                                       : world;
     r.DrawMesh(mi.handle, gunWorld, mi.colors);
     ejectWorld_ = gm::TransformPoint(gunWorld, {mi.ejector.x - 0.008f, mi.ejector.y, mi.ejector.z});
     ejectSeen_ = true;
     auto part = [&](int k, Float3 o) {
-        if (mi.part[k] >= 0) r.DrawMesh(mi.part[k], gm::Mul(gm::Translation(o.x, o.y, o.z), world), mi.colors);
+        if (mi.part[k] >= 0) r.DrawMesh(mi.part[k], gm::Mul(gm::Translation(o.x, o.y, o.z), gunWorld), mi.colors);
     };
     part(0, magOff);
     part(1, {0.0f, 0.0f, -slide});
@@ -965,7 +1085,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
     };
     if (st.melee) {
         // fist around the handle: palm on the right, fingers curled under and round, thumb along the spine
-        const float open = spin > 0.0f ? std::sin(spin * 0.5f) : 0.0f;  // the fingers loosen to let it turn
+        const float open = std::fabs(std::sin(spin * 0.5f));  // the fingers loosen to let it turn
         box({0.024f, -0.004f, -0.060f}, {0.022f, 0.052f, 0.086f}, glove);
         for (int k = 0; k < 4; ++k) {
             const float z = -0.026f - 0.0205f * static_cast<float>(k);
@@ -974,7 +1094,7 @@ void Game::DrawViewmodel(render::IRenderer& r) {
         }
         finger({0.018f, 0.014f, -0.088f}, {0.010f, 0.031f + 0.012f * open, -0.060f}, {-0.002f, 0.032f + 0.016f * open, -0.034f},
                {-0.009f, 0.027f + 0.018f * open, -0.016f}, 0.021f);
-        arm({0.022f, -0.014f, -0.100f}, {0.17f, -0.31f, -0.46f});
+        arm({0.022f, -0.014f, -0.100f}, gm::TransformPoint(hold, {0.17f, -0.31f, -0.46f}));
         // blood on the blade after it has been used
         if (cfg_.blood && knifeBlood_ > 0.0f) {
             auto smear = [&](float y, float z, float h, float len, Float3 col) {
@@ -1010,17 +1130,20 @@ void Game::DrawViewmodel(render::IRenderer& r) {
                    rh(-0.022f, y - 0.005f, -0.002f - back), 0.0182f);
         }
         finger(rh(0.010f, -0.006f, -0.046f), rh(-0.020f, 0.000f, -0.028f), rh(-0.025f, 0.000f, 0.000f), rh(-0.022f, -0.002f, 0.024f), 0.021f);  // thumb
-        arm(rh(0.018f, -0.050f, -0.048f), {0.13f + 0.02f * boltHand, -0.27f, -0.50f});
+        arm(rh(0.018f, -0.050f, -0.048f), gm::TransformPoint(hold, {0.13f + 0.02f * boltHand, -0.27f, -0.50f}));
 
         // left hand: under the handguard (cupping the grip for pistols), travels for reload and pump
         const bool pistol = st.slot == 1;
         const Float3 home = pistol ? Float3{-0.012f, -0.062f, -0.006f} : Float3{0.0f, mi.foreBottom - 0.016f, mi.foreZ + pumpZ};
-        const Float3 magAt{mi.magPos.x + magOff.x, mi.magPos.y - 0.055f + magOff.y, mi.magPos.z + magOff.z};
+        const Float3 magAt{mi.magPos.x + magOff.x, mi.magPos.y + (topMag ? 0.028f : -0.055f) + magOff.y, mi.magPos.z + magOff.z};
         const Float3 port = hasMag ? magAt : Float3{-0.005f, -0.050f + 0.030f * shell, 0.07f};
         const Float3 rack{-0.035f, 0.070f, (pistol ? -0.030f : 0.070f) - slide};
         Float3 lh = Lerp3(home, port, toMag);
         lh = Lerp3(lh, rack, toRack);
         const float away = std::max(toMag, toRack);
+        // while the gun is turned over, the left hand lets go and waits below until the magazine check
+        const float leave = lookW * (1.0f - seg(lookT, 0.72f, 0.80f));
+        if (leave > 0.0f) lh = Lerp3(lh, gm::TransformPoint(unturn, {-0.26f, -0.44f, 0.42f}), leave);
         auto L = [&](float x, float y, float z) { return Float3{lh.x + x, lh.y + y, lh.z + z}; };
         if (pistol && away < 0.3f) {  // two handed hold: fingers wrapped over the right hand
             box(L(-0.022f, 0.004f, -0.010f), {0.030f, 0.072f, 0.055f}, glove);
@@ -1037,7 +1160,10 @@ void Game::DrawViewmodel(render::IRenderer& r) {
             }
             finger(L(-0.026f, 0.000f, -0.028f), L(-0.040f, 0.022f, -0.006f), L(-0.038f, 0.036f, 0.020f), L(-0.032f, 0.042f, 0.040f), 0.021f);
         }
-        arm(L(-0.030f, -0.020f, -0.040f), L(-0.19f, -0.25f, -0.52f));
+        // reaching over the gun for a top magazine, the elbow stays down
+        Float3 elbow = topMag ? Lerp3(L(-0.19f, -0.25f, -0.52f), {-0.34f, -0.30f, -0.42f}, away) : L(-0.19f, -0.25f, -0.52f);
+        if (pistol) elbow = Lerp3(elbow, L(-0.20f, -0.42f, -0.10f), toRack);  // from below, not past the lens
+        arm(L(-0.030f, -0.020f, -0.040f), gm::TransformPoint(hold, elbow));
         if (reloading_ && !hasMag && shell > 0.1f) box(L(0.006f, 0.030f, 0.010f), {0.022f, 0.022f, 0.062f}, {0.55f, 0.10f, 0.08f});  // a shell
     }
 

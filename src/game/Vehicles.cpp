@@ -13,6 +13,7 @@ constexpr float kPi = 3.14159265f;
 enum Mat { kPaint = 0, kMetal = 1, kRed = 2, kRubber = 3, kGlass = 4, kLamp = 5, kAmber = 6, kCabinGlass = kVehicleGlass };
 // inside the cab (shaded and coloured by the shader)
 enum Trim { kLining = 8, kChrome = 9, kNeedle = 10, kPlastic = 11, kDial = 12, kScreen = 13, kStitch = 14, kFabric = 15 };
+constexpr int kShut = kVehicleShut;  // the gap between two panels
 
 Float3 Sub(const Float3& a, const Float3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 Float3 Add(const Float3& a, const Float3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -356,6 +357,8 @@ void Seat(Mesh& m, float x) {
     for (float s : {-1.0f, 1.0f}) m.Box(x + s * 0.205f, 0.625f, 0.07f, 0.045f, 0.040f, 0.22f, 0.028f, kPlastic);
     m.Box(x, 0.634f, 0.075f, 0.11f, 0.006f, 0.19f, 0.0f, kFabric);
     for (float s : {-1.0f, 1.0f}) m.Box(x + s * 0.12f, 0.640f, 0.075f, 0.004f, 0.003f, 0.19f, 0.0f, kStitch);
+    for (float z : {-0.04f, 0.04f, 0.12f, 0.20f}) m.Box(x, 0.6405f, z, 0.105f, 0.0025f, 0.004f, 0.0f, kPlastic);  // quilting
+    for (float s : {-1.0f, 1.0f}) m.Rod({x + s * 0.166f, 0.662f, -0.14f}, {x + s * 0.166f, 0.662f, 0.29f}, 0.0045f, kStitch, 4);  // piping
     // back and head restraint, leaning
     const size_t from = m.v.size();
     m.Box(Float3{x - 0.205f, 0.61f, -0.235f}, Float3{x + 0.205f, 1.14f, -0.115f}, 0.05f, kFabric);
@@ -363,7 +366,10 @@ void Seat(Mesh& m, float x) {
         m.Box(x + s * 0.195f, 0.86f, -0.130f, 0.042f, 0.23f, 0.050f, 0.028f, kPlastic);
         m.Box(x + s * 0.11f, 0.88f, -0.111f, 0.004f, 0.19f, 0.003f, 0.0f, kStitch);
         m.Rod({x + s * 0.06f, 1.12f, -0.175f}, {x + s * 0.06f, 1.21f, -0.175f}, 0.010f, kChrome, 6);
+        m.Rod({x + s * 0.155f, 0.66f, -0.108f}, {x + s * 0.155f, 1.10f, -0.108f}, 0.0045f, kStitch, 4);
     }
+    for (float y : {0.74f, 0.83f, 0.92f, 1.01f}) m.Box(x, y, -0.113f, 0.140f, 0.005f, 0.0035f, 0.0f, kPlastic);
+    m.Box(x, 1.265f, -0.127f, 0.034f, 0.014f, 0.004f, 0.0f, kChrome);  // badge on the head restraint
     m.Box(Float3{x - 0.115f, 1.18f, -0.23f}, Float3{x + 0.115f, 1.34f, -0.13f}, 0.045f, kFabric);
     Lean(m, from, 0.62f, -0.17f, 0.17f);
     // runners and the buckle
@@ -400,6 +406,19 @@ void CarCabin(Mesh& m, const CarShape& c) {
             m.Box(s * (half(z) - 0.020f), 0.83f, z + 0.15f, 0.016f, 0.012f, 0.050f, 0.008f, kChrome);
             m.Box(s * (half(z) - 0.030f), 0.52f, z, 0.030f, 0.045f, 0.17f, 0.012f, kPlastic);
         }
+        // loudspeaker low at the front of the door, a grab handle and a coat hook up by the roof
+        m.Rod({s * (half(0.42f) - 0.002f), 0.55f, 0.43f}, {s * (half(0.42f) - 0.016f), 0.55f, 0.43f}, 0.075f, kChrome, 16);
+        m.Rod({s * (half(0.42f) - 0.002f), 0.55f, 0.43f}, {s * (half(0.42f) - 0.019f), 0.55f, 0.43f}, 0.062f, kDial, 16);
+        for (float r : {0.044f, 0.024f}) {
+            const float gx = s * (half(0.42f) - 0.021f);
+            m.Box(gx, 0.55f + r * 0.5f, 0.43f, 0.002f, 0.003f, r, 0.0f, kChrome);
+            m.Box(gx, 0.55f - r * 0.5f, 0.43f, 0.002f, 0.003f, r, 0.0f, kChrome);
+        }
+        {
+            const float gz = -0.55f, gx = s * (c.width(gz) - 0.27f), gy = c.roof(gz) - 0.06f;
+            m.Rod({gx, gy, gz - 0.09f}, {gx, gy, gz + 0.09f}, 0.012f, kPlastic, 6);
+            for (float d : {-0.09f, 0.09f}) m.Rod({gx, gy, gz + d}, {gx + s * 0.03f, gy + 0.035f, gz + d}, 0.010f, kPlastic, 5);
+        }
         // seat belt from the middle pillar down to the buckle
         const float bx = s * (half(c.pillar) - 0.02f);
         m.Rod({bx, c.belt(c.pillar) + 0.20f, c.pillar + 0.01f}, {s * 0.57f, 0.90f, -0.22f}, 0.011f, kPlastic, 4);
@@ -421,6 +440,12 @@ void CarCabin(Mesh& m, const CarShape& c) {
         for (float x : {-0.20f, 0.20f}) m.Box(x, 0.88f, -0.966f, 0.004f, 0.19f, 0.003f, 0.0f, kStitch);
         Lean(m, from, 0.70f, -1.02f, 0.20f);
     }
+
+    // what the owner left behind: a folded jacket and yesterday's paper
+    m.Box(Float3{0.22f, 0.715f, -0.90f}, Float3{0.62f, 0.775f, -0.62f}, 0.028f, kLining);
+    m.Box(Float3{0.27f, 0.765f, -0.87f}, Float3{0.52f, 0.805f, -0.68f}, 0.018f, kLining);
+    m.Box(-0.38f, 0.724f, -0.74f, 0.15f, 0.004f, 0.105f, 0.0f, kStitch);
+    for (float z : {-0.80f, -0.755f, -0.71f, -0.68f}) m.Box(-0.38f, 0.7285f, z, 0.12f, 0.0008f, 0.007f, 0.0f, kDial);
 
     // parcel shelf with loudspeakers (saloon), or the boot with its cover (hatchback)
     const bool hatch = c.cabinRear < -1.8f;
@@ -448,6 +473,18 @@ void CarCabin(Mesh& m, const CarShape& c) {
         for (float y : {-0.014f, 0.0f, 0.014f}) m.Box(x, dashTop - 0.060f + y, 0.490f, 0.056f, 0.0035f, 0.003f, 0.0f, kChrome);
     }
     m.Box(0.45f, dashTop - 0.20f, 0.555f, 0.17f, 0.004f, 0.046f, 0.0f, kChrome);
+    m.Box(0.36f, dashTop - 0.135f, 0.498f, 0.40f, 0.022f, 0.003f, 0.0f, kFabric);  // leather insert before the passenger
+    for (float x = -0.02f; x < 0.75f; x += 0.055f) m.Box(x, dashTop - 0.135f, 0.4945f, 0.0025f, 0.016f, 0.001f, 0.0f, kStitch);
+    m.Box(0.36f, dashTop - 0.163f, 0.497f, 0.40f, 0.0028f, 0.003f, 0.0f, kScreen);  // a strip of ambient light
+    for (float s : {-1.0f, 1.0f}) {
+        const float x = s * (dw - 0.085f), y = dashTop - 0.065f;
+        m.Rod({x, y, 0.500f}, {x, y, 0.482f}, 0.044f, kChrome, 14);
+        m.Rod({x, y, 0.488f}, {x, y, 0.478f}, 0.034f, kDial, 14);
+        m.Box(x, y, 0.475f, 0.032f, 0.004f, 0.002f, 0.0f, kChrome);
+    }
+    // sunglasses lying on top of the dash
+    for (float x : {0.34f, 0.44f}) m.Box(x, dashTop + 0.012f, 0.60f, 0.040f, 0.008f, 0.024f, 0.007f, kDial);
+    m.Box(0.39f, dashTop + 0.018f, 0.60f, 0.018f, 0.004f, 0.004f, 0.0f, kChrome);
     // instrument hood with two dials in front of the driver
     constexpr float kWheelSide = -0.39f;
     m.Box(Float3{kWheelSide - 0.20f, dashTop - 0.02f, 0.47f}, Float3{kWheelSide + 0.20f, dashTop + 0.075f, 0.62f}, 0.045f, kPlastic);
@@ -457,7 +494,12 @@ void CarCabin(Mesh& m, const CarShape& c) {
         m.Rod({x, y, 0.470f}, {x, y, 0.458f}, 0.045f, kDial, 16);
         const float a = s < 0.0f ? 2.3f : 1.1f;
         m.Rod({x, y, 0.455f}, {x + std::cos(a) * 0.036f, y + std::sin(a) * 0.036f, 0.455f}, 0.004f, kNeedle, 4);
+        for (int k = 0; k < 7; ++k) {  // scale marks
+            const float t = -0.6f + 0.72f * static_cast<float>(k);
+            m.Box(x + std::cos(t) * 0.034f, y + std::sin(t) * 0.034f, 0.4565f, 0.003f, 0.003f, 0.001f, 0.0f, kStitch);
+        }
     }
+    m.Box(kWheelSide, dashTop + 0.022f, 0.466f, 0.022f, 0.030f, 0.003f, 0.0f, kScreen);
     // centre screen and the climate knobs under it
     m.Box(0.0f, dashTop + 0.035f, 0.515f, 0.135f, 0.080f, 0.018f, 0.012f, kPlastic);
     m.Box(0.0f, dashTop + 0.038f, 0.496f, 0.120f, 0.064f, 0.003f, 0.0f, kScreen);
@@ -471,6 +513,10 @@ void CarCabin(Mesh& m, const CarShape& c) {
     }
     m.Box(hub.x, hub.y, hub.z + 0.008f, 0.062f, 0.045f, 0.028f, 0.025f, kPlastic);
     m.Rod({hub.x, hub.y, hub.z - 0.022f}, {hub.x, hub.y, hub.z - 0.032f}, 0.018f, kChrome, 12);
+    for (float s : {-1.0f, 1.0f}) {
+        for (float d : {0.085f, 0.115f}) m.Box(hub.x + s * d, hub.y + 0.008f, hub.z - 0.018f, 0.009f, 0.009f, 0.004f, 0.002f, kDial);
+        m.Box(hub.x + s * 0.105f, hub.y + 0.035f, hub.z + 0.035f, 0.022f, 0.050f, 0.006f, 0.004f, kChrome);
+    }
     m.Rod(hub, {kWheelSide, dashTop - 0.20f, 0.60f}, 0.030f, kPlastic, 8);
     for (float s : {-1.0f, 1.0f}) m.Rod({kWheelSide, 0.87f, 0.46f}, {kWheelSide + s * 0.17f, 0.88f, 0.44f}, 0.010f, kPlastic, 5);
     for (float x : {-0.52f, -0.40f, -0.27f}) m.Box(x, 0.53f, front - 0.09f, 0.035f, 0.055f, 0.008f, 0.0f, kChrome);
@@ -485,11 +531,30 @@ void CarCabin(Mesh& m, const CarShape& c) {
         m.Rod({-0.05f, 0.595f, z}, {-0.05f, 0.608f, z}, 0.038f, kChrome, 12);
         m.Rod({-0.05f, 0.596f, z}, {-0.05f, 0.610f, z}, 0.030f, kDial, 12);
     }
+    // a paper coffee cup in the front holder, a phone by the selector and the key with its fob
+    m.Rod({-0.05f, 0.60f, 0.07f}, {-0.05f, 0.70f, 0.07f}, 0.030f, kStitch, 12);
+    m.Rod({-0.05f, 0.63f, 0.07f}, {-0.05f, 0.672f, 0.07f}, 0.032f, kPlastic, 12);
+    m.Rod({-0.05f, 0.70f, 0.07f}, {-0.05f, 0.715f, 0.07f}, 0.033f, kDial, 12);
+    m.Box(0.055f, 0.608f, 0.16f, 0.036f, 0.006f, 0.072f, 0.004f, kDial);
+    m.Box(0.055f, 0.6148f, 0.16f, 0.031f, 0.001f, 0.064f, 0.0f, kScreen);
+    m.Box(0.04f, 0.607f, 0.37f, 0.018f, 0.007f, 0.028f, 0.006f, kDial);
+    m.Rod({0.04f, 0.61f, 0.40f}, {0.07f, 0.61f, 0.43f}, 0.004f, kChrome, 4);
     // rear view mirror and sun visors
     const float mz = c.frontGlass0 + 0.09f, top = c.roof(mz) - 0.015f;
     m.Rod({0.0f, top, mz - 0.03f}, {0.0f, top - 0.085f, mz}, 0.008f, kPlastic, 6);
     m.Box(0.0f, top - 0.10f, mz, 0.115f, 0.036f, 0.016f, 0.012f, kPlastic);
     m.Box(0.0f, top - 0.10f, mz - 0.018f, 0.100f, 0.027f, 0.003f, 0.0f, kChrome);
+    {   // the little tree on its string
+        const float y = top - 0.135f, z = mz - 0.022f;
+        m.Rod({0.035f, y, z}, {0.035f, y - 0.055f, z}, 0.0018f, kStitch, 3);
+        for (int k = 0; k < 4; ++k) {
+            const float t = static_cast<float>(k);
+            m.Box(0.035f, y - 0.062f - 0.017f * t, z, 0.012f + 0.007f * t, 0.009f, 0.0022f, 0.0f, kNeedle);
+        }
+        m.Box(0.035f, y - 0.130f, z, 0.005f, 0.009f, 0.0022f, 0.0f, kStitch);
+    }
+    m.Box(0.0f, c.roof(-0.25f) - 0.010f, -0.25f, 0.085f, 0.009f, 0.050f, 0.006f, kPlastic);  // dome light
+    m.Box(0.0f, c.roof(-0.25f) - 0.021f, -0.25f, 0.060f, 0.003f, 0.032f, 0.0f, kLamp);
     const float vz = c.frontGlass0 - 0.06f;
     for (float x : {-0.34f, 0.34f}) m.Box(x, c.roof(vz) - 0.005f, vz, 0.20f, 0.010f, 0.08f, 0.0f, kLining);
 }
@@ -563,9 +628,9 @@ void BuildCar(Mesh& m, const CarShape& c) {
             return s;
         },
         [&](size_t j, float z) {
-            if (j == 0) return static_cast<int>(z > c.side0 - 0.08f && z < c.side1 + 0.08f ? kRubber : kPaint);  // window seal
+            if (j == 0) return static_cast<int>(kPaint);  // the waist under the glass
             if (j == 1) {
-                if (std::fabs(z - c.pillar) < 0.05f) return static_cast<int>(kRubber);
+                if (std::fabs(z - c.pillar) < 0.05f) return static_cast<int>(kPaint);  // body coloured middle pillar
                 return static_cast<int>(z > c.side0 && z < c.side1 ? kCabinGlass : kPaint);
             }
             if (j == 2) return static_cast<int>(kPaint);  // roof rail and pillars
@@ -591,14 +656,14 @@ void BuildCar(Mesh& m, const CarShape& c) {
             for (int i = 0; i <= 8; ++i) {
                 const float z = z0 + (z1 - z0) * static_cast<float>(i) / 8.0f;
                 const Float3 p = deck(z, side * edge(z));
-                if (i > 0) m.Rod(prev, p, 0.0055f, kRubber, 4);
+                if (i > 0) m.Rod(prev, p, 0.003f, kShut, 4);
                 prev = p;
             }
         }
         Float3 prev{};
         for (int i = 0; i <= 12; ++i) {
             const Float3 p = deck(zFar, edge(zFar) * (static_cast<float>(i) / 6.0f - 1.0f));
-            if (i > 0) m.Rod(prev, p, 0.0055f, kRubber, 4);
+            if (i > 0) m.Rod(prev, p, 0.003f, kShut, 4);
             prev = p;
         }
     };
@@ -643,7 +708,8 @@ void BuildCar(Mesh& m, const CarShape& c) {
             }
         }
         // sill cladding between the wheels, fuel flap, side repeater
-        m.Box(side * 0.905f, 0.345f, 0.0f, 0.018f, 0.050f, 0.93f, 0.014f, kRubber);
+        m.Box(side * 0.905f, 0.345f, 0.0f, 0.018f, 0.050f, 0.93f, 0.014f, kPaint);
+        m.Box(side * 0.925f, 0.372f, 0.0f, 0.003f, 0.007f, 0.90f, 0.0f, kMetal);
         if (side > 0.0f) {  // fuel flap: a painted disc in a dark seam
             m.Rod({c.width(-1.55f) - 0.02f, 0.80f, -1.55f}, {c.width(-1.55f) + 0.019f, 0.80f, -1.55f}, 0.064f, kRubber, 14);
             m.Rod({c.width(-1.55f) - 0.02f, 0.80f, -1.55f}, {c.width(-1.55f) + 0.023f, 0.80f, -1.55f}, 0.054f, kPaint, 14);
@@ -662,7 +728,7 @@ void BuildCar(Mesh& m, const CarShape& c) {
                 const float y = low + (up - low) * static_cast<float>(i) / 7.0f;
                 const float x = y <= shoulder(z) ? surface(z, y) : c.width(z) - 0.018f - 0.057f * Clamp01((y - shoulder(z)) / (up - shoulder(z) + 0.01f));
                 const Float3 p{side * (x + 0.001f), y, z};
-                if (i > 0) m.Rod(prev, p, 0.0055f, kRubber, 4);
+                if (i > 0) m.Rod(prev, p, 0.0026f, kShut, 4);
                 prev = p;
             }
         }

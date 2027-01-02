@@ -176,8 +176,8 @@ void OuterWalls(Builder& b) {
     const Side north{true, 30.0f, -1.0f}, south{true, -30.0f, 1.0f}, west{false, -40.0f, 1.0f}, east{false, 40.0f, -1.0f};
     Windows(b, north, -36.0f, 9);
     Windows(b, south, -36.0f, 9);
-    Windows(b, west, -24.0f, 6);
-    Windows(b, east, -24.0f, 6);
+    Windows(b, west, -24.0f, 5);  // the sixth bay on each side carries the site letter
+    Windows(b, east, -24.0f, 5);
 
     for (const Side& w : {north, south}) {
         for (float u : {-35.4f, -19.4f, -3.4f, 12.6f, 28.6f}) DrainPipe(b, w, u);
@@ -569,6 +569,91 @@ void Props(Builder& b) {
     b.Deco(-32.6f, 1.25f, 11.88f, -31.7f, 1.50f, 11.96f, tarp, render::kSurfCloth);
 }
 
+// A rail mounted yard crane working the container row behind the east wall: two rails, wheeled bogies,
+// four box legs, a pair of girders with walkways, the trolley with its cab and a container on the cables.
+void GantryCrane(Builder& b) {
+    const Float3 paint{0.86f, 0.52f, 0.07f}, paintDark{0.55f, 0.33f, 0.06f}, house{0.70f, 0.71f, 0.70f};
+    const Float3 glass{0.10f, 0.16f, 0.22f}, box{0.16f, 0.30f, 0.50f};
+    constexpr int P = render::kSurfPaint;
+    const float rails[2] = {43.9f, 55.6f}, frames[2] = {-6.0f, 6.0f};
+    for (float x : rails) {
+        b.Deco(x - 0.6f, 0.0f, -32.0f, x + 0.6f, 0.05f, 32.0f, kConcrete, render::kSurfConcrete);
+        b.Deco(x - 0.07f, 0.05f, -32.0f, x + 0.07f, 0.17f, 32.0f, kSteel, P);
+        for (float zc : frames) {
+            b.Deco(x - 0.34f, 0.72f, zc - 1.9f, x + 0.34f, 1.22f, zc + 1.9f, paint, P);
+            b.Deco(x - 0.20f, 1.22f, zc - 0.8f, x + 0.20f, 1.55f, zc + 0.8f, kSteel, P);
+            for (float o : {-1.5f, -0.75f, 0.75f, 1.5f}) {
+                b.Cyl(0, x - 0.24f, 0.17f, zc + o - 0.34f, x + 0.24f, 0.85f, zc + o + 0.34f, kBlack, 0.05f, 0.0f, 1.0f, P);
+                b.Cyl(0, x - 0.37f, 0.43f, zc + o - 0.08f, x + 0.37f, 0.59f, zc + o + 0.08f, kZinc, 0.02f, 0.0f, 1.0f, P);
+            }
+            for (float end : {-2.05f, 1.9f}) b.Deco(x - 0.20f, 0.45f, zc + end, x + 0.20f, 0.75f, zc + end + 0.15f, kBlack, P);
+            // the leg, with flange plates where its sections are bolted together
+            b.Deco(x - 0.42f, 1.55f, zc - 0.50f, x + 0.42f, 19.4f, zc + 0.50f, paint, P);
+            for (float y : {6.5f, 11.0f, 15.5f}) b.Deco(x - 0.47f, y, zc - 0.55f, x + 0.47f, y + 0.14f, zc + 0.55f, paintDark, P);
+            for (int i = 0; i < 6; ++i) {  // hazard bands at the foot
+                const float y = 1.65f + 0.26f * static_cast<float>(i);
+                b.Deco(x - 0.435f, y, zc - 0.515f, x + 0.435f, y + 0.26f, zc + 0.515f, i % 2 ? paint : kBlack, P);
+            }
+            b.Deco(x - 0.08f, 21.0f, zc - 0.08f, x + 0.08f, 21.9f, zc + 0.08f, kSteel, P);
+            b.Deco(x - 0.13f, 21.9f, zc - 0.13f, x + 0.13f, 22.12f, zc + 0.13f, {0.85f, 0.08f, 0.05f}, P);
+        }
+        b.Deco(x - 0.28f, 2.9f, frames[0] + 0.5f, x + 0.28f, 3.6f, frames[1] - 0.5f, paint, P);   // sill beam
+        b.Deco(x - 0.22f, 18.3f, frames[0] + 0.5f, x + 0.22f, 18.9f, frames[1] - 0.5f, paint, P);  // head tie
+    }
+    // the girders, each with a walkway and a handrail on its outer side
+    for (float zc : frames) {
+        const float out = zc < 0.0f ? -1.0f : 1.0f;
+        b.Deco(41.9f, 19.4f, zc - 0.38f, 58.6f, 20.85f, zc + 0.38f, paint, P);
+        b.Deco(41.9f, 20.85f, zc - 0.10f, 58.6f, 20.97f, zc + 0.10f, kSteel, P);  // trolley rail
+        const float a = zc + out * 0.38f, c = zc + out * 1.15f;
+        b.Deco(41.9f, 19.9f, std::min(a, c), 58.6f, 19.98f, std::max(a, c), kSteel, P);
+        for (float x = 42.0f; x < 58.6f; x += 1.65f) b.Deco(x, 19.98f, c - 0.03f, x + 0.06f, 21.05f, c + 0.03f, kZinc, P);
+        for (float y : {20.5f, 21.0f}) b.Deco(41.9f, y, c - 0.03f, 58.6f, y + 0.05f, c + 0.03f, kZinc, P);
+        for (float x : {41.75f, 58.6f}) b.Deco(x, 19.35f, zc - 0.42f, x + 0.15f, 21.0f, zc + 0.42f, kBlack, P);
+    }
+    for (float x : {42.2f, 58.0f}) b.Deco(x, 19.5f, frames[0] + 0.38f, x + 0.35f, 20.4f, frames[1] - 0.38f, paint, P);
+    // trolley: frame, machinery house with vents, rope drums
+    for (float x : {48.5f, 51.1f}) {
+        b.Deco(x, 20.97f, -6.5f, x + 0.4f, 21.45f, 6.5f, kSteel, P);
+        for (float zc : frames) b.Cyl(2, x - 0.05f, 20.97f, zc - 0.22f, x + 0.45f, 21.47f, zc + 0.22f, kBlack, 0.03f, 0.0f, 1.0f, P);
+    }
+    b.Deco(48.5f, 21.45f, -3.4f, 51.5f, 21.6f, 3.4f, kSteel, P);
+    b.Deco(48.8f, 21.6f, -3.1f, 51.2f, 23.2f, 0.6f, house, P);
+    b.Deco(48.7f, 23.2f, -3.2f, 51.3f, 23.34f, 0.7f, kSteel, P);
+    for (int i = 0; i < 5; ++i) {
+        const float y = 22.0f + 0.18f * static_cast<float>(i);
+        b.Deco(48.77f, y, -2.7f, 48.8f, y + 0.07f, -1.5f, kDarkTone, P);
+        b.Deco(48.77f, y, -1.1f, 48.8f, y + 0.07f, 0.1f, kDarkTone, P);
+    }
+    for (float z : {1.4f, 2.5f}) {
+        b.Cyl(0, 49.1f, 21.65f, z - 0.45f, 50.9f, 22.55f, z + 0.45f, kDarkTone, 0.04f, 0.0f, 1.0f, P);
+        for (float x : {49.0f, 50.9f}) b.Cyl(0, x, 21.58f, z - 0.52f, x + 0.1f, 22.62f, z + 0.52f, paint, 0.02f, 0.0f, 1.0f, P);
+    }
+    // the operator's cab hangs in front of the trolley, glazed all round
+    for (float z : {-0.9f, 0.9f}) b.Deco(52.3f, 19.2f, z - 0.06f, 52.42f, 21.3f, z + 0.06f, kSteel, P);
+    b.Deco(51.5f, 21.3f, -1.0f, 52.5f, 21.42f, 1.0f, kSteel, P);
+    b.Deco(51.7f, 17.0f, -1.15f, 53.5f, 17.75f, 1.15f, paint, P);
+    b.Deco(51.74f, 17.75f, -1.11f, 53.46f, 18.9f, 1.11f, glass, render::kSurfGlass);
+    for (float x : {51.7f, 52.57f, 53.44f})
+        for (float z : {-1.15f, 1.09f}) b.Deco(x, 17.75f, z, x + 0.06f, 18.9f, z + 0.06f, house, P);
+    b.Deco(51.65f, 18.9f, -1.2f, 53.55f, 19.2f, 1.2f, house, P);
+    // ropes, spreader and the container being carried
+    for (float x : {49.2f, 50.74f})
+        for (float z : {-2.3f, 2.24f}) b.Deco(x, 12.35f, z, x + 0.06f, 20.97f, z + 0.06f, kBlack, P);
+    b.Deco(49.0f, 12.05f, -2.6f, 51.0f, 12.4f, -2.0f, paint, P);
+    b.Deco(49.0f, 12.05f, 2.0f, 51.0f, 12.4f, 2.6f, paint, P);
+    b.Deco(49.8f, 11.9f, -2.0f, 50.2f, 12.2f, 2.0f, paint, P);
+    b.Deco(48.75f, 11.72f, -3.02f, 51.25f, 11.9f, 3.02f, paintDark, P);
+    b.Deco(48.78f, 9.12f, -3.0f, 51.22f, 11.72f, 3.0f, box, render::kSurfRibbed);
+    for (float x : {48.75f, 51.13f})
+        for (float z : {-3.02f, 2.90f}) b.Deco(x, 9.08f, z, x + 0.12f, 11.75f, z + 0.12f, kSteel, P);
+    for (float y : {9.08f, 11.6f}) b.Deco(48.75f, y, -3.02f, 51.25f, y + 0.14f, 3.02f, kSteel, P);
+    // ladder up one leg
+    for (float z : {5.72f, 6.22f}) b.Deco(56.1f, 1.6f, z, 56.16f, 19.9f, z + 0.06f, kZinc, P);
+    for (float y = 1.9f; y < 19.8f; y += 0.42f) b.Deco(56.11f, y, 5.75f, 56.15f, y + 0.04f, 6.25f, kZinc, P);
+    for (float y : {3.4f, 8.0f, 12.6f, 17.2f}) b.Deco(56.0f, y, 5.9f, 56.12f, y + 0.08f, 6.1f, kSteel, P);
+}
+
 // The town behind the walls.
 void Backdrop(Builder& b, Rng& rng) {
     const Float3 facade[5] = {{0.62f, 0.54f, 0.46f}, {0.46f, 0.49f, 0.55f}, {0.56f, 0.38f, 0.30f}, {0.66f, 0.62f, 0.52f}, {0.40f, 0.44f, 0.44f}};
@@ -932,6 +1017,7 @@ void DressYard(Map& m) {
     Grates(b);
     Fittings(b);
     Backdrop(b, rng);
+    GantryCrane(b);
     Classify(m);
 }
 

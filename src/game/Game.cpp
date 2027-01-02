@@ -210,8 +210,16 @@ void Game::AttachRenderer(render::IRenderer& r, const AssetLoader& load) {
 
         // sight line and handguard position, read from the geometry
         float topY = -1e9f, topZ = 0.0f, minY = 1e9f;
+        mi.maxY = -1e9f;
+        mi.minZ = 1e9f;
+        mi.maxZ = -1e9f;
+        mi.halfW = 0.0f;
         for (const render::MeshVertex& v : wm.vertices) {
             minY = std::min(minY, v.p[1]);
+            mi.maxY = std::max(mi.maxY, v.p[1]);
+            mi.minZ = std::min(mi.minZ, v.p[2]);
+            mi.maxZ = std::max(mi.maxZ, v.p[2]);
+            mi.halfW = std::max(mi.halfW, std::fabs(v.p[0]));
             if (v.p[2] > -0.10f && v.p[2] < 0.22f && v.p[1] > topY) {
                 topY = v.p[1];
                 topZ = v.p[2];
@@ -408,11 +416,26 @@ void Game::Select(int slot) {
     cur_ = slot;
     reloading_ = false;
     switchAnim_ = 1.0f;
+    drawFast_ = false;
+    inspecting_ = false;
+    inspectW_ = 0.0f;
     fireBuf_ = 0;
     fireCd_ = std::max(fireCd_, 0.30f);
     adsToggle_ = false;
     Emit(Snd::Draw, 0.8f);
 }
+
+float Game::DrawTime(const WeaponStats& st) {
+    if (st.melee) return 0.65f;
+    if (st.slot == 1) return 0.58f;
+    const std::string_view id = st.id;
+    const int i = static_cast<int>(&st - kWeaponStats);
+    if (id == "longbow" || id == "osprey" || i == 23) return 0.95f;  // heavy
+    if (i <= 10) return 0.66f;                                        // submachine guns
+    return 0.76f;
+}
+
+float Game::InspectTime(const WeaponStats& st) { return st.melee ? 3.2f : (st.slot == 1 ? 3.0f : 3.6f); }
 
 void Game::StartReload() {
     WeaponInstance& w = slots_[cur_];
@@ -2294,7 +2317,7 @@ void Game::Update(float dt, InputState& in) {
             pitch_ = -0.04f;
         }
         if (in.tap) HandlePauseTap(in.tapX, in.tapY);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = in.inspectEdge = false;
         in.selectEdge = -1;
         return;
     }
@@ -2307,7 +2330,7 @@ void Game::Update(float dt, InputState& in) {
     kickZ_ = std::max(0.0f, kickZ_ - dt * 7.0f);
     UpdateMelee(dt);
     // the knife takes longer to draw: it is flipped open on the way up
-    switchAnim_ = std::max(0.0f, switchAnim_ - dt * (slots_[cur_].st && slots_[cur_].st->melee ? 1.55f : 3.0f));
+    if (slots_[cur_].st) switchAnim_ = std::max(0.0f, switchAnim_ - dt / DrawTime(*slots_[cur_].st) * (drawFast_ ? 4.0f : 1.0f));
     fireCd_ = fireCd_ > 0.0f ? fireCd_ - dt : 0.0f;  // keeps this frame's overshoot for Fire()
     sinceShot_ += dt;
     if (sinceShot_ > 0.30f) recoilShots_ = 0;
@@ -2369,9 +2392,11 @@ void Game::Update(float dt, InputState& in) {
         velX_ = velZ_ = 0;
         adsT_ = std::max(0.0f, adsT_ - dt * 4.0f);
         scoped_ = 0;
+        inspecting_ = false;
+        inspectW_ = 0.0f;
         UpdateCamera(dt, 0.0f);
         if (deadT_ > 2.5f) Respawn();
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = in.inspectEdge = false;
         in.selectEdge = -1;
         return;
     }
@@ -2381,7 +2406,7 @@ void Game::Update(float dt, InputState& in) {
     if (in.tap && menuOpen_) HandleMenuTap(in.tapX, in.tapY);
     if (menuOpen_) {
         in.moveX = in.moveZ = 0;
-        in.fireHeld = in.fireEdge = in.reloadEdge = in.useEdge = in.jumpHeld = in.aimHeld = in.aimEdge = false;
+        in.fireHeld = in.fireEdge = in.reloadEdge = in.useEdge = in.jumpHeld = in.aimHeld = in.aimEdge = in.inspectEdge = false;
         in.selectEdge = -1;
     }
 
@@ -2566,6 +2591,27 @@ void Game::Update(float dt, InputState& in) {
     if (in.reloadEdge) StartReload();
     if (reloading_ && (reloadT_ -= dt) <= 0.0f) FinishReload();
 
+    // ---- draw flourish and inspect: anything else the hands are needed for ends them ----
+    {
+        const WeaponStats& held = *slots_[cur_].st;
+        const bool busy = in.fireHeld || in.fireEdge || aimWant || reloading_ || sprintT_ > 0.35f || in.grenadeEdge || dragging_ >= 0;
+        if (switchAnim_ > 0.0f && (in.fireHeld || in.fireEdge || aimWant || reloading_)) drawFast_ = true;
+        if (in.inspectEdge && !busy && adsT_ < 0.05f) {  // pressed again: start over
+            if (!inspecting_) Emit(Snd::Draw, 0.5f);
+            inspecting_ = true;
+            inspectT_ = 0.0f;
+            drawFast_ = true;
+        }
+        if (inspecting_) {
+            if (busy) {
+                inspecting_ = false;
+            } else if ((inspectT_ += dt) >= InspectTime(held)) {
+                inspecting_ = false;
+            }
+        }
+        inspectW_ = Approach(inspectW_, inspecting_ ? 1.0f : 0.0f, dt / 0.12f);
+    }
+
     WeaponInstance& w = slots_[cur_];
     const WeaponStats& cs = *w.st;
     if (in.fireEdge) fireBuf_ = 0.15f;
@@ -2585,7 +2631,7 @@ void Game::Update(float dt, InputState& in) {
         }
     }
 
-    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
+    in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = in.inspectEdge = false;
     in.selectEdge = -1;
 }
 

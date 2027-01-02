@@ -36,6 +36,34 @@ int main(int argc, char** argv) {
         return true;
     });
     apply(g);
+    if (const char* views = std::getenv("VIEWS")) {  // free camera: "name,x,y,z,yaw,pitch;..."
+        std::string all(views);
+        size_t at = 0;
+        game::InputState in;
+        in.flyEdge = true;
+        g.Update(1.0f / 64.0f, in);
+        in.flyEdge = false;
+        while (at < all.size()) {
+            const size_t end = all.find(';', at) == std::string::npos ? all.size() : all.find(';', at);
+            char name[64];
+            float x, y, z, yaw, pitch;
+            if (std::sscanf(all.substr(at, end - at).c_str(), "%63[^,],%f,%f,%f,%f,%f", name, &x, &y, &z, &yaw, &pitch) == 6) {
+                game::Body& b = g.TestBody();
+                b.x = x; b.y = y - 1.65f; b.z = z; b.vy = 0;
+                g.TestSetView(yaw, pitch);
+                g.TestSnapEye();
+                g.Render(r, static_cast<float>(W), static_cast<float>(H));
+                std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
+                glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                std::ofstream f(out + "/" + name + ".ppm", std::ios::binary);
+                f << "P6\n" << W << " " << H << "\n255\n";
+                for (int row = H - 1; row >= 0; --row)
+                    for (int col = 0; col < W; ++col) f.write(reinterpret_cast<const char*>(&px[(static_cast<size_t>(row) * W + col) * 4]), 3);
+            }
+            at = end + 1;
+        }
+        return 0;
+    }
     struct Shot { const char* name; float x, z, yaw, pitch; };
     const Shot shots[] = {
         {"spawn", -2, -26, 0.0f, 0.0f},        {"armory", -6, -19, 0.35f, -0.08f},
@@ -254,10 +282,33 @@ int main(int argc, char** argv) {
         }
     }
     {   // viewmodel poses
-        struct VM { const char* name; const char* weapon; int ammo; float reload, shot; };
+        struct VM { const char* name; const char* weapon; int ammo; float reload, shot; float draw = -1.0f, look = -1.0f; };
         const VM vms[] = {{"vA_idle", "kodiak_7", 30, -1, -1}, {"vB_magout", "kodiak_7", 0, 0.36f, -1}, {"vC_rack", "kodiak_7", 0, 0.84f, -1},
                           {"vD_pistol", "sentinel_9", 12, -1, -1}, {"vE_bolt", "osprey", 4, -1, 0.5f}, {"vF_pump", "breaker_pump", 5, -1, 0.5f},
-                          {"vG_pistolrl", "sentinel_9", 0, 0.36f, -1}, {"vH_m4", "eagle_4", 30, -1, -1}};
+                          {"vG_pistolrl", "sentinel_9", 0, 0.36f, -1}, {"vH_m4", "eagle_4", 30, -1, -1},
+                          {"vI_wasp", "wasp_9", 30, -1, -1}, {"vJ_hornet", "hornet", 30, -1, -1}, {"vK_badger", "badger_45", 25, -1, -1},
+                          {"vL_lynx", "lynx_pdw", 50, -1, -1}, {"vM_mantis", "mantis", 30, -1, -1}, {"vN_aegis", "aegis", 30, -1, -1},
+                          {"vO_lynxrl", "lynx_pdw", 0, 0.36f, -1}, {"vQ_lynxrl2", "lynx_pdw", 0, 0.52f, -1}, {"vP_wasprl", "wasp_9", 0, 0.36f, -1},
+                          {"dA0", "kodiak_7", 30, -1, -1, 0.15f, -1.0f},
+                          {"dA1", "kodiak_7", 30, -1, -1, 0.45f, -1.0f},
+                          {"dA2", "kodiak_7", 30, -1, -1, 0.62f, -1.0f},
+                          {"dA3", "kodiak_7", 30, -1, -1, 0.85f, -1.0f},
+                          {"dB0", "sentinel_9", 12, -1, -1, 0.15f, -1.0f},
+                          {"dB1", "sentinel_9", 12, -1, -1, 0.62f, -1.0f},
+                          {"iA0", "kodiak_7", 30, -1, -1, -1.0f, 0.20f},
+                          {"iA1", "kodiak_7", 30, -1, -1, -1.0f, 0.34f},
+                          {"iA2", "kodiak_7", 30, -1, -1, -1.0f, 0.46f},
+                          {"iA3", "kodiak_7", 30, -1, -1, -1.0f, 0.60f},
+                          {"iA4", "kodiak_7", 30, -1, -1, -1.0f, 0.72f},
+                          {"iA5", "kodiak_7", 30, -1, -1, -1.0f, 0.87f},
+                          {"iB0", "sentinel_9", 12, -1, -1, -1.0f, 0.20f},
+                          {"iB1", "sentinel_9", 12, -1, -1, -1.0f, 0.45f},
+                          {"iB2", "sentinel_9", 12, -1, -1, -1.0f, 0.66f},
+                          {"iB3", "sentinel_9", 12, -1, -1, -1.0f, 0.87f},
+                          {"iK0", "combat_knife", 0, -1, -1, -1.0f, 0.20f},
+                          {"iK1", "combat_knife", 0, -1, -1, -1.0f, 0.50f},
+                          {"iK2", "combat_knife", 0, -1, -1, -1.0f, 0.75f},
+                          {"iK3", "combat_knife", 0, -1, -1, -1.0f, 0.90f}};
         for (const VM& v : vms) {
             if (!(std::getenv("SHOTS") && std::strstr(std::getenv("SHOTS"), v.name))) continue;
             game::Body& b = g.TestBody();
@@ -265,6 +316,7 @@ int main(int argc, char** argv) {
             g.TestSetView(0.0f, -0.05f);
             for (int i = 0; i < 40; ++i) { game::InputState c; g.Update(1.0f / 64.0f, c); }
             g.TestView(v.weapon, v.ammo, v.reload, v.shot);
+            g.TestAnim(v.draw, v.look);
             g.TestSnapEye();
             g.Render(r, static_cast<float>(W), static_cast<float>(H));
             std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);

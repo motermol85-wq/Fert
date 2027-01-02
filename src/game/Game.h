@@ -37,6 +37,7 @@ struct InputState {
     bool dragHeld = false;                            // DRAG held: pull the body in front of you
     bool crouchHeld = false;                          // CROUCH held (hold mode)
     bool pauseEdge = false;                           // pause button / back key
+    bool inspectEdge = false;                         // INSPECT pressed: turn the weapon over and look at it
     bool tap = false;                                 // a finger went down while a menu is open
     float tapX = 0, tapY = 0;                         // screen pixels
 };
@@ -364,6 +365,15 @@ public:
     std::vector<Pickup>& TestPickups() { return pickups_; }
     WeaponInstance& TestSlot(int i) { return slots_[i]; }
     void TestSelect(int slot) { Select(slot); fireCd_ = 0; switchAnim_ = 0; }
+    // draw01 >= 0: that far into drawing the weapon; inspect01 >= 0: that far into looking it over
+    void TestAnim(float draw01, float inspect01) {
+        switchAnim_ = draw01 >= 0.0f ? 1.0f - draw01 : 0.0f;
+        inspecting_ = inspect01 >= 0.0f;
+        inspectW_ = inspecting_ ? 1.0f : 0.0f;
+        const WeaponStats* st = slots_[cur_].st;
+        inspectT_ = inspecting_ && st ? inspect01 * InspectTime(*st) : 0.0f;
+    }
+    bool Inspecting() const { return inspecting_; }
     // poses the knife: move `kind` at time t (kind < 0: idle), how far the draw still has to go, blood on the blade
     void TestKnife(int kind, float t, float draw, float blood) {
         cur_ = 2;
@@ -435,6 +445,7 @@ private:
         float sightY = 0.06f, sightZ = 0.0f;  // iron sight line, weapon space
         float foreZ = 0.25f, foreBottom = -0.04f;
         float minY = -0.1f;
+        float maxY = 0.1f, minZ = -0.3f, maxZ = 0.6f, halfW = 0.03f;  // size, for laying it down flat
         int part[3] = {-1, -1, -1};  // magazine, slide / bolt, pump: drawn separately so they can move
         int low = -1;                 // plain version of the whole gun for other characters and the floor
         Float3 magPos{};              // centre of the magazine, weapon space
@@ -581,6 +592,8 @@ private:
     Snd PickCry(int mode);  // 0 pain/clutch, 1 death, 2 moan: scream, plea (help / no no / stop please) or yelp
     bool BotStep(Bot& b, float ang, float dist);
     void DrawViewmodel(render::IRenderer& r);
+    static float DrawTime(const WeaponStats& st);     // seconds to bring the weapon up
+    static float InspectTime(const WeaponStats& st);  // seconds of the look-over animation
 
     Settings cfg_;
     bool cfgDirty_ = false;
@@ -598,6 +611,9 @@ private:
     WeaponInstance slots_[3];
     int cur_ = 1;
     float fireCd_ = 0, fireBuf_ = 0, reloadT_ = 0, switchAnim_ = 0, kickAnim_ = 0, meleeAnim_ = 0, flash_ = 0;
+    bool drawFast_ = false;     // shooting or aiming cuts the draw flourish short
+    bool inspecting_ = false;
+    float inspectT_ = 0, inspectW_ = 0;  // seconds into the inspect, and how much of its pose shows
     float bloom_ = 0, spreadNow_ = 0, speedFrac_ = 0;
     bool reloading_ = false;
     bool reloadEmpty_ = false;

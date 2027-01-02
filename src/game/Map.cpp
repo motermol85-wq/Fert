@@ -150,12 +150,6 @@ Map BuildHarborYard() {
         stack(46.0f, 0.0f, z, 48.5f, 2.6f, z + 6.0f, stackC[i % 5]);
         stack(-48.5f, 0.0f, z + 2.0f, -46.0f, 2.6f, z + 8.0f, stackC[(i + 2) % 5]);
     }
-    // gantry crane behind the east wall
-    deco(52.0f, 0.0f, -14.0f, 53.2f, 26.0f, -12.8f, steel);
-    deco(52.0f, 0.0f, 12.8f, 53.2f, 26.0f, 14.0f, steel);
-    deco(51.0f, 26.0f, -15.0f, 54.2f, 28.0f, 15.0f, {0.75f, 0.42f, 0.14f});
-    deco(49.0f, 22.5f, -3.0f, 56.0f, 26.0f, 3.0f, {0.85f, 0.55f, 0.15f});
-
     // ---------------- spawn / midfield divider with three doorways
     const Float3 brick{0.55f, 0.30f, 0.22f};
     box(-40, -16, -24, -15, 4, brick, 0.0f, true);
@@ -178,6 +172,8 @@ Map BuildHarborYard() {
             box(tx - 2.1f, tz - 0.7f, tx + 2.1f, tz + 0.7f, 0.9f, table);
             m.boxes.back().invisible = true;
             deco(tx - 2.2f, 0.84f, tz - 0.8f, tx + 2.2f, 0.94f, tz + 0.8f, Mul(table, 1.35f));  // table top
+            deco(tx - 2.1f, 0.94f, tz - 0.72f, tx + 2.1f, 0.946f, tz + 0.72f, {0.52f, 0.50f, 0.44f});  // canvas the guns lie on
+            m.boxes.back().surface = render::kSurfCloth;
             deco(tx - 2.05f, 0.24f, tz - 0.62f, tx + 2.05f, 0.28f, tz + 0.62f, table);          // lower shelf
             for (float lx : {-2.02f, 0.0f, 1.94f})
                 for (float lz : {-0.66f, 0.58f}) deco(tx + lx, 0.0f, tz + lz, tx + lx + 0.08f, 0.84f, tz + lz + 0.08f, steel);
@@ -372,7 +368,11 @@ Map BuildHarborYard() {
     };
     auto letter = [&](char ch, float x, float zc, float dir) {  // block letter on a side wall; dir = +1 inwards from the west wall
         const float t = 0.10f;
-        auto bar = [&](float z0, float z1, float y0, float y1) { deco(x, y0, zc + z0, x + dir * t, y1, zc + z1, safety); };
+        // z0..z1 run from the reader's left to right, which is +Z on the west wall and -Z on the east one
+        auto bar = [&](float z0, float z1, float y0, float y1) {
+            deco(x, y0, zc + std::min(dir * z0, dir * z1), x + dir * t, y1, zc + std::max(dir * z0, dir * z1), safety);
+            m.boxes.back().surface = render::kSurfPaint;
+        };
         if (ch == 'A') {
             bar(-1.2f, -0.7f, 2.0f, 5.0f);
             bar(0.7f, 1.2f, 2.0f, 5.0f);
@@ -629,7 +629,7 @@ Map BuildHarborYard() {
         const float z = -24.0f + 8.0f * static_cast<float>(i);
         deco(-40.0f, 0.0f, z - 0.4f, -39.62f, 6.0f, z + 0.4f, Mul(wall, 0.86f));
         deco(39.62f, 0.0f, z - 0.4f, 40.0f, 6.0f, z + 0.4f, Mul(wall, 0.86f));
-        if (i < 6) {
+        if (i < 5) {  // the last bay carries the site letter instead of a window
             deco(-40.0f, 3.9f, z + 1.2f, -39.94f, 5.3f, z + 6.8f, {0.10f, 0.15f, 0.22f});
             deco(39.94f, 3.9f, z + 1.2f, 40.0f, 5.3f, z + 6.8f, {0.10f, 0.15f, 0.22f});
         }
@@ -745,20 +745,6 @@ Map BuildHarborYard() {
             deco(x - 0.60f, 4.93f, z - 0.15f, x - 0.07f, 4.98f, z + 0.15f, {1.0f, 0.93f, 0.72f});
         }
     }
-    {
-        // far skyline behind the walls: water tower, chimney, cranes (no collision)
-        const Float3 far{0.52f, 0.55f, 0.60f};
-        deco(-20.0f, 0.0f, 44.0f, -19.0f, 14.0f, 45.0f, far);
-        deco(-21.0f, 12.0f, 43.0f, -18.0f, 15.0f, 46.0f, Mul(far, 0.9f));
-        deco(-18.8f, 0.0f, 44.0f, -18.4f, 12.0f, 44.4f, far);
-        deco(8.0f, 0.0f, 48.0f, 10.0f, 22.0f, 50.0f, Mul(far, 0.95f));
-        deco(7.8f, 22.0f, 47.8f, 10.2f, 22.6f, 50.2f, red);
-        deco(30.0f, 0.0f, 46.0f, 31.0f, 17.0f, 47.0f, far);
-        deco(20.0f, 17.0f, 46.0f, 40.0f, 17.8f, 47.0f, far);
-        deco(-42.0f, 0.0f, 10.0f, -41.4f, 16.0f, 11.0f, far);
-        deco(-60.0f, 0.0f, 20.0f, -58.0f, 9.0f, 30.0f, Mul(far, 1.05f));
-    }
-
     // ---------------- patrol routes
     DressYard(m);
 

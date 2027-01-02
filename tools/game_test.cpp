@@ -59,7 +59,7 @@ void Run(game::Game& g, game::InputState in, float seconds) {
     for (int i = 0; i < static_cast<int>(seconds / kTick); ++i) {
         game::InputState copy = in;
         g.Update(kTick, copy);
-        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = false;
+        in.fireEdge = in.reloadEdge = in.useEdge = in.buyEdge = in.tap = in.aimEdge = in.pauseEdge = in.crouchEdge = in.grenadeEdge = in.flyEdge = in.inspectEdge = false;
         in.selectEdge = -1;
     }
 }
@@ -1093,6 +1093,43 @@ int main(int argc, char** argv) {
         CHECK(h.Bots()[0].chair > 0.99f);
         CHECK(h.Bots()[0].handsUp < 0.01f);
         CHECK(h.Bots()[0].guardStep == 0);
+    }
+
+    {  // drawing and inspecting the weapon
+        game::Game g;
+        g.TestBots().clear();
+        Teleport(g, 0.0f, -30.0f, 0.0f);
+        Run(g, {}, 1.0f);
+        game::InputState look;
+        look.inspectEdge = true;
+        g.Update(1.0f / 64.0f, look);
+        CHECK(g.Inspecting());
+        Run(g, {}, 1.0f);
+        CHECK(g.Inspecting());
+        game::InputState fire;
+        fire.fireEdge = fire.fireHeld = true;
+        const int before = g.Current().ammo;
+        g.Update(1.0f / 64.0f, fire);
+        CHECK(!g.Inspecting());  // shooting ends it at once
+        CHECK(g.Current().ammo == before - 1);
+        look.inspectEdge = true;
+        g.Update(1.0f / 64.0f, look);
+        CHECK(g.Inspecting());
+        Run(g, {}, 5.0f);
+        CHECK(!g.Inspecting());  // and it ends by itself
+        // a fresh draw does not delay the first shot by more than a third of a second
+        game::InputState knife;
+        knife.selectEdge = 2;
+        g.Update(1.0f / 64.0f, knife);
+        Run(g, {}, 1.0f);
+        game::InputState pistol;
+        pistol.selectEdge = 1;
+        g.Update(1.0f / 64.0f, pistol);
+        Run(g, {}, 0.36f);
+        const int held = g.Current().ammo;
+        fire.fireEdge = true;
+        g.Update(1.0f / 64.0f, fire);
+        CHECK(g.Current().ammo == held - 1);
     }
 
     std::printf(g_failed ? "GAME TESTS FAILED (%d)\n" : "GAME TESTS PASSED\n", g_failed);

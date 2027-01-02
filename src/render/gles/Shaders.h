@@ -299,7 +299,9 @@ void main() {
             spec = 0.12; gloss = 20.0;
         }
     } else if (uSurf == 13) {  // vehicles
-        if (vPart >= 8) {  // the cab: lining, chrome, needle, plastic, dial, screen, stitching, cloth
+        if (vPart == 16) {  // the gap between two panels: the same paint, in shade
+            albedo *= 0.42; spec = 0.10; gloss = 20.0;
+        } else if (vPart >= 8) {  // the cab: lining, chrome, needle, plastic, dial, screen, stitching, cloth
             int m = vPart - 8;
             albedo = m == 0 ? vec3(0.22, 0.20, 0.17) : (m == 1 ? vec3(0.42, 0.43, 0.45) : (m == 2 ? vec3(0.55, 0.03, 0.012)
                 : (m == 3 ? vec3(0.030, 0.030, 0.033) : (m == 4 ? vec3(0.006, 0.008, 0.011) : (m == 5 ? vec3(0.010, 0.030, 0.045)
@@ -428,7 +430,7 @@ void main() {
         float vert = 1.0 - smoothstep(0.55, 0.9, an.y);
         ao = uProbe.y * mix(1.0, mix(0.55, 1.0, smoothstep(0.0, 1.6, vWorld.y)), vert);
         ao *= mix(0.65, 1.0, smoothstep(-0.9, 0.2, n.y));
-        if (uSurf == 13 && vPart >= 8) {  // under a roof, lit through the windows
+        if (uSurf == 13 && vPart >= 8 && vPart < 16) {  // under a roof, lit through the windows
             sun *= 0.55 * cab;
             ao = (0.55 + 0.85 * cab) * uProbe.y;
         }

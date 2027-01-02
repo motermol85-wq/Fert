@@ -146,6 +146,7 @@ std::array<HudButton, kBtnCount> HudButtons(float W, float H, float scale) {
     b[11] = {Btn::Grenade, W - 0.255f * u, H - 0.77f * u, 0.058f * u * k, 0.058f * u * k, true};
     b[12] = {Btn::Fly, W - 0.86f * u, 0.09f * u, 0.045f * u, 0.045f * u, true};
     b[13] = {Btn::Drag, W - 0.63f * u, H - 0.42f * u, 0.065f * u * k, 0.065f * u * k, true};
+    b[14] = {Btn::Inspect, W - 0.43f * u, H - 0.76f * u, 0.048f * u * k, 0.048f * u * k, true};
     b[10] = {Btn::Crouch, W - 0.255f * u, H - 0.55f * u, 0.07f * u * k, 0.07f * u * k, true};
     const float hw = 0.10f * u, hh = 0.05f * u, gap = 0.02f * u;
     for (int i = 0; i < 3; ++i)
@@ -431,6 +432,9 @@ void DrawHud(render::IRenderer& r, const Game& g, float W, float H) {
         const HudButton& crouch = buttons[10];
         ui.Disc(crouch.cx, crouch.cy, crouch.hw, 0.55f, 0.85f, 0.55f, (in.crouchHeld || g.Crouching()) ? 0.55f : 0.24f);
         Text(ui, "CROUCH", crouch.cx, crouch.cy - 0.007f * u, 0.0026f * u, 1, 1, 1, 1, 1.0f);
+        const HudButton& look = buttons[14];
+        ui.Disc(look.cx, look.cy, look.hw, 0.85f, 0.75f, 0.95f, g.Inspecting() ? 0.55f : 0.22f);
+        Text(ui, "INSPECT", look.cx, look.cy - 0.006f * u, 0.0019f * u, 1, 1, 1, 1, 1.0f);
         const HudButton& gren = buttons[11];
         ui.Disc(gren.cx, gren.cy, gren.hw, 0.35f, 0.45f, 0.22f, g.GrenadeCount() > 0 ? 0.5f : 0.18f);
         Text(ui, "GRENADE", gren.cx, gren.cy - 0.020f * u, 0.0020f * u, 1, 1, 1, 1, 1.0f);

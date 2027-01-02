@@ -66,6 +66,7 @@ struct App {
 
     float screenW = 1, screenH = 1;  // physical screen in pixels (touch coordinate space)
     Pointer pointers[10];
+    bool gesture = false;        // three or more fingers were down: a system gesture, not a button press
     double lastTapT = -10;       // last short tap on the look area (double tap = aim)
     float lastTapX = 0, lastTapY = 0;
     float lookDx = 0, lookDy = 0;  // accumulated this frame, screen pixels
@@ -226,10 +227,14 @@ void OnCmd(android_app* app, int32_t cmd) {
             a->last = NowSeconds();
             break;
         case APP_CMD_LOST_FOCUS:
+            // Only stop the clock here: a screenshot or a system overlay takes the focus for a moment,
+            // and the game should simply carry on afterwards.
             a->focused = false;
-            if (!a->game.Paused()) a->input.pauseEdge = true;  // pause when the app goes to the background
             StopAudio(*a);
             for (auto& p : a->pointers) p = Pointer{};
+            break;
+        case APP_CMD_PAUSE:
+            if (!a->game.Paused()) a->input.pauseEdge = true;  // pause when the app goes to the background
             break;
         default:
             break;
@@ -256,6 +261,7 @@ void PressButton(App& a, game::Btn b) {
         case Btn::Crouch: a.input.crouchEdge = true; break;
         case Btn::Grenade: a.input.grenadeEdge = true; break;
         case Btn::Fly: a.input.flyEdge = true; break;
+        case Btn::Inspect: a.input.inspectEdge = true; break;
         case Btn::Pause: a.input.pauseEdge = true; break;
         default: break;
     }
@@ -272,6 +278,9 @@ void PointerDown(App& a, int id, float x, float y) {
     *slot = Pointer{};
     slot->id = id;
     slot->downT = NowSeconds();
+    int fingers = 0;
+    for (const auto& p : a.pointers) fingers += p.id >= 0 ? 1 : 0;
+    if (fingers >= 3) a.gesture = true;  // a three finger screenshot swipe is not a tap on pause
     slot->x = slot->ox = slot->lx = x;
     slot->y = slot->oy = slot->ly = y;
 
@@ -291,7 +300,7 @@ void PointerDown(App& a, int id, float x, float y) {
             slot->role = Role::Button;
             slot->button = static_cast<int>(b.id);
             slot->dragLook = (b.id == game::Btn::Fire);
-            PressButton(a, b.id);
+            if (b.id != game::Btn::Pause) PressButton(a, b.id);  // pause waits for the finger to lift
             return;
         }
     }
@@ -323,6 +332,8 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
 
     switch (masked) {
         case AMOTION_EVENT_ACTION_DOWN:
+            a->gesture = false;
+            [[fallthrough]];
         case AMOTION_EVENT_ACTION_POINTER_DOWN:
             PointerDown(*a, AMotionEvent_getPointerId(ev, index), AMotionEvent_getX(ev, index),
                         AMotionEvent_getY(ev, index));
@@ -350,6 +361,9 @@ int32_t OnInput(android_app* app, AInputEvent* ev) {
             if (masked == AMOTION_EVENT_ACTION_CANCEL) {
                 for (auto& p : a->pointers) p = Pointer{};
             } else if (Pointer* p = FindPointer(*a, AMotionEvent_getPointerId(ev, index))) {
+                if (p->role == Role::Button && p->button == static_cast<int>(game::Btn::Pause) && !a->gesture &&
+                    p->travel < 0.06f * a->screenH)
+                    a->input.pauseEdge = true;
                 if (p->role == Role::Look && p->travel < 0.03f * a->screenH && NowSeconds() - p->downT < 0.25) {
                     a->lastTapT = NowSeconds();
                     a->lastTapX = p->x;
